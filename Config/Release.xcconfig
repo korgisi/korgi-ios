@@ -1,0 +1,11 @@
+#include "Base.xcconfig"
+
+SWIFT_COMPILATION_MODE = wholemodule
+SWIFT_OPTIMIZATION_LEVEL = -O
+DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
+ENABLE_NS_ASSERTIONS = NO
+VALIDATE_PRODUCT = YES
+APS_ENVIRONMENT = production
+
+// Runtime server URL is always chosen by the user in Release builds.
+KORGI_DEBUG_DEFAULT_SERVER_URL =

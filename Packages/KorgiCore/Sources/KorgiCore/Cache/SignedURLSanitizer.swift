@@ -1,0 +1,170 @@
+import Foundation
+
+/// Strips ephemeral signed file URLs from chat payloads before offline persistence.
+///
+/// Signed S3/storage URLs are short-lived credentials and must never be written to disk;
+/// cached messages keep object `key`s so the app can request a fresh signed URL once online.
+public enum SignedURLSanitizer {
+    private static let signedURLFieldNames: Set<String> = [
+        "signedurl",
+        "signed_url",
+        "presignedurl",
+        "presigned_url",
+    ]
+
+    private static let signedQueryIndicators: [String] = [
+        "x-amz-signature",
+        "x-amz-credential",
+        "x-amz-security-token",
+        "x-goog-signature",
+        "awsaccesskeyid",
+        "sig=",
+    ]
+
+    public static func sanitize(_ chat: ChatDetail) -> ChatDetail {
+        ChatDetail(
+            id: chat.id,
+            title: chat.title,
+            modelId: chat.modelId,
+            isIncognito: chat.isIncognito,
+            pinnedAt: chat.pinnedAt,
+            createdAt: chat.createdAt,
+            updatedAt: chat.updatedAt,
+            messages: chat.messages.map(sanitize),
+            pendingRequests: chat.pendingRequests.map(sanitize),
+            queuedMessages: chat.queuedMessages.map(sanitize),
+            todos: chat.todos
+        )
+    }
+
+    public static func sanitize(_ message: ChatMessage) -> ChatMessage {
+        ChatMessage(
+            id: message.id,
+            role: message.role,
+            parts: message.parts.map(sanitize),
+            metadata: message.metadata.map(sanitizeDictionary),
+            runId: message.runId,
+            isForked: message.isForked,
+            createdAt: message.createdAt,
+            bookmarkedAt: message.bookmarkedAt
+        )
+    }
+
+    public static func sanitize(_ queued: QueuedMessage) -> QueuedMessage {
+        QueuedMessage(
+            id: queued.id,
+            chatId: queued.chatId,
+            runId: queued.runId,
+            mode: queued.mode,
+            parts: queued.parts.map(sanitize),
+            createdAt: queued.createdAt
+        )
+    }
+
+    public static func sanitize(_ request: PendingRunRequest) -> PendingRunRequest {
+        PendingRunRequest(
+            id: request.id,
+            runId: request.runId,
+            kind: request.kind,
+            status: request.status,
+            toolCallId: request.toolCallId,
+            toolName: request.toolName,
+            payload: sanitizeDictionary(request.payload),
+            createdAt: request.createdAt
+        )
+    }
+
+    public static func sanitize(_ part: MessagePart) -> MessagePart {
+        switch part {
+        case .text(let text):
+            return .text(
+                MessagePart.TextPart(
+                    text: text.text,
+                    extra: sanitizeDictionary(text.extra)
+                )
+            )
+        case .file(let file):
+            return .file(
+                MessagePart.FilePart(
+                    key: file.key,
+                    url: nil,
+                    mediaType: file.mediaType,
+                    contentType: file.contentType,
+                    filename: file.filename,
+                    name: file.name,
+                    extra: sanitizeDictionary(file.extra)
+                )
+            )
+        case .reasoning(let reasoning):
+            return .reasoning(
+                MessagePart.ReasoningPart(
+                    text: reasoning.text,
+                    extra: sanitizeDictionary(reasoning.extra)
+                )
+            )
+        case .data(let data):
+            return .data(
+                MessagePart.DataPart(
+                    type: data.type,
+                    id: data.id,
+                    data: sanitizeValue(data.data),
+                    extra: sanitizeDictionary(data.extra)
+                )
+            )
+        case .unknown(let unknown):
+            return .unknown(
+                MessagePart.UnknownPart(
+                    type: unknown.type,
+                    raw: sanitizeDictionary(unknown.raw)
+                )
+            )
+        }
+    }
+
+    public static func sanitizeDictionary(_ dict: [String: JSONValue]) -> [String: JSONValue] {
+        var result: [String: JSONValue] = [:]
+        result.reserveCapacity(dict.count)
+
+        for (key, value) in dict {
+            let loweredKey = key.lowercased()
+            if signedURLFieldNames.contains(loweredKey) {
+                continue
+            }
+            if case .string(let string) = value, isSignedFileURL(string) {
+                continue
+            }
+            result[key] = sanitizeValue(value)
+        }
+        return result
+    }
+
+    public static func sanitizeValue(_ value: JSONValue) -> JSONValue {
+        switch value {
+        case .object(let dict):
+            return .object(sanitizeDictionary(dict))
+        case .array(let items):
+            return .array(items.map(sanitizeValue))
+        case .string(let string):
+            return isSignedFileURL(string) ? .null : .string(string)
+        case .integer, .number, .bool, .null:
+            return value
+        }
+    }
+
+    public static func isSignedFileURL(_ string: String) -> Bool {
+        let lowered = string.lowercased()
+        guard lowered.hasPrefix("http://") || lowered.hasPrefix("https://"),
+              let queryStart = lowered.firstIndex(of: "?")
+        else {
+            return false
+        }
+        let query = String(lowered[queryStart...])
+        if signedQueryIndicators.contains(where: { query.contains($0) }) {
+            return true
+        }
+        if query.contains("signature=") && query.contains("expires=") {
+            return true
+        }
+        return false
+    }
+}

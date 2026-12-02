@@ -1,0 +1,53 @@
+name: iOS CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  core-tests:
+    name: KorgiCore Tests (SwiftPM)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run KorgiCore unit & OpenAPI fixture tests
+        working-directory: Packages/KorgiCore
+        run: swift test
+
+  ios-build-and-test:
+    name: iOS Simulator & Device Build + SwiftData Tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: xcodebuild -version
+
+      - name: Run KorgiPersistence SwiftData tests
+        working-directory: Packages/KorgiPersistence
+        run: swift test
+
+      - name: Build and test Korgi on iOS Simulator
+        run: |
+          SIM_DEST="$(xcrun simctl list devices available | grep -m1 'iPhone' | sed -E 's/.*\(([0-9A-F-]+)\).*/id=\1/')"
+          xcodebuild test \
+            -project Korgi.xcodeproj \
+            -scheme Korgi \
+            -destination "platform=iOS Simulator,${SIM_DEST}" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build Korgi + NSE for generic iOS device (Debug & Release)
+        run: |
+          xcodebuild build \
+            -project Korgi.xcodeproj \
+            -scheme Korgi \
+            -configuration Debug \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_ALLOWED=NO
+          xcodebuild build \
+            -project Korgi.xcodeproj \
+            -scheme Korgi \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            CODE_SIGNING_ALLOWED=NO

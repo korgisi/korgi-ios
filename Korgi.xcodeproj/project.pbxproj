@@ -1,0 +1,665 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		09F13EA94E6F7A4EFC0003CC /* KorgiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 97F4AB6C740D265FD9C6A9B6 /* KorgiCore */; };
+		40FD8C9AA8066D4BA1432DB9 /* UpdateRequiredView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EE674A7E962CD0439E61580 /* UpdateRequiredView.swift */; };
+		4629F3D941BD8BB141403CFC /* KorgiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 9D4E08D2448D0AFD80C8743A /* KorgiCore */; };
+		640D4F1916531C5CB90BAC5A /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B617F81851BCD289FCFD8334 /* NotificationService.swift */; };
+		8CBC4C00AB7D2B7214269733 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = C432EC8F2395EEF2097D9A1C /* Localizable.strings */; };
+		8D9D412778C684C4775BE80E /* KorgiAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F58E89DFA607B5341AD66B77 /* KorgiAppTests.swift */; };
+		9004157885888685968C5085 /* KorgiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3561AAEBF5D2F8BCCF7FA65E /* KorgiCore */; };
+		AFFBC07A24AE3C7A56EFFB29 /* KorgiNotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		CF668FEAB23D13403B4C3104 /* AppSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C0D7750898FD83265C629C3 /* AppSessionController.swift */; };
+		D67AB4DFBABC0C19C7ADFA60 /* KorgiPersistence in Frameworks */ = {isa = PBXBuildFile; productRef = C7C6627C21723486E53DAD6D /* KorgiPersistence */; };
+		D9FB6AF0A60BD92567F4D418 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31DCD3D30A36AE8F39314B27 /* RootView.swift */; };
+		DD888853E3C0608B7C46DC68 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = AC4FCF67B022D9A2EB3116F9 /* Assets.xcassets */; };
+		DFC0DC3E7DAFA7FC05265E66 /* KorgiPersistence in Frameworks */ = {isa = PBXBuildFile; productRef = 62DF9107C832722A73CE5C16 /* KorgiPersistence */; };
+		E4A4F9204D20BBB7D264DC52 /* OfflineBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D538328D4FF3EF6B1D4DFD7 /* OfflineBannerView.swift */; };
+		F7B5C93CB57259703E258AF2 /* KorgiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0EAB18878848668ED2986B1 /* KorgiApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		582F25B48E77288A41258D8F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 80B6CBA8EBE71BA971771540 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 598B015FB31ABF40B675B417;
+			remoteInfo = Korgi;
+		};
+		FE2B7B09D9E3923020CDAC52 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 80B6CBA8EBE71BA971771540 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 058EFA54D1ADAFB744E05F79;
+			remoteInfo = KorgiNotificationService;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		02031D7E86A7721B33129B92 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				AFFBC07A24AE3C7A56EFFB29 /* KorgiNotificationService.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		1BA8739C52E361F63FA6BED4 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
+		276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KorgiNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		2ABDE477067627E71FA2952E /* Korgi.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Korgi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		31DCD3D30A36AE8F39314B27 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		3882CBAA7356825B634CFB0D /* KorgiPersistence */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KorgiPersistence; path = Packages/KorgiPersistence; sourceTree = SOURCE_ROOT; };
+		3D5C673A2060FC8ED0597064 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		4C0D7750898FD83265C629C3 /* AppSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSessionController.swift; sourceTree = "<group>"; };
+		73452AD077C6AD5FCBC287A9 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		7EE674A7E962CD0439E61580 /* UpdateRequiredView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateRequiredView.swift; sourceTree = "<group>"; };
+		8D538328D4FF3EF6B1D4DFD7 /* OfflineBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineBannerView.swift; sourceTree = "<group>"; };
+		971AE4832B607E819DC302D5 /* KorgiCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KorgiCore; path = Packages/KorgiCore; sourceTree = SOURCE_ROOT; };
+		AC4FCF67B022D9A2EB3116F9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B617F81851BCD289FCFD8334 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		C64596D69986DAF5815EF94A /* KorgiTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KorgiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		D66225DF094E74C1542CA60F /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		F0EAB18878848668ED2986B1 /* KorgiApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KorgiApp.swift; sourceTree = "<group>"; };
+		F58E89DFA607B5341AD66B77 /* KorgiAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KorgiAppTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		051352A54FA7B0FF0ACFF51C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				09F13EA94E6F7A4EFC0003CC /* KorgiCore in Frameworks */,
+				DFC0DC3E7DAFA7FC05265E66 /* KorgiPersistence in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9C588EEB51D4F4415DFDC687 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9004157885888685968C5085 /* KorgiCore in Frameworks */,
+				D67AB4DFBABC0C19C7ADFA60 /* KorgiPersistence in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EEB2BAC02E598772F81B6DA8 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4629F3D941BD8BB141403CFC /* KorgiCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		116573163D4BC94EEF8A1950 = {
+			isa = PBXGroup;
+			children = (
+				40F96B4EFF1D407E73E2E0C0 /* App */,
+				20142B632F2AB021784176F4 /* Config */,
+				B8ED0F80AE2955381B16D000 /* NotificationService */,
+				DB3A6E71C82EE1053A1D4EE8 /* Packages */,
+				F8DE58696D5EAF4E133EB071 /* Resources */,
+				887EFC71E59EA46F97E67847 /* Sources */,
+				561FD0FD37D133EBBE01429C /* Tests */,
+				341C77A3473880FEB3B60345 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		20142B632F2AB021784176F4 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				73452AD077C6AD5FCBC287A9 /* Debug.xcconfig */,
+				3D5C673A2060FC8ED0597064 /* Release.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		341C77A3473880FEB3B60345 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				2ABDE477067627E71FA2952E /* Korgi.app */,
+				276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */,
+				C64596D69986DAF5815EF94A /* KorgiTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		40F96B4EFF1D407E73E2E0C0 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				AC4FCF67B022D9A2EB3116F9 /* Assets.xcassets */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		561FD0FD37D133EBBE01429C /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				F58E89DFA607B5341AD66B77 /* KorgiAppTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		887EFC71E59EA46F97E67847 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				4C0D7750898FD83265C629C3 /* AppSessionController.swift */,
+				F0EAB18878848668ED2986B1 /* KorgiApp.swift */,
+				8D538328D4FF3EF6B1D4DFD7 /* OfflineBannerView.swift */,
+				31DCD3D30A36AE8F39314B27 /* RootView.swift */,
+				7EE674A7E962CD0439E61580 /* UpdateRequiredView.swift */,
+			);
+			name = Sources;
+			path = App/Sources;
+			sourceTree = "<group>";
+		};
+		B8ED0F80AE2955381B16D000 /* NotificationService */ = {
+			isa = PBXGroup;
+			children = (
+				B617F81851BCD289FCFD8334 /* NotificationService.swift */,
+			);
+			path = NotificationService;
+			sourceTree = "<group>";
+		};
+		DB3A6E71C82EE1053A1D4EE8 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				971AE4832B607E819DC302D5 /* KorgiCore */,
+				3882CBAA7356825B634CFB0D /* KorgiPersistence */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		F8DE58696D5EAF4E133EB071 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				C432EC8F2395EEF2097D9A1C /* Localizable.strings */,
+			);
+			name = Resources;
+			path = App/Resources;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		058EFA54D1ADAFB744E05F79 /* KorgiNotificationService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4B0E1818AC76B7B2DB25C9A3 /* Build configuration list for PBXNativeTarget "KorgiNotificationService" */;
+			buildPhases = (
+				9E24C0F45C1B509406BCD612 /* Sources */,
+				EEB2BAC02E598772F81B6DA8 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KorgiNotificationService;
+			packageProductDependencies = (
+				9D4E08D2448D0AFD80C8743A /* KorgiCore */,
+			);
+			productName = KorgiNotificationService;
+			productReference = 276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		598B015FB31ABF40B675B417 /* Korgi */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B863A8F97F42D3D0ECD5D944 /* Build configuration list for PBXNativeTarget "Korgi" */;
+			buildPhases = (
+				E61EEB3EE74D5855BED81269 /* Sources */,
+				621E072CF457244489921957 /* Resources */,
+				9C588EEB51D4F4415DFDC687 /* Frameworks */,
+				02031D7E86A7721B33129B92 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4D08B87574EC437850F006C4 /* PBXTargetDependency */,
+			);
+			name = Korgi;
+			packageProductDependencies = (
+				3561AAEBF5D2F8BCCF7FA65E /* KorgiCore */,
+				C7C6627C21723486E53DAD6D /* KorgiPersistence */,
+			);
+			productName = Korgi;
+			productReference = 2ABDE477067627E71FA2952E /* Korgi.app */;
+			productType = "com.apple.product-type.application";
+		};
+		8094ED52E44AB84A26D72ABF /* KorgiTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 31F280D65B6BCCDFE5835EBD /* Build configuration list for PBXNativeTarget "KorgiTests" */;
+			buildPhases = (
+				8254EEA3AB4F153BA7183700 /* Sources */,
+				051352A54FA7B0FF0ACFF51C /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				393CD2D01123594DBC4F819A /* PBXTargetDependency */,
+			);
+			name = KorgiTests;
+			packageProductDependencies = (
+				97F4AB6C740D265FD9C6A9B6 /* KorgiCore */,
+				62DF9107C832722A73CE5C16 /* KorgiPersistence */,
+			);
+			productName = KorgiTests;
+			productReference = C64596D69986DAF5815EF94A /* KorgiTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		80B6CBA8EBE71BA971771540 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					058EFA54D1ADAFB744E05F79 = {
+						ProvisioningStyle = Automatic;
+					};
+					598B015FB31ABF40B675B417 = {
+						ProvisioningStyle = Automatic;
+					};
+					8094ED52E44AB84A26D72ABF = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = A7360F38FCA7BEFCF8B27134 /* Build configuration list for PBXProject "Korgi" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+				ru,
+			);
+			mainGroup = 116573163D4BC94EEF8A1950;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				AED37C97886D8F487BBC9F22 /* XCLocalSwiftPackageReference "Packages/KorgiCore" */,
+				677C758503333744523BB28B /* XCLocalSwiftPackageReference "Packages/KorgiPersistence" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 341C77A3473880FEB3B60345 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				598B015FB31ABF40B675B417 /* Korgi */,
+				058EFA54D1ADAFB744E05F79 /* KorgiNotificationService */,
+				8094ED52E44AB84A26D72ABF /* KorgiTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		621E072CF457244489921957 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DD888853E3C0608B7C46DC68 /* Assets.xcassets in Resources */,
+				8CBC4C00AB7D2B7214269733 /* Localizable.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		8254EEA3AB4F153BA7183700 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8D9D412778C684C4775BE80E /* KorgiAppTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9E24C0F45C1B509406BCD612 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				640D4F1916531C5CB90BAC5A /* NotificationService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E61EEB3EE74D5855BED81269 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CF668FEAB23D13403B4C3104 /* AppSessionController.swift in Sources */,
+				F7B5C93CB57259703E258AF2 /* KorgiApp.swift in Sources */,
+				E4A4F9204D20BBB7D264DC52 /* OfflineBannerView.swift in Sources */,
+				D9FB6AF0A60BD92567F4D418 /* RootView.swift in Sources */,
+				40FD8C9AA8066D4BA1432DB9 /* UpdateRequiredView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		393CD2D01123594DBC4F819A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 598B015FB31ABF40B675B417 /* Korgi */;
+			targetProxy = 582F25B48E77288A41258D8F /* PBXContainerItemProxy */;
+		};
+		4D08B87574EC437850F006C4 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 058EFA54D1ADAFB744E05F79 /* KorgiNotificationService */;
+			targetProxy = FE2B7B09D9E3923020CDAC52 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXVariantGroup section */
+		C432EC8F2395EEF2097D9A1C /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				D66225DF094E74C1542CA60F /* en */,
+				1BA8739C52E361F63FA6BED4 /* ru */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
+
+/* Begin XCBuildConfiguration section */
+		1F1AB72CF2A8B1266BF074EE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/KorgiNotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "si.korgi.app.notification-service";
+				SDKROOT = iphoneos;
+			};
+			name = Debug;
+		};
+		3505CA6774231C88172F8AF1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = NotificationService/KorgiNotificationService.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = NotificationService/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "si.korgi.app.notification-service";
+				SDKROOT = iphoneos;
+			};
+			name = Release;
+		};
+		730EC2AB5D903C7B60B5BF34 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 3D5C673A2060FC8ED0597064 /* Release.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+			};
+			name = Release;
+		};
+		A1395BD8C2D02712D3AF3921 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = si.korgi.app.tests;
+				SDKROOT = iphoneos;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Korgi.app/Korgi";
+			};
+			name = Release;
+		};
+		B03FA3ADB7C9A80F292DCF0F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = App/Korgi.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = si.korgi.app;
+				SDKROOT = iphoneos;
+			};
+			name = Debug;
+		};
+		DD7968019C04683E5F453B57 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 73452AD077C6AD5FCBC287A9 /* Debug.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+			};
+			name = Debug;
+		};
+		E304AA66EB091A72FFA51F0A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = App/Korgi.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = si.korgi.app;
+				SDKROOT = iphoneos;
+			};
+			name = Release;
+		};
+		F6BC8570AE9AE420264DBD87 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = si.korgi.app.tests;
+				SDKROOT = iphoneos;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Korgi.app/Korgi";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		31F280D65B6BCCDFE5835EBD /* Build configuration list for PBXNativeTarget "KorgiTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F6BC8570AE9AE420264DBD87 /* Debug */,
+				A1395BD8C2D02712D3AF3921 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		4B0E1818AC76B7B2DB25C9A3 /* Build configuration list for PBXNativeTarget "KorgiNotificationService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1F1AB72CF2A8B1266BF074EE /* Debug */,
+				3505CA6774231C88172F8AF1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A7360F38FCA7BEFCF8B27134 /* Build configuration list for PBXProject "Korgi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DD7968019C04683E5F453B57 /* Debug */,
+				730EC2AB5D903C7B60B5BF34 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B863A8F97F42D3D0ECD5D944 /* Build configuration list for PBXNativeTarget "Korgi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B03FA3ADB7C9A80F292DCF0F /* Debug */,
+				E304AA66EB091A72FFA51F0A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		677C758503333744523BB28B /* XCLocalSwiftPackageReference "Packages/KorgiPersistence" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KorgiPersistence;
+		};
+		AED37C97886D8F487BBC9F22 /* XCLocalSwiftPackageReference "Packages/KorgiCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/KorgiCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		3561AAEBF5D2F8BCCF7FA65E /* KorgiCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KorgiCore;
+		};
+		62DF9107C832722A73CE5C16 /* KorgiPersistence */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KorgiPersistence;
+		};
+		97F4AB6C740D265FD9C6A9B6 /* KorgiCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KorgiCore;
+		};
+		9D4E08D2448D0AFD80C8743A /* KorgiCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KorgiCore;
+		};
+		C7C6627C21723486E53DAD6D /* KorgiPersistence */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KorgiPersistence;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 80B6CBA8EBE71BA971771540 /* Project object */;
+}

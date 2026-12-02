@@ -1,0 +1,184 @@
+import Foundation
+
+/// High-level typed client for Korgi's `/api/v1` REST endpoints.
+public final class KorgiAPIClient: Sendable {
+    public let http: KorgiHTTPClient
+
+    public init(http: KorgiHTTPClient) {
+        self.http = http
+    }
+
+    // MARK: - Server & Auth
+
+    public func getServer(at serverURL: ServerURL? = nil) async throws(KorgiAPIError) -> ServerInfo {
+        try await http.send(
+            APIEndpoint(method: .get, path: "/api/v1/server", requiresAuth: false),
+            serverURL: serverURL
+        )
+    }
+
+    public func login(
+        _ request: LoginRequest,
+        at serverURL: ServerURL? = nil
+    ) async throws(KorgiAPIError) -> LoginResponse {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/auth/login", requiresAuth: false),
+            body: request,
+            serverURL: serverURL
+        )
+    }
+
+    public func logout() async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(APIEndpoint(method: .post, path: "/api/v1/auth/logout"))
+    }
+
+    public func getMe() async throws(KorgiAPIError) -> Me {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/me"))
+    }
+
+    public func changePassword(
+        _ request: ChangePasswordRequest
+    ) async throws(KorgiAPIError) -> ChangePasswordResponse {
+        try await http.send(
+            APIEndpoint(method: .put, path: "/api/v1/me/password"),
+            body: request
+        )
+    }
+
+    // MARK: - Chats
+
+    public func listChats() async throws(KorgiAPIError) -> ChatList {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/chats"))
+    }
+
+    public func getChat(id: String) async throws(KorgiAPIError) -> ChatDetail {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/chats/\(escapePath(id))"))
+    }
+
+    public func renameChat(id: String, title: String) async throws(KorgiAPIError) -> RenameChatResponse {
+        try await http.send(
+            APIEndpoint(method: .patch, path: "/api/v1/chats/\(escapePath(id))"),
+            body: RenameChatRequest(title: title)
+        )
+    }
+
+    public func deleteChat(id: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(APIEndpoint(method: .delete, path: "/api/v1/chats/\(escapePath(id))"))
+    }
+
+    public func pinChat(id: String) async throws(KorgiAPIError) -> PinChatResponse {
+        try await http.send(APIEndpoint(method: .post, path: "/api/v1/chats/\(escapePath(id))/pin"))
+    }
+
+    public func unpinChat(id: String) async throws(KorgiAPIError) -> PinChatResponse {
+        try await http.send(APIEndpoint(method: .delete, path: "/api/v1/chats/\(escapePath(id))/pin"))
+    }
+
+    public func setChatModel(id: String, modelId: String) async throws(KorgiAPIError) -> SetChatModelResponse {
+        try await http.send(
+            APIEndpoint(method: .put, path: "/api/v1/chats/\(escapePath(id))/model"),
+            body: SetChatModelRequest(modelId: modelId)
+        )
+    }
+
+    public func branchChat(id: String, messageId: String) async throws(KorgiAPIError) -> ChatSummary {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/chats/\(escapePath(id))/branch"),
+            body: BranchChatRequest(messageId: messageId)
+        )
+    }
+
+    // MARK: - Runs
+
+    public func getRun(id: String) async throws(KorgiAPIError) -> RunDetail {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/runs/\(escapePath(id))"))
+    }
+
+    public func stopRun(id: String) async throws(KorgiAPIError) -> StopRunResponse {
+        try await http.send(APIEndpoint(method: .post, path: "/api/v1/runs/\(escapePath(id))/stop"))
+    }
+
+    // MARK: - Models, Usage, Files, Bookmarks, Notifications, Devices
+
+    public func listModels() async throws(KorgiAPIError) -> ModelList {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/models"))
+    }
+
+    public func getUsage(from: String? = nil, to: String? = nil) async throws(KorgiAPIError) -> Usage {
+        var queryItems: [URLQueryItem] = []
+        if let from { queryItems.append(URLQueryItem(name: "from", value: from)) }
+        if let to { queryItems.append(URLQueryItem(name: "to", value: to)) }
+        return try await http.send(
+            APIEndpoint(method: .get, path: "/api/v1/usage", queryItems: queryItems)
+        )
+    }
+
+    public func getFileUrl(key: String) async throws(KorgiAPIError) -> SignedUrl {
+        try await http.send(
+            APIEndpoint(
+                method: .get,
+                path: "/api/v1/files/url",
+                queryItems: [URLQueryItem(name: "key", value: key)]
+            )
+        )
+    }
+
+    public func listBookmarks() async throws(KorgiAPIError) -> [ChatMessage] {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/bookmarks"))
+    }
+
+    public func addBookmark(messageId: String) async throws(KorgiAPIError) -> BookmarkResponse {
+        try await http.send(
+            APIEndpoint(method: .put, path: "/api/v1/messages/\(escapePath(messageId))/bookmark")
+        )
+    }
+
+    public func removeBookmark(messageId: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(
+            APIEndpoint(method: .delete, path: "/api/v1/messages/\(escapePath(messageId))/bookmark")
+        )
+    }
+
+    public func listNotifications() async throws(KorgiAPIError) -> [NotificationDTO] {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/notifications"))
+    }
+
+    public func markNotificationsRead(ids: [String]) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/notifications/read"),
+            body: MarkNotificationsReadRequest(ids: ids)
+        )
+    }
+
+    public func registerDevice(_ request: RegisterDeviceRequest) async throws(KorgiAPIError) -> Device {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/devices"),
+            body: request
+        )
+    }
+
+    public func unregisterDevice(token: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(
+            APIEndpoint(method: .delete, path: "/api/v1/devices"),
+            body: UnregisterDeviceRequest(token: token)
+        )
+    }
+
+    // MARK: - MCP, Memory, Persona
+
+    public func listMcpServers() async throws(KorgiAPIError) -> [McpServerResponse] {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/mcp-servers"))
+    }
+
+    public func listMemories() async throws(KorgiAPIError) -> [MemoryItem] {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/memory"))
+    }
+
+    public func getPersona() async throws(KorgiAPIError) -> PersonaResponse {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/persona"))
+    }
+
+    private func escapePath(_ component: String) -> String {
+        component.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? component
+    }
+}

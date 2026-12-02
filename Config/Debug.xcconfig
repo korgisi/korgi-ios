@@ -1,0 +1,12 @@
+#include "Base.xcconfig"
+
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) DEBUG
+GCC_OPTIMIZATION_LEVEL = 0
+SWIFT_OPTIMIZATION_LEVEL = -Onone
+ENABLE_TESTABILITY = YES
+DEBUG_INFORMATION_FORMAT = dwarf
+APS_ENVIRONMENT = development
+
+// Optional Debug-only default server URL to prefill onboarding during local development.
+// Leave empty by default; override in Config/Local.xcconfig if desired.
+KORGI_DEBUG_DEFAULT_SERVER_URL =

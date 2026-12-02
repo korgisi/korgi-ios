@@ -1,0 +1,11 @@
+"app.name" = "Korgi";
+"update.title" = "Обновите Korgi";
+"update.message" = "Для продолжения работы с сервером требуется более новая версия Korgi.";
+"update.min_version" = "Минимальная версия: %@";
+"update.action" = "Открыть App Store";
+"offline.banner" = "Нет подключения. Кэшированные чаты доступны только для чтения.";
+"offline.retry" = "Повторить";
+"onboarding.title" = "Подключитесь к серверу Korgi";
+"onboarding.subtitle" = "Введите адрес вашего сервера, чтобы начать.";
+"login.title" = "Вход";
+"login.session_expired" = "Сессия истекла. Войдите снова, чтобы продолжить.";

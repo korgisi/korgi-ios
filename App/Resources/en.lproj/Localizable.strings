@@ -1,0 +1,11 @@
+"app.name" = "Korgi";
+"update.title" = "Update Korgi";
+"update.message" = "Your server requires a newer version of Korgi to continue.";
+"update.min_version" = "Minimum required version: %@";
+"update.action" = "Open App Store";
+"offline.banner" = "You are offline. Viewing cached chats in read-only mode.";
+"offline.retry" = "Retry";
+"onboarding.title" = "Connect to your Korgi server";
+"onboarding.subtitle" = "Enter your self-hosted server URL to get started.";
+"login.title" = "Sign in";
+"login.session_expired" = "Your session expired. Sign in again to continue.";

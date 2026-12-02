@@ -1,0 +1,195 @@
+import Foundation
+
+/// `URLSession`-backed HTTP client for the Korgi `/api/v1` API.
+///
+/// Automatically attaches standard headers (`Authorization`, `Accept`, `Accept-Language`,
+/// `X-Timezone`, `X-App-Version`), decodes server error envelopes `{ error: { code, message, details? } }`,
+/// and enforces global `401` (`unauthorized`) and `426` (`app_outdated`) handling.
+public final class KorgiHTTPClient: Sendable {
+    private let session: URLSession
+    private let sessionStore: any ServerSessionStorage
+    private let credentialStore: CredentialStore
+    private let environment: ClientEnvironment
+    private let statusHandler: (any HTTPStatusEventHandler)?
+
+    public init(
+        session: URLSession = .shared,
+        sessionStore: any ServerSessionStorage,
+        credentialStore: CredentialStore,
+        environment: ClientEnvironment = ClientEnvironment(),
+        statusHandler: (any HTTPStatusEventHandler)? = nil
+    ) {
+        self.session = session
+        self.sessionStore = sessionStore
+        self.credentialStore = credentialStore
+        self.environment = environment
+        self.statusHandler = statusHandler
+    }
+
+    public func send<Response: Decodable & Sendable>(
+        _ endpoint: APIEndpoint,
+        serverURL overrideServerURL: ServerURL? = nil,
+        responseType: Response.Type = Response.self
+    ) async throws(KorgiAPIError) -> Response {
+        let request = try buildRequest(for: endpoint, bodyData: nil, serverURL: overrideServerURL)
+        return try await execute(
+            request: request,
+            endpoint: endpoint,
+            serverURL: try resolveServerURL(overrideServerURL),
+            responseType: responseType
+        )
+    }
+
+    public func send<Body: Encodable & Sendable, Response: Decodable & Sendable>(
+        _ endpoint: APIEndpoint,
+        body: Body,
+        serverURL overrideServerURL: ServerURL? = nil,
+        responseType: Response.Type = Response.self
+    ) async throws(KorgiAPIError) -> Response {
+        let encodedBody: Data
+        do {
+            encodedBody = try KorgiCoding.makeEncoder().encode(body)
+        } catch {
+            throw .encoding(String(describing: error))
+        }
+        let request = try buildRequest(for: endpoint, bodyData: encodedBody, serverURL: overrideServerURL)
+        return try await execute(
+            request: request,
+            endpoint: endpoint,
+            serverURL: try resolveServerURL(overrideServerURL),
+            responseType: responseType
+        )
+    }
+
+    public func buildRequest(
+        for endpoint: APIEndpoint,
+        bodyData: Data?,
+        serverURL overrideServerURL: ServerURL? = nil
+    ) throws(KorgiAPIError) -> URLRequest {
+        let serverURL = try resolveServerURL(overrideServerURL)
+        guard let url = serverURL.endpointURL(path: endpoint.path, queryItems: endpoint.queryItems) else {
+            throw .invalidURL
+        }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = endpoint.method.rawValue
+        request.setValue(endpoint.acceptHeader, forHTTPHeaderField: "Accept")
+        request.setValue(environment.acceptLanguageProvider(), forHTTPHeaderField: "Accept-Language")
+        request.setValue(environment.timezoneProvider(), forHTTPHeaderField: "X-Timezone")
+        request.setValue(environment.appVersion, forHTTPHeaderField: "X-App-Version")
+
+        if endpoint.requiresAuth,
+           let token = try? credentialStore.sessionToken(for: serverURL),
+           !token.isEmpty
+        {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+
+        if let bodyData {
+            request.httpBody = bodyData
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+
+        return request
+    }
+
+    private func resolveServerURL(_ overrideServerURL: ServerURL?) throws(KorgiAPIError) -> ServerURL {
+        if let overrideServerURL {
+            return overrideServerURL
+        }
+        if let active = sessionStore.load()?.serverURL {
+            return active
+        }
+        throw .noActiveServer
+    }
+
+    private func execute<Response: Decodable & Sendable>(
+        request: URLRequest,
+        endpoint: APIEndpoint,
+        serverURL: ServerURL,
+        responseType: Response.Type
+    ) async throws(KorgiAPIError) -> Response {
+        let data: Data
+        let urlResponse: URLResponse
+        do {
+            (data, urlResponse) = try await session.data(for: request)
+        } catch let error as URLError {
+            throw .transport(error.code, description: error.localizedDescription)
+        } catch {
+            throw .transport(.unknown, description: error.localizedDescription)
+        }
+
+        guard let httpResponse = urlResponse as? HTTPURLResponse else {
+            throw .transport(.badServerResponse, description: "Expected HTTPURLResponse")
+        }
+
+        let statusCode = httpResponse.statusCode
+        if (200..<300).contains(statusCode) {
+            do {
+                return try KorgiCoding.makeDecoder().decode(responseType, from: data)
+            } catch {
+                throw .decoding(String(describing: error))
+            }
+        }
+
+        try await handleErrorResponse(
+            statusCode: statusCode,
+            data: data,
+            endpoint: endpoint,
+            serverURL: serverURL
+        )
+    }
+
+    private func handleErrorResponse(
+        statusCode: Int,
+        data: Data,
+        endpoint: APIEndpoint,
+        serverURL: ServerURL
+    ) async throws(KorgiAPIError) -> Never {
+        if let envelope = try? KorgiCoding.makeDecoder().decode(ErrorResponse.self, from: data) {
+            let body = envelope.error
+
+            if body.code == .appOutdated || statusCode == 426 {
+                await statusHandler?.handleAppOutdated(minVersion: body.minVersion, error: body)
+                throw .appOutdated(minVersion: body.minVersion, body: body)
+            }
+
+            if body.code == .unauthorized || statusCode == 401 {
+                if endpoint.requiresAuth {
+                    await resetSessionForUnauthorized(serverURL: serverURL, body: body)
+                }
+                throw .unauthorized(body)
+            }
+
+            throw .serverError(statusCode: statusCode, body: body)
+        }
+
+        if statusCode == 426 {
+            let fallback = ErrorBody(
+                code: .appOutdated,
+                message: "This version of the app is no longer supported"
+            )
+            await statusHandler?.handleAppOutdated(minVersion: nil, error: fallback)
+            throw .appOutdated(minVersion: nil, body: fallback)
+        }
+
+        if statusCode == 401 {
+            let fallback = ErrorBody(code: .unauthorized, message: "Authentication required")
+            if endpoint.requiresAuth {
+                await resetSessionForUnauthorized(serverURL: serverURL, body: fallback)
+            }
+            throw .unauthorized(fallback)
+        }
+
+        let bodyText = String(data: data, encoding: .utf8)
+        throw .unexpectedStatusCode(statusCode, bodyText: bodyText)
+    }
+
+    private func resetSessionForUnauthorized(serverURL: ServerURL, body: ErrorBody) async {
+        try? credentialStore.deleteSessionToken(for: serverURL)
+        if let current = sessionStore.load(), current.serverURL == serverURL {
+            try? sessionStore.save(current.clearingUserSession())
+        }
+        await statusHandler?.handleUnauthorized(serverURL: serverURL, error: body)
+    }
+}
