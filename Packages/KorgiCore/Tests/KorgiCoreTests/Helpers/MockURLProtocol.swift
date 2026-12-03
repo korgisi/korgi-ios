@@ -4,16 +4,23 @@ import os
 final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
 
-    private static let handlerLock = OSAllocatedUnfairLock<Handler?>(initialState: nil)
+    private static let sessionHeaderKey = "X-Korgi-Mock-Session-ID"
+    private static let handlersLock = OSAllocatedUnfairLock<[String: Handler]>(initialState: [:])
 
-    static func setHandler(_ handler: Handler?) {
-        handlerLock.withLock { $0 = handler }
-    }
-
-    static func makeSession() -> URLSession {
+    static func makeSession(handler: @escaping Handler) -> URLSession {
+        let id = UUID().uuidString
+        handlersLock.withLock { $0[id] = handler }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockURLProtocol.self]
+        config.httpAdditionalHeaders = [sessionHeaderKey: id]
         return URLSession(configuration: config)
+    }
+
+    static func setHandler(_ handler: Handler?, for session: URLSession) {
+        guard let id = session.configuration.httpAdditionalHeaders?[sessionHeaderKey] as? String else {
+            return
+        }
+        handlersLock.withLock { $0[id] = handler }
     }
 
     override class func canInit(with request: URLRequest) -> Bool {
@@ -25,7 +32,14 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func startLoading() {
-        guard let handler = Self.handlerLock.withLock({ $0 }) else {
+        let handler: Handler?
+        if let id = request.value(forHTTPHeaderField: Self.sessionHeaderKey) {
+            handler = Self.handlersLock.withLock { $0[id] }
+        } else {
+            handler = nil
+        }
+
+        guard let handler else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }

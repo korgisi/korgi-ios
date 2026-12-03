@@ -3,12 +3,10 @@ import KorgiCore
 import Testing
 import os
 
-@Suite("HTTP Client, Error Envelope & Global Status Tests", .serialized)
+@Suite("HTTP Client, Error Envelope & Global Status Tests")
 struct HTTPClientTests {
     @Test("Attaches Authorization, Accept, Accept-Language, X-Timezone, and X-App-Version headers")
     func attachesStandardHeadersAndBearerToken() async throws {
-        defer { MockURLProtocol.setHandler(nil) }
-
         let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
         let credentials = CredentialStore(keychain: InMemoryKeychainStore())
         try credentials.saveSessionToken("tok-secret-123", for: serverURL)
@@ -21,7 +19,7 @@ struct HTTPClientTests {
         )
 
         let capturedRequest = OSAllocatedUnfairLock<URLRequest?>(initialState: nil)
-        MockURLProtocol.setHandler { request in
+        let session = MockURLProtocol.makeSession { request in
             capturedRequest.withLock { $0 = request }
             let response = HTTPURLResponse(
                 url: request.url!,
@@ -34,7 +32,7 @@ struct HTTPClientTests {
 
         let client = KorgiAPIClient(
             http: KorgiHTTPClient(
-                session: MockURLProtocol.makeSession(),
+                session: session,
                 sessionStore: sessionStore,
                 credentialStore: credentials,
                 environment: env
@@ -64,14 +62,12 @@ struct HTTPClientTests {
 
     @Test("Public endpoints omit Authorization header")
     func publicEndpointsOmitAuthorization() async throws {
-        defer { MockURLProtocol.setHandler(nil) }
-
         let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
         let credentials = CredentialStore(keychain: InMemoryKeychainStore())
         try credentials.saveSessionToken("tok-secret-123", for: serverURL)
 
         let capturedRequest = OSAllocatedUnfairLock<URLRequest?>(initialState: nil)
-        MockURLProtocol.setHandler { request in
+        let session = MockURLProtocol.makeSession { request in
             capturedRequest.withLock { $0 = request }
             let body = #"{"name":"My Korgi","version":"0.1.0","minAppVersion":null,"features":{"push":false,"mcp":true}}"#
             let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
@@ -80,7 +76,7 @@ struct HTTPClientTests {
 
         let client = KorgiAPIClient(
             http: KorgiHTTPClient(
-                session: MockURLProtocol.makeSession(),
+                session: session,
                 sessionStore: InMemoryServerSessionStore(initial: ActiveServerSession(serverURL: serverURL)),
                 credentialStore: credentials
             )
@@ -94,13 +90,11 @@ struct HTTPClientTests {
 
     @Test("Parses server error envelope and exposes error.code independent of message")
     func parsesErrorEnvelope() async throws {
-        defer { MockURLProtocol.setHandler(nil) }
-
         let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
         let sessionStore = InMemoryServerSessionStore(initial: ActiveServerSession(serverURL: serverURL))
         let credentials = CredentialStore(keychain: InMemoryKeychainStore())
 
-        MockURLProtocol.setHandler { request in
+        let session = MockURLProtocol.makeSession { request in
             let body = """
             {
               "error": {
@@ -116,7 +110,7 @@ struct HTTPClientTests {
 
         let client = KorgiAPIClient(
             http: KorgiHTTPClient(
-                session: MockURLProtocol.makeSession(),
+                session: session,
                 sessionStore: sessionStore,
                 credentialStore: credentials
             )
@@ -133,8 +127,6 @@ struct HTTPClientTests {
 
     @Test("401 clears Keychain token for active server and returns to Login for same server")
     func handles401SessionReset() async throws {
-        defer { MockURLProtocol.setHandler(nil) }
-
         let activeServer = try ServerURL(rawValue: "https://home.korgi.example")
         let otherServer = try ServerURL(rawValue: "https://work.korgi.example")
         let credentials = CredentialStore(keychain: InMemoryKeychainStore())
@@ -153,7 +145,7 @@ struct HTTPClientTests {
             initialRoute: .authenticated(sessionStore.load()!)
         )
 
-        MockURLProtocol.setHandler { request in
+        let session = MockURLProtocol.makeSession { request in
             let body = #"{"error":{"code":"unauthorized","message":"Session expired"}}"#
             let response = HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!
             return (response, Data(body.utf8))
@@ -161,7 +153,7 @@ struct HTTPClientTests {
 
         let client = KorgiAPIClient(
             http: KorgiHTTPClient(
-                session: MockURLProtocol.makeSession(),
+                session: session,
                 sessionStore: sessionStore,
                 credentialStore: credentials,
                 statusHandler: coordinator
@@ -189,14 +181,12 @@ struct HTTPClientTests {
 
     @Test("401 on login does not trigger global session-expired reset")
     func login401DoesNotTriggerSessionExpired() async throws {
-        defer { MockURLProtocol.setHandler(nil) }
-
         let serverURL = try ServerURL(rawValue: "https://home.korgi.example")
         let credentials = CredentialStore(keychain: InMemoryKeychainStore())
         let sessionStore = InMemoryServerSessionStore(initial: ActiveServerSession(serverURL: serverURL))
         let coordinator = SessionStateCoordinator(initialRoute: .login(serverURL: serverURL, reason: nil))
 
-        MockURLProtocol.setHandler { request in
+        let session = MockURLProtocol.makeSession { request in
             let body = #"{"error":{"code":"unauthorized","message":"Invalid credentials"}}"#
             let response = HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!
             return (response, Data(body.utf8))
@@ -204,7 +194,7 @@ struct HTTPClientTests {
 
         let client = KorgiAPIClient(
             http: KorgiHTTPClient(
-                session: MockURLProtocol.makeSession(),
+                session: session,
                 sessionStore: sessionStore,
                 credentialStore: credentials,
                 statusHandler: coordinator
@@ -223,8 +213,6 @@ struct HTTPClientTests {
 
     @Test("426 app_outdated presents blocking Update Korgi route and preserves token")
     func handles426AppOutdated() async throws {
-        defer { MockURLProtocol.setHandler(nil) }
-
         let serverURL = try ServerURL(rawValue: "https://home.korgi.example")
         let credentials = CredentialStore(keychain: InMemoryKeychainStore())
         try credentials.saveSessionToken("valid-token", for: serverURL)
@@ -234,7 +222,7 @@ struct HTTPClientTests {
             initialRoute: .authenticated(sessionStore.load()!)
         )
 
-        MockURLProtocol.setHandler { request in
+        let session = MockURLProtocol.makeSession { request in
             let body = """
             {
               "error": {
@@ -250,7 +238,7 @@ struct HTTPClientTests {
 
         let client = KorgiAPIClient(
             http: KorgiHTTPClient(
-                session: MockURLProtocol.makeSession(),
+                session: session,
                 sessionStore: sessionStore,
                 credentialStore: credentials,
                 statusHandler: coordinator
@@ -272,7 +260,6 @@ struct HTTPClientTests {
         #expect(coordinator.currentRoute == .updateRequired(minVersion: "2.0.0"))
         #expect(try credentials.sessionToken(for: serverURL) == "valid-token")
 
-        // Subsequent 401 should not replace the blocking update screen
         await coordinator.handleUnauthorized(
             serverURL: serverURL,
             error: ErrorBody(code: .unauthorized, message: "Unauthorized")

@@ -77,9 +77,33 @@ public final class CredentialStore: Sendable {
         try keychain.delete(account: Self.pushEncryptionKeyAccount(for: serverURL))
     }
 
+    // MARK: - Push Relay Device Token
+
+    public func savePushRelayToken(_ token: String, for serverURL: ServerURL) throws {
+        guard let data = token.data(using: .utf8), !data.isEmpty else {
+            throw KeychainError.invalidData
+        }
+        try keychain.set(data, account: Self.pushRelayTokenAccount(for: serverURL))
+    }
+
+    public func pushRelayToken(for serverURL: ServerURL) throws -> String? {
+        guard let data = try keychain.data(for: Self.pushRelayTokenAccount(for: serverURL)) else {
+            return nil
+        }
+        guard let token = String(data: data, encoding: .utf8), !token.isEmpty else {
+            throw KeychainError.invalidData
+        }
+        return token
+    }
+
+    public func deletePushRelayToken(for serverURL: ServerURL) throws {
+        try keychain.delete(account: Self.pushRelayTokenAccount(for: serverURL))
+    }
+
     public func clearAllCredentials(for serverURL: ServerURL) throws {
         try deleteSessionToken(for: serverURL)
         try deletePushEncryptionKey(for: serverURL)
+        try deletePushRelayToken(for: serverURL)
     }
 
     // MARK: - Scoped Account Keys
@@ -90,5 +114,9 @@ public final class CredentialStore: Sendable {
 
     public static func pushEncryptionKeyAccount(for serverURL: ServerURL) -> String {
         "push-encryption-key::\(serverURL.absoluteString)"
+    }
+
+    public static func pushRelayTokenAccount(for serverURL: ServerURL) -> String {
+        "push-relay-token::\(serverURL.absoluteString)"
     }
 }

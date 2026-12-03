@@ -17,6 +17,20 @@ public final class KorgiAPIClient: Sendable {
         )
     }
 
+    /// Probes a candidate server during onboarding without firing the global version-gate screen,
+    /// allowing the onboarding UI to surface an inline update error or let the user edit the URL.
+    public func probeServer(at serverURL: ServerURL) async throws(KorgiAPIError) -> ServerInfo {
+        try await http.send(
+            APIEndpoint(
+                method: .get,
+                path: "/api/v1/server",
+                requiresAuth: false,
+                handlesGlobalVersionGate: false
+            ),
+            serverURL: serverURL
+        )
+    }
+
     public func login(
         _ request: LoginRequest,
         at serverURL: ServerURL? = nil
@@ -96,6 +110,21 @@ public final class KorgiAPIClient: Sendable {
 
     public func stopRun(id: String) async throws(KorgiAPIError) -> StopRunResponse {
         try await http.send(APIEndpoint(method: .post, path: "/api/v1/runs/\(escapePath(id))/stop"))
+    }
+
+    // MARK: - Bots
+
+    /// Fetches the user's Korgi bots. Older servers that do not expose `/api/v1/bots` yet
+    /// respond with `404 not_found`, which degrades cleanly to an empty list.
+    public func listBots() async throws(KorgiAPIError) -> [BotSummary] {
+        do {
+            return try await http.send(APIEndpoint(method: .get, path: "/api/v1/bots"))
+        } catch let error {
+            if error.errorCode == .notFound {
+                return []
+            }
+            throw error
+        }
     }
 
     // MARK: - Models, Usage, Files, Bookmarks, Notifications, Devices

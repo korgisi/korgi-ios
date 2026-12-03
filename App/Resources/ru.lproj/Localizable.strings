@@ -1,11 +1,61 @@
 "app.name" = "Korgi";
+
+/* Update required */
 "update.title" = "Обновите Korgi";
 "update.message" = "Для продолжения работы с сервером требуется более новая версия Korgi.";
 "update.min_version" = "Минимальная версия: %@";
 "update.action" = "Открыть App Store";
+
+/* Offline banner */
 "offline.banner" = "Нет подключения. Кэшированные чаты доступны только для чтения.";
 "offline.retry" = "Повторить";
+
+/* Step 1: Server onboarding */
 "onboarding.title" = "Подключитесь к серверу Korgi";
-"onboarding.subtitle" = "Введите адрес вашего сервера, чтобы начать.";
+"onboarding.subtitle" = "Введите адрес вашего self-hosted сервера Korgi.";
+"onboarding.url_label" = "Адрес сервера";
+"onboarding.url_placeholder" = "korgi.example.com";
+"onboarding.url_hint" = "По умолчанию используется HTTPS. HTTP разрешён в локальной сети.";
+"onboarding.continue" = "Продолжить";
+"onboarding.verifying" = "Подключение…";
+"onboarding.error.invalid_url" = "Введите корректный адрес сервера (например, korgi.example.com или http://192.168.1.10:8000).";
+"onboarding.error.unreachable" = "Не удалось подключиться к серверу. Проверьте адрес и сеть.";
+"onboarding.error.tls" = "Ошибка защищённого соединения (TLS/HTTPS). Проверьте сертификат сервера.";
+"onboarding.error.not_korgi" = "Это не сервер Korgi. Сервер не вернул корректный ответ.";
+"onboarding.error.app_outdated" = "Эта версия Korgi устарела для данного сервера. Обновите приложение.";
+"onboarding.error.app_outdated_version" = "Для этого сервера требуется Korgi %@ или новее. Обновите приложение.";
+"onboarding.error.generic" = "Сервер вернул ошибку (%@). Попробуйте позже.";
+
+/* Step 2: Login */
 "login.title" = "Вход";
+"login.subtitle" = "Введите учётные данные администратора вашего сервера Korgi.";
+"login.change_server" = "Сменить сервер";
+"login.username_label" = "Имя пользователя";
+"login.username_placeholder" = "admin";
+"login.password_label" = "Пароль";
+"login.password_placeholder" = "Пароль";
+"login.submit" = "Войти";
+"login.signing_in" = "Вход…";
 "login.session_expired" = "Сессия истекла. Войдите снова, чтобы продолжить.";
+"login.signed_out" = "Вы вышли из аккаунта.";
+"login.error.empty" = "Введите имя пользователя и пароль.";
+"login.error.invalid_credentials" = "Неверное имя пользователя или пароль.";
+"login.error.rate_limited" = "Слишком много неудачных попыток входа. Подождите немного.";
+"login.error.rate_limited_seconds" = "Слишком много неудачных попыток входа. Повторите через %d с.";
+"login.error.unreachable" = "Не удалось связаться с сервером. Проверьте подключение.";
+"login.error.tls" = "Ошибка защищённого соединения (TLS/HTTPS) при входе.";
+"login.error.keychain" = "Не удалось сохранить сессию в Keychain.";
+"login.error.generic" = "Не удалось войти (%@). Попробуйте снова.";
+
+/* Authenticated home shell */
+"home.section.pinned" = "Закреплённые";
+"home.section.today" = "Сегодня";
+"home.section.this_week" = "На этой неделе";
+"home.section.this_month" = "В этом месяце";
+"home.section.older" = "Ранее";
+"home.section.bots" = "Боты";
+"home.empty.title" = "Чатов пока нет";
+"home.empty.subtitle" = "Подключено к %@";
+"home.action.refresh" = "Обновить";
+"home.action.sign_out" = "Выйти";
+"home.action.change_server" = "Сменить сервер";

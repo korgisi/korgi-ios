@@ -13,6 +13,7 @@ public struct APIEndpoint: Sendable {
     public let path: String
     public let queryItems: [URLQueryItem]
     public let requiresAuth: Bool
+    public let handlesGlobalVersionGate: Bool
     public let acceptHeader: String
 
     public init(
@@ -20,12 +21,14 @@ public struct APIEndpoint: Sendable {
         path: String,
         queryItems: [URLQueryItem] = [],
         requiresAuth: Bool = true,
+        handlesGlobalVersionGate: Bool = true,
         acceptHeader: String = "application/json"
     ) {
         self.method = method
         self.path = path
         self.queryItems = queryItems
         self.requiresAuth = requiresAuth
+        self.handlesGlobalVersionGate = handlesGlobalVersionGate
         self.acceptHeader = acceptHeader
     }
 }

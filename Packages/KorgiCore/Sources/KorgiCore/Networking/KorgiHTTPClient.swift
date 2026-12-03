@@ -6,10 +6,11 @@ import Foundation
 /// `X-Timezone`, `X-App-Version`), decodes server error envelopes `{ error: { code, message, details? } }`,
 /// and enforces global `401` (`unauthorized`) and `426` (`app_outdated`) handling.
 public final class KorgiHTTPClient: Sendable {
+    public let environment: ClientEnvironment
+
     private let session: URLSession
     private let sessionStore: any ServerSessionStorage
     private let credentialStore: CredentialStore
-    private let environment: ClientEnvironment
     private let statusHandler: (any HTTPStatusEventHandler)?
 
     public init(
@@ -31,11 +32,12 @@ public final class KorgiHTTPClient: Sendable {
         serverURL overrideServerURL: ServerURL? = nil,
         responseType: Response.Type = Response.self
     ) async throws(KorgiAPIError) -> Response {
-        let request = try buildRequest(for: endpoint, bodyData: nil, serverURL: overrideServerURL)
+        let serverURL = try resolveServerURL(overrideServerURL)
+        let request = try buildRequest(for: endpoint, bodyData: nil, serverURL: serverURL)
         return try await execute(
             request: request,
             endpoint: endpoint,
-            serverURL: try resolveServerURL(overrideServerURL),
+            serverURL: serverURL,
             responseType: responseType
         )
     }
@@ -46,17 +48,18 @@ public final class KorgiHTTPClient: Sendable {
         serverURL overrideServerURL: ServerURL? = nil,
         responseType: Response.Type = Response.self
     ) async throws(KorgiAPIError) -> Response {
+        let serverURL = try resolveServerURL(overrideServerURL)
         let encodedBody: Data
         do {
             encodedBody = try KorgiCoding.makeEncoder().encode(body)
         } catch {
             throw .encoding(String(describing: error))
         }
-        let request = try buildRequest(for: endpoint, bodyData: encodedBody, serverURL: overrideServerURL)
+        let request = try buildRequest(for: endpoint, bodyData: encodedBody, serverURL: serverURL)
         return try await execute(
             request: request,
             endpoint: endpoint,
-            serverURL: try resolveServerURL(overrideServerURL),
+            serverURL: serverURL,
             responseType: responseType
         )
     }
@@ -133,7 +136,7 @@ public final class KorgiHTTPClient: Sendable {
         }
 
         try await handleErrorResponse(
-            statusCode: statusCode,
+            httpResponse: httpResponse,
             data: data,
             endpoint: endpoint,
             serverURL: serverURL
@@ -141,16 +144,21 @@ public final class KorgiHTTPClient: Sendable {
     }
 
     private func handleErrorResponse(
-        statusCode: Int,
+        httpResponse: HTTPURLResponse,
         data: Data,
         endpoint: APIEndpoint,
         serverURL: ServerURL
     ) async throws(KorgiAPIError) -> Never {
+        let statusCode = httpResponse.statusCode
+        let headerRetryAfter = parseRetryAfterHeader(httpResponse)
+
         if let envelope = try? KorgiCoding.makeDecoder().decode(ErrorResponse.self, from: data) {
             let body = envelope.error
 
             if body.code == .appOutdated || statusCode == 426 {
-                await statusHandler?.handleAppOutdated(minVersion: body.minVersion, error: body)
+                if endpoint.handlesGlobalVersionGate {
+                    await statusHandler?.handleAppOutdated(minVersion: body.minVersion, error: body)
+                }
                 throw .appOutdated(minVersion: body.minVersion, body: body)
             }
 
@@ -161,6 +169,11 @@ public final class KorgiHTTPClient: Sendable {
                 throw .unauthorized(body)
             }
 
+            if body.code == .rateLimited || statusCode == 429 {
+                let retryAfter = body.details?["retryAfterSeconds"]?.intValue ?? headerRetryAfter
+                throw .rateLimited(retryAfterSeconds: retryAfter, body: body)
+            }
+
             throw .serverError(statusCode: statusCode, body: body)
         }
 
@@ -169,7 +182,9 @@ public final class KorgiHTTPClient: Sendable {
                 code: .appOutdated,
                 message: "This version of the app is no longer supported"
             )
-            await statusHandler?.handleAppOutdated(minVersion: nil, error: fallback)
+            if endpoint.handlesGlobalVersionGate {
+                await statusHandler?.handleAppOutdated(minVersion: nil, error: fallback)
+            }
             throw .appOutdated(minVersion: nil, body: fallback)
         }
 
@@ -181,8 +196,24 @@ public final class KorgiHTTPClient: Sendable {
             throw .unauthorized(fallback)
         }
 
+        if statusCode == 429 {
+            let fallback = ErrorBody(code: .rateLimited, message: "Too many requests")
+            throw .rateLimited(retryAfterSeconds: headerRetryAfter, body: fallback)
+        }
+
         let bodyText = String(data: data, encoding: .utf8)
         throw .unexpectedStatusCode(statusCode, bodyText: bodyText)
+    }
+
+    private func parseRetryAfterHeader(_ response: HTTPURLResponse) -> Int? {
+        guard let raw = response.value(forHTTPHeaderField: "Retry-After")?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              let seconds = Int(raw),
+              seconds > 0
+        else {
+            return nil
+        }
+        return seconds
     }
 
     private func resetSessionForUnauthorized(serverURL: ServerURL, body: ErrorBody) async {

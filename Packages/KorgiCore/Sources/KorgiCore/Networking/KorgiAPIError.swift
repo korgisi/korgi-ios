@@ -5,6 +5,7 @@ public enum KorgiAPIError: Error, Equatable, Sendable {
     case invalidURL
     case appOutdated(minVersion: String?, body: ErrorBody)
     case unauthorized(ErrorBody)
+    case rateLimited(retryAfterSeconds: Int?, body: ErrorBody)
     case serverError(statusCode: Int, body: ErrorBody)
     case unexpectedStatusCode(Int, bodyText: String?)
     case transport(URLError.Code, description: String)
@@ -17,6 +18,7 @@ public enum KorgiAPIError: Error, Equatable, Sendable {
         switch self {
         case .appOutdated(_, let body),
              .unauthorized(let body),
+             .rateLimited(_, let body),
              .serverError(_, let body):
             return body.code
         default:
@@ -28,10 +30,30 @@ public enum KorgiAPIError: Error, Equatable, Sendable {
         switch self {
         case .appOutdated(_, let body),
              .unauthorized(let body),
+             .rateLimited(_, let body),
              .serverError(_, let body):
             return body
         default:
             return nil
+        }
+    }
+
+    public var isTLSError: Bool {
+        guard case .transport(let code, _) = self else {
+            return false
+        }
+        switch code {
+        case .secureConnectionFailed,
+             .serverCertificateHasBadDate,
+             .serverCertificateUntrusted,
+             .serverCertificateHasUnknownRoot,
+             .serverCertificateNotYetValid,
+             .clientCertificateRejected,
+             .clientCertificateRequired,
+             .appTransportSecurityRequiresSecureConnection:
+            return true
+        default:
+            return false
         }
     }
 

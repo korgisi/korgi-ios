@@ -1,11 +1,61 @@
 "app.name" = "Korgi";
+
+/* Update required */
 "update.title" = "Update Korgi";
 "update.message" = "Your server requires a newer version of Korgi to continue.";
 "update.min_version" = "Minimum required version: %@";
 "update.action" = "Open App Store";
+
+/* Offline banner */
 "offline.banner" = "You are offline. Viewing cached chats in read-only mode.";
 "offline.retry" = "Retry";
+
+/* Step 1: Server onboarding */
 "onboarding.title" = "Connect to your Korgi server";
-"onboarding.subtitle" = "Enter your self-hosted server URL to get started.";
+"onboarding.subtitle" = "Enter the address of your self-hosted Korgi server.";
+"onboarding.url_label" = "Server URL";
+"onboarding.url_placeholder" = "korgi.example.com";
+"onboarding.url_hint" = "HTTPS is used by default. HTTP is allowed on local networks.";
+"onboarding.continue" = "Continue";
+"onboarding.verifying" = "Connecting…";
+"onboarding.error.invalid_url" = "Enter a valid server address (for example, korgi.example.com or http://192.168.1.10:8000).";
+"onboarding.error.unreachable" = "Could not reach this server. Check the address and your network connection.";
+"onboarding.error.tls" = "Secure connection (TLS/HTTPS) failed. Verify the server's SSL certificate or use HTTPS.";
+"onboarding.error.not_korgi" = "Not a Korgi server. The server did not return a valid Korgi server profile.";
+"onboarding.error.app_outdated" = "This version of Korgi is too old for this server. Update Korgi to continue.";
+"onboarding.error.app_outdated_version" = "This server requires Korgi %@ or newer. Update Korgi to continue.";
+"onboarding.error.generic" = "The server returned an unexpected error (%@). Try again later.";
+
+/* Step 2: Login */
 "login.title" = "Sign in";
+"login.subtitle" = "Use the admin credentials configured on your Korgi server.";
+"login.change_server" = "Change server";
+"login.username_label" = "Username";
+"login.username_placeholder" = "admin";
+"login.password_label" = "Password";
+"login.password_placeholder" = "Password";
+"login.submit" = "Sign in";
+"login.signing_in" = "Signing in…";
 "login.session_expired" = "Your session expired. Sign in again to continue.";
+"login.signed_out" = "You have been signed out.";
+"login.error.empty" = "Enter your username and password.";
+"login.error.invalid_credentials" = "Incorrect username or password.";
+"login.error.rate_limited" = "Too many failed sign-in attempts. Please wait before trying again.";
+"login.error.rate_limited_seconds" = "Too many failed sign-in attempts. Try again in %d s.";
+"login.error.unreachable" = "Could not reach your server. Check your connection and try again.";
+"login.error.tls" = "Secure connection (TLS/HTTPS) failed while signing in.";
+"login.error.keychain" = "Could not save your session securely in Keychain.";
+"login.error.generic" = "Sign in failed (%@). Try again.";
+
+/* Authenticated home shell */
+"home.section.pinned" = "Pinned";
+"home.section.today" = "Today";
+"home.section.this_week" = "This Week";
+"home.section.this_month" = "This Month";
+"home.section.older" = "Older";
+"home.section.bots" = "Bots";
+"home.empty.title" = "No chats yet";
+"home.empty.subtitle" = "Connected to %@";
+"home.action.refresh" = "Refresh";
+"home.action.sign_out" = "Sign out";
+"home.action.change_server" = "Change server";
