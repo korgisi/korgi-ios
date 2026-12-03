@@ -3,7 +3,7 @@ import KorgiCore
 import UIKit
 import UserNotifications
 
-enum PushPermissionState: Equatable {
+enum PushPermissionState: Equatable, Sendable {
     case notDetermined
     case authorized
     case denied
@@ -154,7 +154,8 @@ final class KorgiAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
 /// Helper wrapping `UNUserNotificationCenter` permissions, APNs registration trigger,
 /// delivered-notification cleanup, and icon badge synchronization.
 enum SystemPushManager {
-    @MainActor
+    /// Nonisolated so `UNNotificationSettings` (non-`Sendable` on iOS 18 SDK / Xcode 16)
+    /// is never sent across actor boundaries; only the `Sendable` `PushPermissionState` crosses.
     static func permissionState() async -> PushPermissionState {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         return PushPermissionState(status: settings.authorizationStatus)
