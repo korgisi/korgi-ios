@@ -1,4 +1,6 @@
 "app.name" = "Korgi";
+"common.ok" = "ОК";
+"common.close" = "Закрыть";
 
 /* Update required */
 "update.title" = "Обновите Korgi";
@@ -60,3 +62,59 @@
 "home.action.refresh" = "Обновить";
 "home.action.sign_out" = "Выйти";
 "home.action.change_server" = "Сменить сервер";
+
+/* Chat screen */
+"chat.nav.drawer" = "Открыть список чатов";
+"chat.nav.new_chat" = "Новый чат";
+"chat.incognito.toggle" = "Режим инкогнито";
+"chat.incognito.active" = "Чат инкогнито";
+"chat.incognito.banner" = "Чат инкогнито — не сохраняется в истории и на устройстве.";
+"chat.empty.greeting" = "Привет!";
+"chat.empty.subtitle" = "Спросите Korgi о чём угодно или выберите подсказку ниже.";
+"chat.empty.start_chat" = "Начать чат";
+"chat.empty.create_bot" = "Создать бота Korgi";
+"chat.suggestion.1" = "Помоги расставить приоритеты на сегодня";
+"chat.suggestion.2" = "Составь чёткий технический план";
+"chat.suggestion.3" = "Объясни сложную тему простыми словами";
+"chat.suggestion.4" = "Предложи идеи для нового проекта";
+"chat.composer.placeholder" = "Сообщение Korgi…";
+"chat.composer.placeholder_streaming" = "Скорректировать или поставить в очередь…";
+"chat.composer.attach" = "Прикрепить файл";
+"chat.composer.goal_mode" = "Режим цели";
+"chat.composer.send" = "Отправить";
+"chat.composer.stop" = "Остановить";
+"chat.model.default" = "Модель по умолчанию";
+"chat.model.picker_title" = "Выбор модели";
+"chat.model.default_section" = "По умолчанию";
+"chat.model.available_section" = "Доступные модели";
+"chat.model.search" = "Поиск моделей OpenRouter";
+"chat.queue_mode.steer" = "Скорректировать текущий запуск";
+"chat.queue_mode.queue" = "В очередь после запуска";
+"chat.queue_mode.steer_short" = "Коррекция";
+"chat.queue_mode.queue_short" = "Очередь";
+"chat.queue.cancel" = "Отменить сообщение в очереди";
+"chat.queue.queued_item" = "Сообщение в очереди";
+"chat.thinking" = "Думаю…";
+"chat.reasoning.active" = "Размышляю…";
+"chat.reasoning.done" = "Ход мыслей";
+"chat.compacting" = "Сжатие предыдущих сообщений…";
+"chat.compaction_divider" = "Предыдущие сообщения сжаты";
+"chat.scheduled_trigger" = "Запланированный запуск: %@";
+"chat.scheduled_trigger_default" = "Запланированный запуск";
+"chat.scroll_to_latest" = "К последнему сообщению";
+"chat.waiting_input" = "Ожидается ваш ответ для продолжения.";
+"chat.interrupted.message" = "Запуск был прерван до завершения.";
+"chat.interrupted.resume" = "Продолжить";
+"chat.code.copy" = "Копировать";
+"chat.code.copied" = "Скопировано";
+"chat.stop_reason.max_steps" = "Остановлено: достигнут лимит шагов.";
+"chat.stop_reason.budget" = "Остановлено: достигнут лимит токенов или стоимости.";
+"chat.stop_reason.timeout" = "Остановлено: истекло время ожидания.";
+"chat.stop_reason.doom_loop" = "Остановлено: обнаружены повторяющиеся вызовы инструментов.";
+"chat.error.retry" = "Повторить";
+"chat.error.rate_limited" = "Слишком много запросов. Подождите немного и попробуйте снова.";
+"chat.error.generic" = "Произошла ошибка при обращении к серверу.";
+"chat.attachments.coming_soon_title" = "Вложения";
+"chat.attachments.coming_soon_message" = "Загрузка файлов и фото появится в следующем обновлении.";
+"chat.bots.coming_soon_title" = "Боты Korgi";
+"chat.bots.coming_soon_message" = "Создание и список ботов появятся в следующем обновлении.";

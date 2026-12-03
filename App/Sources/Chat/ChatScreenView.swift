@@ -1,0 +1,391 @@
+import KorgiCore
+import SwiftUI
+
+struct ChatScreenView: View {
+    @Bindable var controller: AppSessionController
+    @Bindable var viewModel: ChatViewModel
+    let showDrawerButton: Bool
+    let onOpenDrawer: () -> Void
+    let onCreateBotTapped: () -> Void
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var isNearBottom: Bool = true
+    @State private var showAttachmentPlaceholderAlert = false
+
+    private let bottomAnchorID = "korgi-chat-bottom-anchor"
+
+    private var suggestionChips: [String] {
+        [
+            NSLocalizedString("chat.suggestion.1", comment: ""),
+            NSLocalizedString("chat.suggestion.2", comment: ""),
+            NSLocalizedString("chat.suggestion.3", comment: ""),
+            NSLocalizedString("chat.suggestion.4", comment: ""),
+        ]
+    }
+
+    var body: some View {
+        Group {
+            if viewModel.hasMessages {
+                messagesScrollView
+            } else {
+                emptyStateView
+            }
+        }
+        .background(KorgiTheme.background.ignoresSafeArea())
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                if viewModel.isOffline {
+                    OfflineBannerView {
+                        Task { await viewModel.handleForegroundResume() }
+                    }
+                }
+
+                if viewModel.isIncognito && !viewModel.canToggleIncognito {
+                    incognitoLockedBar
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ChatComposerView(
+                viewModel: viewModel,
+                availableModels: controller.models,
+                onTapAttachment: {
+                    showAttachmentPlaceholderAlert = true
+                }
+            )
+        }
+        .navigationTitle(viewModel.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if showDrawerButton {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: onOpenDrawer) {
+                        Image(systemName: "line.3.horizontal")
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                    }
+                    .accessibilityLabel(NSLocalizedString("chat.nav.drawer", comment: ""))
+                }
+            }
+
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                incognitoToolbarButton
+
+                Button {
+                    viewModel.resetForNewChat()
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                }
+                .accessibilityLabel(NSLocalizedString("chat.nav.new_chat", comment: ""))
+            }
+        }
+        .task(id: viewModel.chatId) {
+            await viewModel.openChat()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            switch newPhase {
+            case .active:
+                Task { await viewModel.handleForegroundResume() }
+            case .background:
+                viewModel.disconnectStream()
+            default:
+                break
+            }
+        }
+        .onDisappear {
+            viewModel.disconnectStream()
+        }
+        .alert(
+            NSLocalizedString("chat.attachments.coming_soon_title", comment: ""),
+            isPresented: $showAttachmentPlaceholderAlert
+        ) {
+            Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {}
+        } message: {
+            Text(NSLocalizedString("chat.attachments.coming_soon_message", comment: ""))
+        }
+    }
+
+    // MARK: - Navigation Incognito Toggle
+
+    @ViewBuilder
+    private var incognitoToolbarButton: some View {
+        if viewModel.canToggleIncognito {
+            Button {
+                viewModel.isIncognito.toggle()
+            } label: {
+                Image(systemName: "eyeglasses")
+                    .fontWeight(viewModel.isIncognito ? .bold : .regular)
+                    .foregroundStyle(viewModel.isIncognito ? KorgiTheme.incognito : KorgiTheme.textPrimary)
+            }
+            .accessibilityLabel(NSLocalizedString("chat.incognito.toggle", comment: ""))
+        } else if viewModel.isIncognito {
+            Image(systemName: "eyeglasses")
+                .fontWeight(.bold)
+                .foregroundStyle(KorgiTheme.incognito)
+                .accessibilityLabel(NSLocalizedString("chat.incognito.active", comment: ""))
+        }
+    }
+
+    private var incognitoLockedBar: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "eyeglasses")
+                .font(.caption)
+            Text(NSLocalizedString("chat.incognito.banner", comment: ""))
+                .font(.caption.weight(.medium))
+            Spacer()
+        }
+        .foregroundStyle(KorgiTheme.incognito)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+    }
+
+    // MARK: - Empty State
+
+    private var emptyStateView: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                Spacer(minLength: 32)
+
+                if let bot = viewModel.activeBot {
+                    VStack(spacing: 10) {
+                        Text(bot.avatarEmoji ?? "🤖")
+                            .font(.system(size: 52))
+                        Text(bot.name)
+                            .font(.title2.bold())
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                        if let persona = bot.persona, !persona.isEmpty {
+                            Text(persona)
+                                .font(.subheadline)
+                                .foregroundStyle(KorgiTheme.textSecondary)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(3)
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                } else {
+                    VStack(spacing: 10) {
+                        Image(systemName: viewModel.isIncognito ? "eyeglasses" : "bubble.left.and.bubble.right.fill")
+                            .font(.system(size: 42))
+                            .foregroundStyle(viewModel.isIncognito ? KorgiTheme.incognito : KorgiTheme.primary)
+                        Text(NSLocalizedString("chat.empty.greeting", comment: ""))
+                            .font(.title.bold())
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                        Text(
+                            viewModel.isIncognito
+                                ? NSLocalizedString("chat.incognito.banner", comment: "")
+                                : NSLocalizedString("chat.empty.subtitle", comment: "")
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(KorgiTheme.textSecondary)
+                        .multilineTextAlignment(.center)
+                    }
+                    .padding(.horizontal, 24)
+
+                    HStack(spacing: 12) {
+                        Button {
+                            viewModel.composerText = ""
+                        } label: {
+                            Label(
+                                NSLocalizedString("chat.empty.start_chat", comment: ""),
+                                systemImage: "square.and.pencil"
+                            )
+                            .font(.subheadline.weight(.semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(KorgiTheme.primary)
+
+                        Button(action: onCreateBotTapped) {
+                            Label(
+                                NSLocalizedString("chat.empty.create_bot", comment: ""),
+                                systemImage: "sparkles"
+                            )
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(KorgiTheme.textSecondary)
+                    }
+                }
+
+                // 4 tappable suggestion chips
+                VStack(spacing: 10) {
+                    ForEach(suggestionChips, id: \.self) { chip in
+                        Button {
+                            Task { await viewModel.sendSuggestion(chip) }
+                        } label: {
+                            HStack {
+                                Text(chip)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(KorgiTheme.textPrimary)
+                                    .multilineTextAlignment(.leading)
+                                Spacer()
+                                Image(systemName: "arrow.up.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(KorgiTheme.textSecondary)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 13)
+                            .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(KorgiTheme.border.opacity(0.8), lineWidth: 0.75)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(viewModel.isOffline)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .frame(maxWidth: 520)
+
+                Spacer(minLength: 24)
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    // MARK: - Scrollable Message List
+
+    private var messagesScrollView: some View {
+        ScrollViewReader { proxy in
+            ZStack(alignment: .bottomTrailing) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        ForEach(viewModel.storedMessages) { message in
+                            StoredMessageRow(message: message)
+                                .id(message.id)
+                        }
+
+                        if let streamingTurn = viewModel.streamingTurn {
+                            StreamingAssistantRow(turn: streamingTurn)
+                                .id("streaming-assistant-turn")
+                        }
+
+                        if viewModel.waitingInputRunId != nil {
+                            waitingInputBanner
+                        }
+
+                        if viewModel.interruptedRunId != nil && !viewModel.isStreaming {
+                            interruptedResumeBanner
+                        }
+
+                        if let errorText = viewModel.inlineError {
+                            inlineStreamErrorCard(errorText)
+                        }
+
+                        Color.clear
+                            .frame(height: 12)
+                            .id(bottomAnchorID)
+                            .onAppear { isNearBottom = true }
+                            .onDisappear { isNearBottom = false }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+                }
+                .defaultScrollAnchor(.bottom)
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: viewModel.storedMessages.count) { _, _ in
+                    if isNearBottom {
+                        scrollToBottom(proxy: proxy, animated: true)
+                    }
+                }
+                .onChange(of: viewModel.streamingTurn?.combinedText.count) { _, _ in
+                    if isNearBottom {
+                        scrollToBottom(proxy: proxy, animated: false)
+                    }
+                }
+
+                if !isNearBottom {
+                    Button {
+                        scrollToBottom(proxy: proxy, animated: true)
+                    } label: {
+                        Image(systemName: "arrow.down")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                            .padding(11)
+                            .background(.ultraThinMaterial, in: Circle())
+                            .overlay(Circle().stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75))
+                            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
+                    .accessibilityLabel(NSLocalizedString("chat.scroll_to_latest", comment: ""))
+                }
+            }
+        }
+    }
+
+    private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
+        if animated {
+            withAnimation(.easeOut(duration: 0.2)) {
+                proxy.scrollTo(bottomAnchorID, anchor: .bottom)
+            }
+        } else {
+            proxy.scrollTo(bottomAnchorID, anchor: .bottom)
+        }
+    }
+
+    // MARK: - Run Status & Error Banners
+
+    private var waitingInputBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "hand.raised.fill")
+                .foregroundStyle(.orange)
+            Text(NSLocalizedString("chat.waiting_input", comment: ""))
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(KorgiTheme.textPrimary)
+            Spacer()
+        }
+        .padding(12)
+        .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var interruptedResumeBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90")
+                .foregroundStyle(.orange)
+            Text(NSLocalizedString("chat.interrupted.message", comment: ""))
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(KorgiTheme.textPrimary)
+            Spacer()
+            Button(NSLocalizedString("chat.interrupted.resume", comment: "")) {
+                Task { await viewModel.resumeInterruptedRun() }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(KorgiTheme.primary)
+            .controlSize(.small)
+            .disabled(viewModel.isOffline)
+        }
+        .padding(12)
+        .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func inlineStreamErrorCard(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(text)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(KorgiTheme.textPrimary)
+                if viewModel.lastFailedPrompt != nil {
+                    Button(NSLocalizedString("chat.error.retry", comment: "")) {
+                        Task { await viewModel.retryLastPrompt() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(viewModel.isOffline)
+                }
+            }
+            Spacer()
+        }
+        .padding(12)
+        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+    }
+}

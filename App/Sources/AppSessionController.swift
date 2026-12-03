@@ -21,6 +21,7 @@ final class AppSessionController {
     let credentialStore: CredentialStore
     let coordinator: SessionStateCoordinator
     let apiClient: KorgiAPIClient
+    let streamClient: KorgiStreamClient
     let offlineCache: OfflineCacheStore
     let sessionManager: SessionManager
 
@@ -59,6 +60,12 @@ final class AppSessionController {
         )
         let apiClient = KorgiAPIClient(http: httpClient)
         self.apiClient = apiClient
+        self.streamClient = KorgiStreamClient(
+            httpClient: httpClient,
+            sessionStore: sessionStore,
+            credentialStore: credentialStore,
+            statusHandler: coordinator
+        )
 
         self.sessionManager = SessionManager(
             apiClient: apiClient,

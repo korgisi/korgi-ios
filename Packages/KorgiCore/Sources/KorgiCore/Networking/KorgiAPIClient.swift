@@ -102,6 +102,16 @@ public final class KorgiAPIClient: Sendable {
         )
     }
 
+    public func listQueuedMessages(chatId: String) async throws(KorgiAPIError) -> [QueuedMessage] {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/chats/\(escapePath(chatId))/queue"))
+    }
+
+    public func cancelQueuedMessage(chatId: String, messageId: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(
+            APIEndpoint(method: .delete, path: "/api/v1/chats/\(escapePath(chatId))/queue/\(escapePath(messageId))")
+        )
+    }
+
     // MARK: - Runs
 
     public func getRun(id: String) async throws(KorgiAPIError) -> RunDetail {

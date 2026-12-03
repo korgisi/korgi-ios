@@ -1,4 +1,6 @@
 "app.name" = "Korgi";
+"common.ok" = "OK";
+"common.close" = "Close";
 
 /* Update required */
 "update.title" = "Update Korgi";
@@ -60,3 +62,59 @@
 "home.action.refresh" = "Refresh";
 "home.action.sign_out" = "Sign out";
 "home.action.change_server" = "Change server";
+
+/* Chat screen */
+"chat.nav.drawer" = "Open chats drawer";
+"chat.nav.new_chat" = "New chat";
+"chat.incognito.toggle" = "Toggle incognito chat";
+"chat.incognito.active" = "Incognito chat";
+"chat.incognito.banner" = "Incognito chat — not saved to chat history or cached on device.";
+"chat.empty.greeting" = "Hi there!";
+"chat.empty.subtitle" = "Ask Korgi anything or pick a starter below.";
+"chat.empty.start_chat" = "Start chat";
+"chat.empty.create_bot" = "Create Korgi bot";
+"chat.suggestion.1" = "Summarize my priorities for today";
+"chat.suggestion.2" = "Help me draft a clear technical plan";
+"chat.suggestion.3" = "Explain a complex concept simply";
+"chat.suggestion.4" = "Brainstorm ideas for my next project";
+"chat.composer.placeholder" = "Message Korgi…";
+"chat.composer.placeholder_streaming" = "Steer or queue a follow-up…";
+"chat.composer.attach" = "Add attachment";
+"chat.composer.goal_mode" = "Toggle Goal mode";
+"chat.composer.send" = "Send message";
+"chat.composer.stop" = "Stop generation";
+"chat.model.default" = "Default model";
+"chat.model.picker_title" = "Select Model";
+"chat.model.default_section" = "Default";
+"chat.model.available_section" = "Available Models";
+"chat.model.search" = "Search OpenRouter models";
+"chat.queue_mode.steer" = "Steer active run";
+"chat.queue_mode.queue" = "Queue after run";
+"chat.queue_mode.steer_short" = "Steer";
+"chat.queue_mode.queue_short" = "Queue";
+"chat.queue.cancel" = "Cancel queued message";
+"chat.queue.queued_item" = "Queued message";
+"chat.thinking" = "Thinking…";
+"chat.reasoning.active" = "Thinking…";
+"chat.reasoning.done" = "Thought process";
+"chat.compacting" = "Summarising earlier messages…";
+"chat.compaction_divider" = "Earlier messages summarised";
+"chat.scheduled_trigger" = "Scheduled follow-up: %@";
+"chat.scheduled_trigger_default" = "Follow-up";
+"chat.scroll_to_latest" = "Scroll to latest";
+"chat.waiting_input" = "Waiting for your response to continue.";
+"chat.interrupted.message" = "This run was interrupted before finishing.";
+"chat.interrupted.resume" = "Resume";
+"chat.code.copy" = "Copy";
+"chat.code.copied" = "Copied";
+"chat.stop_reason.max_steps" = "Stopped: reached step limit.";
+"chat.stop_reason.budget" = "Stopped: reached token or cost limit.";
+"chat.stop_reason.timeout" = "Stopped: run timed out.";
+"chat.stop_reason.doom_loop" = "Stopped: repeated identical tool calls.";
+"chat.error.retry" = "Retry";
+"chat.error.rate_limited" = "Too many requests. Please wait a moment and try again.";
+"chat.error.generic" = "Something went wrong while talking to the server.";
+"chat.attachments.coming_soon_title" = "Attachments";
+"chat.attachments.coming_soon_message" = "File and photo uploads are coming in the next update.";
+"chat.bots.coming_soon_title" = "Korgi Bots";
+"chat.bots.coming_soon_message" = "Bot creation and directory management are coming in the next update.";

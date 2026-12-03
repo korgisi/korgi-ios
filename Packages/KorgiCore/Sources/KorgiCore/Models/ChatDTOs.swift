@@ -664,17 +664,23 @@ public struct SendMessageRequest: Equatable, Hashable, Sendable, Codable {
     public let modelId: String?
     public let isIncognito: Bool
     public let mode: QueueMode
+    public let botId: String?
+    public let goalMode: Bool?
 
     public init(
         message: UiMessage,
         modelId: String? = nil,
         isIncognito: Bool = false,
-        mode: QueueMode = .steer
+        mode: QueueMode = .steer,
+        botId: String? = nil,
+        goalMode: Bool? = nil
     ) {
         self.message = message
         self.modelId = modelId
         self.isIncognito = isIncognito
         self.mode = mode
+        self.botId = botId
+        self.goalMode = goalMode
     }
 }
 
