@@ -91,7 +91,9 @@ final class AppSessionController {
             session: .shared,
             sessionStore: sessionStore,
             credentialStore: credentialStore,
-            environment: ClientEnvironment(),
+            environment: ClientEnvironment(
+                acceptLanguageProvider: { AppLocalization.effectiveAcceptLanguage() }
+            ),
             statusHandler: coordinator
         )
         let apiClient = KorgiAPIClient(http: httpClient)
@@ -133,6 +135,9 @@ final class AppSessionController {
                     self.authSessionGeneration += 1
                     self.stopRealtimeEvents()
                     self.me = nil
+                    self.cachedChatList = ChatList()
+                    self.cachedBots = []
+                    self.lastBookmarkChangedSignal = nil
                     self.isOffline = false
                     await self.attachmentTransferManager.clearAll()
                 }

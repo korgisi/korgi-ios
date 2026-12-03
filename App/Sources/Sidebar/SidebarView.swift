@@ -25,6 +25,7 @@ struct SidebarView: View {
     let onOpenSettings: () -> Void
     let onOpenComingSoon: (String, String) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var searchQuery: String = ""
     @State private var chatToRename: ChatListItem?
@@ -92,20 +93,20 @@ struct SidebarView: View {
             bottomDock
         }
         .alert(
-            NSLocalizedString("sidebar.rename.title", comment: ""),
+            AppLocalization.string("sidebar.rename.title"),
             isPresented: Binding(
                 get: { chatToRename != nil },
                 set: { if !$0 { chatToRename = nil } }
             )
         ) {
             TextField(
-                NSLocalizedString("sidebar.rename.placeholder", comment: ""),
+                AppLocalization.string("sidebar.rename.placeholder"),
                 text: $renameText
             )
-            Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {
+            Button(AppLocalization.string("common.cancel"), role: .cancel) {
                 chatToRename = nil
             }
-            Button(NSLocalizedString("sidebar.rename.save", comment: "")) {
+            Button(AppLocalization.string("sidebar.rename.save")) {
                 if let chat = chatToRename {
                     let newTitle = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
                     chatToRename = nil
@@ -114,20 +115,20 @@ struct SidebarView: View {
                         do {
                             try await controller.renameChat(id: chat.id, title: newTitle)
                         } catch {
-                            actionErrorMessage = NSLocalizedString("sidebar.error.rename", comment: "")
+                            actionErrorMessage = AppLocalization.string("sidebar.error.rename")
                         }
                     }
                 }
             }
         }
         .alert(
-            NSLocalizedString("sidebar.error.title", comment: ""),
+            AppLocalization.string("sidebar.error.title"),
             isPresented: Binding(
                 get: { actionErrorMessage != nil },
                 set: { if !$0 { actionErrorMessage = nil } }
             )
         ) {
-            Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {
+            Button(AppLocalization.string("common.ok"), role: .cancel) {
                 actionErrorMessage = nil
             }
         } message: {
@@ -165,6 +166,7 @@ struct SidebarView: View {
                 }
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("\(AppLocalization.string("a11y.open_settings")), \(displayUsername)")
 
             Spacer()
 
@@ -176,9 +178,11 @@ struct SidebarView: View {
                         .frame(width: 36, height: 36)
                         .background(.ultraThinMaterial, in: Circle())
                         .overlay(Circle().stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(NSLocalizedString("sidebar.collapse", comment: ""))
+                .accessibilityLabel(AppLocalization.string("sidebar.collapse"))
             }
         }
         .padding(.horizontal, 16)
@@ -193,47 +197,47 @@ struct SidebarView: View {
             if controller.cachedBots.isEmpty {
                 quickNavRow(
                     icon: "square.and.pencil",
-                    title: NSLocalizedString("chat.empty.start_chat", comment: "")
+                    title: AppLocalization.string("chat.empty.start_chat")
                 ) {
                     onStartNewChat(nil)
                 }
 
                 quickNavRow(
                     icon: "sparkles",
-                    title: NSLocalizedString("chat.empty.create_bot", comment: "")
+                    title: AppLocalization.string("chat.empty.create_bot")
                 ) {
                     onOpenComingSoon(
-                        NSLocalizedString("chat.bots.coming_soon_title", comment: ""),
-                        NSLocalizedString("chat.bots.coming_soon_message", comment: "")
+                        AppLocalization.string("chat.bots.coming_soon_title"),
+                        AppLocalization.string("chat.bots.coming_soon_message")
                     )
                 }
             } else {
                 quickNavRow(
                     icon: "sparkles",
-                    title: NSLocalizedString("sidebar.nav.bots", comment: ""),
+                    title: AppLocalization.string("sidebar.nav.bots"),
                     badgeCount: controller.cachedBots.count,
                     badgeStyle: .neutral
                 ) {
                     onOpenComingSoon(
-                        NSLocalizedString("chat.bots.coming_soon_title", comment: ""),
-                        NSLocalizedString("chat.bots.coming_soon_message", comment: "")
+                        AppLocalization.string("chat.bots.coming_soon_title"),
+                        AppLocalization.string("chat.bots.coming_soon_message")
                     )
                 }
             }
 
             quickNavRow(
                 icon: "square.stack.3d.up",
-                title: NSLocalizedString("sidebar.nav.artifacts", comment: "")
+                title: AppLocalization.string("sidebar.nav.artifacts")
             ) {
                 onOpenComingSoon(
-                    NSLocalizedString("sidebar.nav.artifacts", comment: ""),
-                    NSLocalizedString("sidebar.coming_soon.artifacts", comment: "")
+                    AppLocalization.string("sidebar.nav.artifacts"),
+                    AppLocalization.string("sidebar.coming_soon.artifacts")
                 )
             }
 
             quickNavRow(
                 icon: isBookmarksSelected ? "bookmark.fill" : "bookmark",
-                title: NSLocalizedString("sidebar.nav.bookmarks", comment: ""),
+                title: AppLocalization.string("sidebar.nav.bookmarks"),
                 isSelected: isBookmarksSelected
             ) {
                 onOpenBookmarks()
@@ -241,13 +245,13 @@ struct SidebarView: View {
 
             quickNavRow(
                 icon: "bell",
-                title: NSLocalizedString("sidebar.nav.notifications", comment: ""),
+                title: AppLocalization.string("sidebar.nav.notifications"),
                 badgeCount: controller.unreadNotificationCount,
                 badgeStyle: .accent
             ) {
                 onOpenComingSoon(
-                    NSLocalizedString("sidebar.nav.notifications", comment: ""),
-                    NSLocalizedString("sidebar.coming_soon.notifications", comment: "")
+                    AppLocalization.string("sidebar.nav.notifications"),
+                    AppLocalization.string("sidebar.coming_soon.notifications")
                 )
             }
         }
@@ -269,9 +273,10 @@ struct SidebarView: View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(isSelected ? KorgiTheme.primary : KorgiTheme.textSecondary)
                     .frame(width: 22)
+                    .accessibilityHidden(true)
 
                 Text(title)
                     .font(.body.weight(isSelected ? .semibold : .medium))
@@ -308,7 +313,7 @@ struct SidebarView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 filterPill(
-                    title: NSLocalizedString("sidebar.filter.all", comment: ""),
+                    title: AppLocalization.string("sidebar.filter.all"),
                     icon: nil,
                     isSelected: controller.activeBotFilter == .all
                 ) {
@@ -316,7 +321,7 @@ struct SidebarView: View {
                 }
 
                 filterPill(
-                    title: NSLocalizedString("sidebar.filter.regular", comment: ""),
+                    title: AppLocalization.string("sidebar.filter.regular"),
                     icon: nil,
                     isSelected: controller.activeBotFilter == .regularOnly
                 ) {
@@ -336,7 +341,7 @@ struct SidebarView: View {
                             onStartNewChat(bot)
                         } label: {
                             Label(
-                                String(format: NSLocalizedString("sidebar.bot.new_chat", comment: ""), bot.name),
+                                String(format: AppLocalization.string("sidebar.bot.new_chat"), bot.name),
                                 systemImage: "square.and.pencil"
                             )
                         }
@@ -383,13 +388,13 @@ struct SidebarView: View {
 
     private var emptyConversationsRow: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(NSLocalizedString("sidebar.conversations.title", comment: ""))
+            Text(AppLocalization.string("sidebar.conversations.title"))
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(KorgiTheme.textMuted)
             Text(
                 searchQuery.isEmpty
-                    ? NSLocalizedString("home.empty.title", comment: "")
-                    : NSLocalizedString("sidebar.search.no_results", comment: "")
+                    ? AppLocalization.string("home.empty.title")
+                    : AppLocalization.string("sidebar.search.no_results")
             )
             .font(.subheadline)
             .foregroundStyle(KorgiTheme.textMuted)
@@ -413,8 +418,8 @@ struct SidebarView: View {
                             } label: {
                                 Label(
                                     chat.isPinned
-                                        ? NSLocalizedString("sidebar.action.unpin", comment: "")
-                                        : NSLocalizedString("sidebar.action.pin", comment: ""),
+                                        ? AppLocalization.string("sidebar.action.unpin")
+                                        : AppLocalization.string("sidebar.action.pin"),
                                     systemImage: chat.isPinned ? "pin.slash" : "pin"
                                 )
                             }
@@ -423,12 +428,12 @@ struct SidebarView: View {
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button {
                                 triggerHaptic(.medium)
-                                withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                                withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08)) {
                                     chatToDelete = chat
                                 }
                             } label: {
                                 Label(
-                                    NSLocalizedString("sidebar.action.delete", comment: ""),
+                                    AppLocalization.string("sidebar.action.delete"),
                                     systemImage: "trash"
                                 )
                             }
@@ -439,7 +444,7 @@ struct SidebarView: View {
                                 beginRename(chat)
                             } label: {
                                 Label(
-                                    NSLocalizedString("sidebar.action.rename", comment: ""),
+                                    AppLocalization.string("sidebar.action.rename"),
                                     systemImage: "pencil"
                                 )
                             }
@@ -452,8 +457,8 @@ struct SidebarView: View {
                             } label: {
                                 Label(
                                     chat.isPinned
-                                        ? NSLocalizedString("sidebar.action.unpin", comment: "")
-                                        : NSLocalizedString("sidebar.action.pin", comment: ""),
+                                        ? AppLocalization.string("sidebar.action.unpin")
+                                        : AppLocalization.string("sidebar.action.pin"),
                                     systemImage: chat.isPinned ? "pin.slash" : "pin"
                                 )
                             }
@@ -463,7 +468,7 @@ struct SidebarView: View {
                                 beginRename(chat)
                             } label: {
                                 Label(
-                                    NSLocalizedString("sidebar.action.rename", comment: ""),
+                                    AppLocalization.string("sidebar.action.rename"),
                                     systemImage: "pencil"
                                 )
                             }
@@ -472,19 +477,19 @@ struct SidebarView: View {
 
                             Button(role: .destructive) {
                                 triggerHaptic(.medium)
-                                withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                                withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08)) {
                                     chatToDelete = chat
                                 }
                             } label: {
                                 Label(
-                                    NSLocalizedString("sidebar.action.delete", comment: ""),
+                                    AppLocalization.string("sidebar.action.delete"),
                                     systemImage: "trash"
                                 )
                             }
                         }
                 }
             } header: {
-                Text(NSLocalizedString(titleKey, comment: ""))
+                Text(AppLocalization.string(titleKey))
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(KorgiTheme.textMuted)
                     .textCase(nil)
@@ -568,6 +573,8 @@ struct SidebarView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("sidebar.chat_row.\(chat.id)")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
 
             if isConfirmingDelete {
                 HStack(spacing: 6) {
@@ -592,12 +599,12 @@ struct SidebarView: View {
                 .frame(width: 40, height: 40)
                 .allowsHitTesting(false)
                 .confirmationDialog(
-                    NSLocalizedString("sidebar.delete.title", comment: ""),
+                    AppLocalization.string("sidebar.delete.title"),
                     isPresented: Binding(
                         get: { chatToDelete?.id == chat.id },
                         set: { isPresented in
                             if !isPresented, chatToDelete?.id == chat.id {
-                                withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                                withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08)) {
                                     chatToDelete = nil
                                 }
                             }
@@ -605,20 +612,21 @@ struct SidebarView: View {
                     ),
                     titleVisibility: .visible
                 ) {
-                    Button(NSLocalizedString("sidebar.delete.confirm", comment: ""), role: .destructive) {
+                    Button(AppLocalization.string("sidebar.delete.confirm"), role: .destructive) {
                         chatToDelete = nil
                         performDelete(chat)
                     }
-                    Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {
-                        withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                    .accessibilityIdentifier("sidebar.delete_confirm_button")
+                    Button(AppLocalization.string("common.cancel"), role: .cancel) {
+                        withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08)) {
                             chatToDelete = nil
                         }
                     }
                 } message: {
-                    Text(NSLocalizedString("sidebar.delete.message", comment: ""))
+                    Text(AppLocalization.string("sidebar.delete.message"))
                 }
         }
-        .animation(.spring(duration: 0.22, bounce: 0.08), value: isConfirmingDelete)
+        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08), value: isConfirmingDelete)
     }
 
     // MARK: - Grok-Style Floating Bottom Dock (Settings + Search + New Chat)
@@ -627,7 +635,7 @@ struct SidebarView: View {
         HStack(spacing: 10) {
             Button(action: onOpenSettings) {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(KorgiTheme.textPrimary)
                     .frame(width: 44, height: 44)
                     .background(.ultraThinMaterial, in: Circle())
@@ -635,16 +643,17 @@ struct SidebarView: View {
                     .shadow(color: .black.opacity(0.06), radius: 8, y: 2)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(NSLocalizedString("settings.title", comment: ""))
+            .accessibilityLabel(AppLocalization.string("settings.title"))
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.subheadline)
                     .foregroundStyle(KorgiTheme.textMuted)
+                    .accessibilityHidden(true)
                 TextField(
                     "",
                     text: $searchQuery,
-                    prompt: Text(NSLocalizedString("sidebar.search.placeholder", comment: ""))
+                    prompt: Text(AppLocalization.string("sidebar.search.placeholder"))
                         .foregroundStyle(KorgiTheme.textMuted)
                 )
                 .font(.subheadline)
@@ -659,8 +668,11 @@ struct SidebarView: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.subheadline)
                             .foregroundStyle(KorgiTheme.textMuted)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(AppLocalization.string("a11y.clear_search"))
                 }
             }
             .padding(.horizontal, 14)
@@ -680,14 +692,14 @@ struct SidebarView: View {
                 onStartNewChat(botForNewChat)
             } label: {
                 Image(systemName: "square.and.pencil")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(KorgiTheme.surface)
                     .frame(width: 44, height: 44)
                     .background(KorgiTheme.textPrimary, in: Circle())
                     .shadow(color: .black.opacity(0.14), radius: 10, y: 3)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(NSLocalizedString("chat.nav.new_chat", comment: ""))
+            .accessibilityLabel(AppLocalization.string("chat.nav.new_chat"))
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
@@ -706,7 +718,7 @@ struct SidebarView: View {
             do {
                 try await controller.pinOrUnpinChat(chat)
             } catch {
-                actionErrorMessage = NSLocalizedString("sidebar.error.pin", comment: "")
+                actionErrorMessage = AppLocalization.string("sidebar.error.pin")
             }
         }
     }
@@ -720,12 +732,12 @@ struct SidebarView: View {
                 }
             } catch let error as KorgiAPIError {
                 if error.errorCode == .conflict {
-                    actionErrorMessage = NSLocalizedString("sidebar.error.delete_active_run", comment: "")
+                    actionErrorMessage = AppLocalization.string("sidebar.error.delete_active_run")
                 } else {
-                    actionErrorMessage = NSLocalizedString("sidebar.error.delete", comment: "")
+                    actionErrorMessage = AppLocalization.string("sidebar.error.delete")
                 }
             } catch {
-                actionErrorMessage = NSLocalizedString("sidebar.error.delete", comment: "")
+                actionErrorMessage = AppLocalization.string("sidebar.error.delete")
             }
         }
     }

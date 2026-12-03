@@ -61,7 +61,7 @@ struct StoredMessageRow: View {
             HStack {
                 Spacer()
                 Label(
-                    String(format: NSLocalizedString("chat.scheduled_trigger", comment: ""), triggerTitle),
+                    String(format: AppLocalization.string("chat.scheduled_trigger"), triggerTitle),
                     systemImage: "clock.badge.checkmark"
                 )
                 .font(.caption.weight(.medium))
@@ -141,7 +141,7 @@ struct StoredMessageRow: View {
         let canBookmark = message.canBookmark(inIncognitoChat: isIncognito) && onToggleBookmark != nil
 
         if canCopy || canBookmark {
-            HStack(spacing: 14) {
+            HStack(spacing: 4) {
                 if canCopy {
                     Button {
                         onCopyMessage?(message)
@@ -149,11 +149,11 @@ struct StoredMessageRow: View {
                         Image(systemName: "doc.on.doc")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(KorgiTheme.textMuted)
-                            .frame(width: 28, height: 28)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(NSLocalizedString("chat.code.copy", comment: ""))
+                    .accessibilityLabel(AppLocalization.string("chat.code.copy"))
                 }
 
                 if canBookmark {
@@ -163,7 +163,7 @@ struct StoredMessageRow: View {
                         Image(systemName: message.isBookmarked ? "bookmark.fill" : "bookmark")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(message.isBookmarked ? KorgiTheme.primary : KorgiTheme.textMuted)
-                            .frame(width: 28, height: 28)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -171,14 +171,14 @@ struct StoredMessageRow: View {
                     .opacity(isOffline ? 0.45 : 1)
                     .accessibilityLabel(
                         message.isBookmarked
-                            ? NSLocalizedString("bookmarks.action.remove", comment: "")
-                            : NSLocalizedString("chat.bookmark.add", comment: "")
+                            ? AppLocalization.string("bookmarks.action.remove")
+                            : AppLocalization.string("chat.bookmark.add")
                     )
                 }
 
                 Spacer()
             }
-            .padding(.top, 2)
+            .padding(.top, -6)
         }
     }
 
@@ -205,7 +205,7 @@ struct StoredMessageRow: View {
     private var scheduledTriggerTitle: String? {
         for part in message.parts {
             if case .data(let dataPart) = part, dataPart.type == "data-scheduled-trigger" {
-                return dataPart.data["title"]?.stringValue ?? NSLocalizedString("chat.scheduled_trigger_default", comment: "")
+                return dataPart.data["title"]?.stringValue ?? AppLocalization.string("chat.scheduled_trigger_default")
             }
         }
         return nil
@@ -266,7 +266,7 @@ struct StreamingAssistantRow: View {
             if turn.isCompacting {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(NSLocalizedString("chat.compacting", comment: ""))
+                    Text(AppLocalization.string("chat.compacting"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -290,7 +290,7 @@ struct StreamingAssistantRow: View {
             } else if turn.fileAttachments.isEmpty && !turn.isFinished && turn.errorMessage == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(NSLocalizedString("chat.thinking", comment: ""))
+                    Text(AppLocalization.string("chat.thinking"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -335,6 +335,7 @@ struct BotAttributionHeader: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -342,7 +343,7 @@ struct CompactionDividerView: View {
     var body: some View {
         HStack(spacing: 10) {
             Rectangle().fill(Color(.separator)).frame(height: 0.5)
-            Text(NSLocalizedString("chat.compaction_divider", comment: ""))
+            Text(AppLocalization.string("chat.compaction_divider"))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize()
@@ -371,8 +372,8 @@ struct CollapsibleReasoningView: View {
                     .font(.caption)
                 Text(
                     isStreaming
-                        ? NSLocalizedString("chat.reasoning.active", comment: "")
-                        : NSLocalizedString("chat.reasoning.done", comment: "")
+                        ? AppLocalization.string("chat.reasoning.active")
+                        : AppLocalization.string("chat.reasoning.done")
                 )
                 .font(.caption.weight(.medium))
             }
@@ -385,6 +386,11 @@ struct CollapsibleReasoningView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 10)
                 .stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.6)
+        )
+        .accessibilityValue(
+            isExpanded
+                ? AppLocalization.string("a11y.reasoning.expanded")
+                : AppLocalization.string("a11y.reasoning.collapsed")
         )
     }
 }
@@ -433,6 +439,7 @@ struct StopReasonFooterView: View {
         }
         .foregroundStyle(.orange)
         .padding(.top, 2)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -440,13 +447,13 @@ enum ChatStopReasonFormatter {
     static func localizedFooter(for stopReason: String) -> String? {
         switch stopReason {
         case "max_steps":
-            return NSLocalizedString("chat.stop_reason.max_steps", comment: "")
+            return AppLocalization.string("chat.stop_reason.max_steps")
         case "budget", "max_cost", "max_tokens":
-            return NSLocalizedString("chat.stop_reason.budget", comment: "")
+            return AppLocalization.string("chat.stop_reason.budget")
         case "timeout":
-            return NSLocalizedString("chat.stop_reason.timeout", comment: "")
+            return AppLocalization.string("chat.stop_reason.timeout")
         case "doom_loop":
-            return NSLocalizedString("chat.stop_reason.doom_loop", comment: "")
+            return AppLocalization.string("chat.stop_reason.doom_loop")
         default:
             return nil
         }
@@ -468,7 +475,7 @@ private struct AssistantMessageContextMenuModifier: ViewModifier {
                 if canCopy {
                     Button(action: onCopy) {
                         Label(
-                            NSLocalizedString("chat.code.copy", comment: ""),
+                            AppLocalization.string("chat.code.copy"),
                             systemImage: "doc.on.doc"
                         )
                     }
@@ -477,8 +484,8 @@ private struct AssistantMessageContextMenuModifier: ViewModifier {
                     Button(action: onToggleBookmark) {
                         Label(
                             isBookmarked
-                                ? NSLocalizedString("bookmarks.action.remove", comment: "")
-                                : NSLocalizedString("chat.bookmark.add", comment: ""),
+                                ? AppLocalization.string("bookmarks.action.remove")
+                                : AppLocalization.string("chat.bookmark.add"),
                             systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
                         )
                     }

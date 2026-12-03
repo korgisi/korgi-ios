@@ -79,7 +79,7 @@ private struct TransferringAttachmentCard: View {
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(KorgiTheme.textPrimary)
                     .lineLimit(1)
-                Text(NSLocalizedString("chat.attachments.transferring", comment: ""))
+                Text(AppLocalization.string("chat.attachments.transferring"))
                     .font(.caption2)
                     .foregroundStyle(KorgiTheme.textSecondary)
             }
@@ -112,7 +112,7 @@ private struct ErrorAttachmentCard: View {
                     .lineLimit(1)
                 Text(
                     (message?.isEmpty == false ? message : nil)
-                        ?? NSLocalizedString("chat.attachments.transfer_failed", comment: "")
+                        ?? AppLocalization.string("chat.attachments.transfer_failed")
                 )
                 .font(.caption)
                 .foregroundStyle(.red)
@@ -160,17 +160,17 @@ private struct InlineImageAttachmentView: View {
                     Button {
                         actions.onPreview(attachment)
                     } label: {
-                        Label(NSLocalizedString("chat.attachments.action.preview", comment: ""), systemImage: "eye")
+                        Label(AppLocalization.string("chat.attachments.action.preview"), systemImage: "eye")
                     }
                     Button {
                         actions.onDownload(attachment)
                     } label: {
-                        Label(NSLocalizedString("chat.attachments.action.download", comment: ""), systemImage: "arrow.down.circle")
+                        Label(AppLocalization.string("chat.attachments.action.download"), systemImage: "arrow.down.circle")
                     }
                     Button {
                         actions.onShare(attachment)
                     } label: {
-                        Label(NSLocalizedString("chat.attachments.action.share", comment: ""), systemImage: "square.and.arrow.up")
+                        Label(AppLocalization.string("chat.attachments.action.share"), systemImage: "square.and.arrow.up")
                     }
                 }
                 .accessibilityLabel(attachment.filename)
@@ -187,7 +187,7 @@ private struct InlineImageAttachmentView: View {
                     Text(errorMessage)
                         .font(.caption2)
                         .foregroundStyle(KorgiTheme.textSecondary)
-                    Button(NSLocalizedString("chat.error.retry", comment: "")) {
+                    Button(AppLocalization.string("chat.error.retry")) {
                         Task { await load(forceRefresh: true) }
                     }
                     .buttonStyle(.bordered)
@@ -263,7 +263,7 @@ private struct InlineVideoAttachmentView: View {
                             .font(.caption)
                             .foregroundStyle(KorgiTheme.textSecondary)
                             .multilineTextAlignment(.center)
-                        Button(NSLocalizedString("chat.error.retry", comment: "")) {
+                        Button(AppLocalization.string("chat.error.retry")) {
                             Task { await resolvePlayer(forceRefresh: true) }
                         }
                         .buttonStyle(.bordered)
@@ -297,7 +297,7 @@ private struct InlineVideoAttachmentView: View {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.caption)
                 }
-                .accessibilityLabel(NSLocalizedString("chat.attachments.action.preview", comment: ""))
+                .accessibilityLabel(AppLocalization.string("chat.attachments.action.preview"))
 
                 Button {
                     actions.onDownload(attachment)
@@ -305,7 +305,7 @@ private struct InlineVideoAttachmentView: View {
                     Image(systemName: "arrow.down.circle")
                         .font(.caption)
                 }
-                .accessibilityLabel(NSLocalizedString("chat.attachments.action.download", comment: ""))
+                .accessibilityLabel(AppLocalization.string("chat.attachments.action.download"))
 
                 Button {
                     actions.onShare(attachment)
@@ -313,7 +313,7 @@ private struct InlineVideoAttachmentView: View {
                     Image(systemName: "square.and.arrow.up")
                         .font(.caption)
                 }
-                .accessibilityLabel(NSLocalizedString("chat.attachments.action.share", comment: ""))
+                .accessibilityLabel(AppLocalization.string("chat.attachments.action.share"))
             }
             .foregroundStyle(KorgiTheme.textSecondary)
             .padding(.horizontal, 10)
@@ -394,8 +394,8 @@ private struct InlineAudioAttachmentView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(
                     isPlaying
-                        ? NSLocalizedString("chat.attachments.audio.pause", comment: "")
-                        : NSLocalizedString("chat.attachments.audio.play", comment: "")
+                        ? AppLocalization.string("chat.attachments.audio.pause")
+                        : AppLocalization.string("chat.attachments.audio.play")
                 )
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -431,17 +431,17 @@ private struct InlineAudioAttachmentView: View {
                     Button {
                         actions.onPreview(attachment)
                     } label: {
-                        Label(NSLocalizedString("chat.attachments.action.preview", comment: ""), systemImage: "eye")
+                        Label(AppLocalization.string("chat.attachments.action.preview"), systemImage: "eye")
                     }
                     Button {
                         actions.onDownload(attachment)
                     } label: {
-                        Label(NSLocalizedString("chat.attachments.action.download", comment: ""), systemImage: "arrow.down.circle")
+                        Label(AppLocalization.string("chat.attachments.action.download"), systemImage: "arrow.down.circle")
                     }
                     Button {
                         actions.onShare(attachment)
                     } label: {
-                        Label(NSLocalizedString("chat.attachments.action.share", comment: ""), systemImage: "square.and.arrow.up")
+                        Label(AppLocalization.string("chat.attachments.action.share"), systemImage: "square.and.arrow.up")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
@@ -456,7 +456,7 @@ private struct InlineAudioAttachmentView: View {
                         .font(.caption2)
                         .foregroundStyle(.red)
                     Spacer()
-                    Button(NSLocalizedString("chat.error.retry", comment: "")) {
+                    Button(AppLocalization.string("chat.error.retry")) {
                         Task { await prepareAndPlay(forceRefresh: true) }
                     }
                     .buttonStyle(.bordered)
@@ -639,7 +639,7 @@ private struct DocumentAttachmentRowView: View {
                         .background(KorgiTheme.surfaceSubtle, in: Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(NSLocalizedString("chat.attachments.action.preview", comment: ""))
+                .accessibilityLabel(AppLocalization.string("chat.attachments.action.preview"))
 
                 Button {
                     actions.onDownload(attachment)
@@ -651,7 +651,7 @@ private struct DocumentAttachmentRowView: View {
                         .background(KorgiTheme.surfaceSubtle, in: Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(NSLocalizedString("chat.attachments.action.download", comment: ""))
+                .accessibilityLabel(AppLocalization.string("chat.attachments.action.download"))
 
                 Button {
                     actions.onShare(attachment)
@@ -663,7 +663,7 @@ private struct DocumentAttachmentRowView: View {
                         .background(KorgiTheme.surfaceSubtle, in: Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(NSLocalizedString("chat.attachments.action.share", comment: ""))
+                .accessibilityLabel(AppLocalization.string("chat.attachments.action.share"))
             }
         }
         .padding(.horizontal, 12)

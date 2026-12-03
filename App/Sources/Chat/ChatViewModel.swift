@@ -203,7 +203,7 @@ final class ChatViewModel {
         guard message.canBookmark(inIncognitoChat: isIncognito) else { return }
         guard !pendingBookmarkMessageIds.contains(message.id) else { return }
         guard !isOffline else {
-            showToast(NSLocalizedString("offline.banner", comment: ""), systemImage: "wifi.slash")
+            showToast(AppLocalization.string("offline.banner"), systemImage: "wifi.slash")
             return
         }
         guard let index = storedMessages.firstIndex(where: { $0.id == message.id }) else { return }
@@ -234,7 +234,7 @@ final class ChatViewModel {
                     storedMessages[currentIndex] = storedMessages[currentIndex].withBookmarkedAt(response.bookmarkedAt)
                 }
                 showToast(
-                    NSLocalizedString("chat.bookmark.added", comment: ""),
+                    AppLocalization.string("chat.bookmark.added"),
                     systemImage: "bookmark.fill"
                 )
             } else {
@@ -242,7 +242,7 @@ final class ChatViewModel {
                 guard chatGeneration == startGeneration else { return }
                 bookmarkMutationVersion += 1
                 showToast(
-                    NSLocalizedString("bookmarks.toast.removed", comment: ""),
+                    AppLocalization.string("bookmarks.toast.removed"),
                     systemImage: "bookmark.slash"
                 )
             }
@@ -254,15 +254,15 @@ final class ChatViewModel {
             }
             if error.isOfflineError {
                 isOffline = true
-                showToast(NSLocalizedString("offline.banner", comment: ""), systemImage: "wifi.slash")
+                showToast(AppLocalization.string("offline.banner"), systemImage: "wifi.slash")
             } else if error.errorCode == .notFound {
                 showToast(
-                    NSLocalizedString("chat.bookmark.error.unavailable", comment: ""),
+                    AppLocalization.string("chat.bookmark.error.unavailable"),
                     systemImage: "info.circle"
                 )
             } else if error.errorCode != .unauthorized && error.errorCode != .appOutdated {
                 showToast(
-                    NSLocalizedString("chat.bookmark.error.failed", comment: ""),
+                    AppLocalization.string("chat.bookmark.error.failed"),
                     systemImage: "exclamationmark.triangle"
                 )
             }
@@ -377,7 +377,7 @@ final class ChatViewModel {
                 guard let first = uploaded.first else {
                     self.markUploadFailed(
                         id: attachmentID,
-                        message: NSLocalizedString("chat.attachments.error.upload_failed", comment: "")
+                        message: AppLocalization.string("chat.attachments.error.upload_failed")
                     )
                     return
                 }
@@ -403,7 +403,7 @@ final class ChatViewModel {
                 self.uploadTasks.removeValue(forKey: attachmentID)
                 self.markUploadFailed(
                     id: attachmentID,
-                    message: NSLocalizedString("chat.attachments.error.upload_failed", comment: "")
+                    message: AppLocalization.string("chat.attachments.error.upload_failed")
                 )
             }
         }
@@ -428,25 +428,25 @@ final class ChatViewModel {
     private func localizedUploadError(for error: KorgiAPIError, filename: String) -> String {
         switch error {
         case .transport where error.isOfflineError:
-            return NSLocalizedString("offline.banner", comment: "")
+            return AppLocalization.string("offline.banner")
         case .serverError(_, let body):
             switch body.code {
             case .payloadTooLarge:
                 let maxMB = AttachmentPolicy.maxAttachmentBytes / (1024 * 1024)
-                return String(format: NSLocalizedString("chat.attachments.error.too_large", comment: ""), filename, maxMB)
+                return String(format: AppLocalization.string("chat.attachments.error.too_large"), filename, maxMB)
             case .badRequest, .validationError:
                 return body.message
             default:
-                return NSLocalizedString("chat.attachments.error.upload_failed", comment: "")
+                return AppLocalization.string("chat.attachments.error.upload_failed")
             }
         case .rateLimited:
-            return NSLocalizedString("chat.error.rate_limited", comment: "")
+            return AppLocalization.string("chat.error.rate_limited")
         case .unauthorized:
-            return NSLocalizedString("login.session_expired", comment: "")
+            return AppLocalization.string("login.session_expired")
         case .appOutdated:
-            return NSLocalizedString("update.message", comment: "")
+            return AppLocalization.string("update.message")
         default:
-            return NSLocalizedString("chat.attachments.error.upload_failed", comment: "")
+            return AppLocalization.string("chat.attachments.error.upload_failed")
         }
     }
 
@@ -920,17 +920,17 @@ final class ChatViewModel {
     private func localizedError(for error: KorgiAPIError) -> String {
         switch error {
         case .transport where error.isOfflineError:
-            return NSLocalizedString("offline.banner", comment: "")
+            return AppLocalization.string("offline.banner")
         case .serverError(_, let body):
             return body.message
         case .rateLimited:
-            return NSLocalizedString("chat.error.rate_limited", comment: "")
+            return AppLocalization.string("chat.error.rate_limited")
         case .unauthorized:
-            return NSLocalizedString("login.session_expired", comment: "")
+            return AppLocalization.string("login.session_expired")
         case .appOutdated:
-            return NSLocalizedString("update.message", comment: "")
+            return AppLocalization.string("update.message")
         default:
-            return NSLocalizedString("chat.error.generic", comment: "")
+            return AppLocalization.string("chat.error.generic")
         }
     }
 }

@@ -12,11 +12,11 @@ enum AttachmentTransferError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingSource:
-            return NSLocalizedString("chat.attachments.error.unavailable", comment: "")
+            return AppLocalization.string("chat.attachments.error.unavailable")
         case .invalidImage:
-            return NSLocalizedString("chat.attachments.error.image_decode", comment: "")
+            return AppLocalization.string("chat.attachments.error.image_decode")
         case .downloadFailed:
-            return NSLocalizedString("chat.attachments.error.download_failed", comment: "")
+            return AppLocalization.string("chat.attachments.error.download_failed")
         }
     }
 }

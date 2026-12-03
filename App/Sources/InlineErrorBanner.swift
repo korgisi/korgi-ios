@@ -10,6 +10,7 @@ struct InlineErrorBanner: View {
             Image(systemName: icon)
                 .foregroundStyle(tint)
                 .padding(.top, 1)
+                .accessibilityHidden(true)
 
             Text(message)
                 .font(.footnote)
@@ -20,5 +21,6 @@ struct InlineErrorBanner: View {
         }
         .padding(12)
         .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
     }
 }

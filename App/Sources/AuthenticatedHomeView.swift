@@ -16,6 +16,7 @@ struct AuthenticatedHomeView: View {
     let session: ActiveServerSession
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var activeDestination: HomeDestination = .chat
     @State private var activeChatViewModel: ChatViewModel
     @State private var bookmarksViewModel: BookmarksViewModel
@@ -55,13 +56,13 @@ struct AuthenticatedHomeView: View {
                     defaultModelId: activeChatViewModel.activeBot?.defaultModelId ?? controller.models?.defaultModel,
                     isBotDefault: activeChatViewModel.activeBot?.defaultModelId != nil,
                     onSelect: { modelId in
-                        withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
+                        withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
                             isModelPickerPresented = false
                         }
                         Task { await activeChatViewModel.selectModel(modelId) }
                     },
                     onDismiss: {
-                        withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
+                        withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
                             isModelPickerPresented = false
                         }
                     }
@@ -69,7 +70,7 @@ struct AuthenticatedHomeView: View {
                 .zIndex(50)
             }
         }
-        .animation(.spring(duration: 0.24, bounce: 0.12), value: isModelPickerPresented)
+        .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12), value: isModelPickerPresented)
         .sheet(isPresented: $isSettingsPresented) {
             SettingsSheetView(controller: controller, session: session)
         }
@@ -91,7 +92,7 @@ struct AuthenticatedHomeView: View {
                 set: { if !$0 { comingSoonAlert = nil } }
             )
         ) {
-            Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {
+            Button(AppLocalization.string("common.ok"), role: .cancel) {
                 comingSoonAlert = nil
             }
         } message: {
@@ -235,12 +236,12 @@ struct AuthenticatedHomeView: View {
             onOpenDrawer: { setDrawer(open: true) },
             onCreateBotTapped: {
                 comingSoonAlert = (
-                    NSLocalizedString("chat.bots.coming_soon_title", comment: ""),
-                    NSLocalizedString("chat.bots.coming_soon_message", comment: "")
+                    AppLocalization.string("chat.bots.coming_soon_title"),
+                    AppLocalization.string("chat.bots.coming_soon_message")
                 )
             },
             onTapModelPicker: {
-                withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
                     isModelPickerPresented = true
                 }
             }
@@ -281,7 +282,7 @@ struct AuthenticatedHomeView: View {
     }
 
     private func setDrawer(open: Bool) {
-        withAnimation(.spring(duration: 0.28, bounce: 0.08)) {
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.08)) {
             isDrawerOpen = open
             drawerDragOffset = 0
         }
