@@ -970,12 +970,29 @@ struct ChatScreenView: View {
     }
 }
 
-private struct ChatScrollMetrics: Equatable {
+struct ChatScrollMetrics: Equatable {
     let roundedContentHeight: Int
     let roundedBottomInset: Int
     let isOverflowing: Bool
     let isNearBottom: Bool
     let needsBottomSnap: Bool
+
+    @available(iOS 18.0, *)
+    static func make(from geometry: ScrollGeometry) -> ChatScrollMetrics {
+        let viewportHeight = geometry.containerSize.height
+        let isOverflowing = viewportHeight > 0 && geometry.contentSize.height > viewportHeight + 1
+        let maxScrolledY = max(0, geometry.contentSize.height - viewportHeight)
+        let scrolledY = geometry.contentOffset.y + geometry.contentInsets.top
+        let distanceFromBottom = max(0, maxScrolledY - scrolledY)
+
+        return ChatScrollMetrics(
+            roundedContentHeight: Int(geometry.contentSize.height.rounded()),
+            roundedBottomInset: Int(geometry.contentInsets.bottom.rounded()),
+            isOverflowing: isOverflowing,
+            isNearBottom: !isOverflowing || distanceFromBottom <= 48,
+            needsBottomSnap: isOverflowing && distanceFromBottom > 4
+        )
+    }
 }
 
 private struct ChatScrollObserverModifier: ViewModifier {
@@ -988,24 +1005,7 @@ private struct ChatScrollObserverModifier: ViewModifier {
         if #available(iOS 18.0, *) {
             content
                 .onScrollGeometryChange(for: ChatScrollMetrics.self) { geometry in
-                    let totalScrollableHeight =
-                        geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
-                    let isOverflowing =
-                        geometry.containerSize.height > 0 && totalScrollableHeight > geometry.containerSize.height + 1
-                    let minOffsetY = -geometry.contentInsets.top
-                    let maxOffsetY = max(
-                        minOffsetY,
-                        geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
-                    )
-                    let distanceFromBottom = max(0, maxOffsetY - geometry.contentOffset.y)
-
-                    return ChatScrollMetrics(
-                        roundedContentHeight: Int(geometry.contentSize.height.rounded()),
-                        roundedBottomInset: Int(geometry.contentInsets.bottom.rounded()),
-                        isOverflowing: isOverflowing,
-                        isNearBottom: !isOverflowing || distanceFromBottom <= 48,
-                        needsBottomSnap: isOverflowing && distanceFromBottom > 4
-                    )
+                    ChatScrollMetrics.make(from: geometry)
                 } action: { oldMetrics, newMetrics in
                     onMetricsChange(oldMetrics, newMetrics)
                 }
