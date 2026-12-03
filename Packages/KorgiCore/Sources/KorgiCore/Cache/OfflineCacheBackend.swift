@@ -12,6 +12,7 @@ public enum OfflineChatBucket: String, CaseIterable, Sendable, Codable {
 public struct StoredChatSummaryRecord: Equatable, Sendable {
     public let serverURL: String
     public let chatId: String
+    public let botId: String?
     public let bucket: OfflineChatBucket
     public let sortOrder: Int
     public let title: String
@@ -25,6 +26,7 @@ public struct StoredChatSummaryRecord: Equatable, Sendable {
     public init(
         serverURL: String,
         chatId: String,
+        botId: String? = nil,
         bucket: OfflineChatBucket,
         sortOrder: Int,
         title: String,
@@ -37,6 +39,7 @@ public struct StoredChatSummaryRecord: Equatable, Sendable {
     ) {
         self.serverURL = serverURL
         self.chatId = chatId
+        self.botId = botId
         self.bucket = bucket
         self.sortOrder = sortOrder
         self.title = title
@@ -79,6 +82,7 @@ public struct StoredBotRecord: Equatable, Sendable {
     public let botId: String
     public let sortOrder: Int
     public let name: String
+    public let botDescription: String?
     public let persona: String?
     public let modelId: String?
     public let avatarEmoji: String?
@@ -90,6 +94,7 @@ public struct StoredBotRecord: Equatable, Sendable {
         botId: String,
         sortOrder: Int,
         name: String,
+        botDescription: String? = nil,
         persona: String?,
         modelId: String?,
         avatarEmoji: String?,
@@ -100,6 +105,7 @@ public struct StoredBotRecord: Equatable, Sendable {
         self.botId = botId
         self.sortOrder = sortOrder
         self.name = name
+        self.botDescription = botDescription
         self.persona = persona
         self.modelId = modelId
         self.avatarEmoji = avatarEmoji

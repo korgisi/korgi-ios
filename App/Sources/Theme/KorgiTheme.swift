@@ -72,3 +72,59 @@ enum KorgiTheme {
         dark: (0.639, 0.545, 1.000)
     )
 }
+
+/// Signature "Corgi Sunbeam" ambient radial background for Light and Dark mode.
+struct KorgiSunbeamBackground: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        ZStack {
+            if colorScheme == .dark {
+                Color(red: 0.071, green: 0.063, blue: 0.067) // #121011
+
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.953, green: 0.510, blue: 0.094).opacity(0.18), // #F38218
+                        Color.clear,
+                    ],
+                    center: UnitPoint(x: 0.88, y: 0.08),
+                    startRadius: 10,
+                    endRadius: 340
+                )
+
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.659, green: 0.298, blue: 0.141).opacity(0.20), // #A84C24
+                        Color.clear,
+                    ],
+                    center: UnitPoint(x: 0.12, y: 0.94),
+                    startRadius: 10,
+                    endRadius: 340
+                )
+            } else {
+                Color(red: 1.000, green: 0.984, blue: 0.969) // #FFFBF7
+
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.953, green: 0.510, blue: 0.094).opacity(0.14), // #F38218
+                        Color.clear,
+                    ],
+                    center: UnitPoint(x: 0.88, y: 0.08),
+                    startRadius: 10,
+                    endRadius: 340
+                )
+
+                RadialGradient(
+                    colors: [
+                        Color(red: 1.000, green: 0.702, blue: 0.439).opacity(0.22), // #FFB370
+                        Color.clear,
+                    ],
+                    center: UnitPoint(x: 0.12, y: 0.94),
+                    startRadius: 10,
+                    endRadius: 360
+                )
+            }
+        }
+        .ignoresSafeArea()
+    }
+}

@@ -114,6 +114,81 @@ public final class KorgiStreamClient: Sendable {
         return try await openStream(endpoint: endpoint, bodyData: nil)
     }
 
+    /// Connects to the user-level realtime event stream (`GET /api/v1/events`).
+    public func streamEvents() async throws(KorgiAPIError) -> AsyncThrowingStream<RealtimeEvent, any Error> {
+        let endpoint = APIEndpoint(
+            method: .get,
+            path: "/api/v1/events",
+            acceptHeader: "text/event-stream"
+        )
+        var request = try httpClient.buildRequest(for: endpoint, bodyData: nil)
+        request.timeoutInterval = 60 * 60 * 24
+
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (bytes, response) = try await streamSession.bytes(for: request)
+        } catch let error as URLError {
+            throw .transport(error.code, description: error.localizedDescription)
+        } catch {
+            throw .transport(.unknown, description: error.localizedDescription)
+        }
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw .transport(.badServerResponse, description: "Expected HTTPURLResponse")
+        }
+
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            let errorData = await collectErrorBody(from: bytes)
+            try await handleNon2xxError(httpResponse: httpResponse, data: errorData, endpoint: endpoint)
+        }
+
+        return AsyncThrowingStream<RealtimeEvent, any Error> { continuation in
+            let task = Task {
+                var parser = SSEByteParser()
+                var batch: [UInt8] = []
+                batch.reserveCapacity(512)
+
+                do {
+                    for try await byte in bytes {
+                        if Task.isCancelled { break }
+                        batch.append(byte)
+                        if byte == 0x0A || batch.count >= 512 {
+                            let frames = parser.feed(batch)
+                            batch.removeAll(keepingCapacity: true)
+                            for frame in frames {
+                                if let event = RealtimeEvent.decode(from: frame) {
+                                    continuation.yield(event)
+                                }
+                            }
+                        }
+                    }
+                    if !batch.isEmpty {
+                        for frame in parser.feed(batch) {
+                            if let event = RealtimeEvent.decode(from: frame) {
+                                continuation.yield(event)
+                            }
+                        }
+                    }
+                    for frame in parser.finish() {
+                        if let event = RealtimeEvent.decode(from: frame) {
+                            continuation.yield(event)
+                        }
+                    }
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
     private func openStream(
         endpoint: APIEndpoint,
         bodyData: Data?

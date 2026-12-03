@@ -1,6 +1,7 @@
 "app.name" = "Korgi";
 "common.ok" = "OK";
 "common.close" = "Close";
+"common.cancel" = "Cancel";
 
 /* Update required */
 "update.title" = "Update Korgi";
@@ -118,3 +119,55 @@
 "chat.attachments.coming_soon_message" = "File and photo uploads are coming in the next update.";
 "chat.bots.coming_soon_title" = "Korgi Bots";
 "chat.bots.coming_soon_message" = "Bot creation and directory management are coming in the next update.";
+"chat.model.badge_default" = "DEFAULT";
+"chat.model.badge_bot" = "BOT";
+"chat.model.price_free" = "Free";
+"chat.model.no_results" = "No matching models";
+
+/* Sidebar & chat management */
+"sidebar.collapse" = "Close sidebar";
+"sidebar.nav.bots" = "Bots";
+"sidebar.nav.artifacts" = "Artifacts";
+"sidebar.nav.bookmarks" = "Bookmarks";
+"sidebar.nav.notifications" = "Notifications";
+"sidebar.filter.all" = "All";
+"sidebar.filter.regular" = "Regular";
+"sidebar.bot.new_chat" = "New chat with %@";
+"sidebar.conversations.title" = "Conversations";
+"sidebar.search.placeholder" = "Search";
+"sidebar.search.no_results" = "No matching chats";
+"sidebar.action.pin" = "Pin";
+"sidebar.action.unpin" = "Unpin";
+"sidebar.action.rename" = "Rename";
+"sidebar.action.delete" = "Delete";
+"sidebar.rename.title" = "Rename chat";
+"sidebar.rename.placeholder" = "Chat title";
+"sidebar.rename.save" = "Save";
+"sidebar.delete.title" = "Delete chat?";
+"sidebar.delete.message" = "This removes the chat and its messages. Bookmarked turns are kept.";
+"sidebar.delete.confirm" = "Delete";
+"sidebar.error.title" = "Action failed";
+"sidebar.error.pin" = "Could not update pin status.";
+"sidebar.error.rename" = "Could not rename chat.";
+"sidebar.error.delete" = "Could not delete chat.";
+"sidebar.error.delete_active_run" = "Stop the active run in this chat before deleting it.";
+"sidebar.coming_soon.artifacts" = "Versioned pages and artifacts preview is coming soon.";
+"sidebar.coming_soon.bookmarks" = "Saved bookmarks view is coming soon.";
+"sidebar.coming_soon.notifications" = "Notifications inbox is coming soon.";
+
+/* Settings bottom drawer */
+"settings.title" = "Settings";
+"settings.section.app" = "App";
+"settings.section.server" = "Server & Account";
+"settings.row.appearance" = "Appearance";
+"settings.row.haptics" = "Haptics";
+"settings.row.notifications" = "Notifications";
+"settings.row.language" = "App Language";
+"settings.row.models" = "Models";
+"settings.row.mcp" = "MCP Servers";
+"settings.row.usage" = "Usage";
+"settings.appearance.system" = "System";
+"settings.appearance.light" = "Light";
+"settings.appearance.dark" = "Dark";
+"settings.search.placeholder" = "Search settings";
+"settings.coming_soon" = "Full configuration for this section is coming in the next update.";

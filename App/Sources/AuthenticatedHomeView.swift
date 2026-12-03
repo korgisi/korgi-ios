@@ -1,8 +1,11 @@
 import KorgiCore
 import SwiftUI
 
-/// Adaptive authenticated shell: persistent sidebar (`NavigationSplitView`) on iPad
-/// and slide-over drawer with dim backdrop on iPhone, hosting `ChatScreenView`.
+/// Adaptive authenticated shell:
+/// - iPad (`regular`): persistent `NavigationSplitView` sidebar + chat detail.
+/// - iPhone (`compact`): Grok-style full-height sliding drawer opened via navigation bar button
+///   or left-edge swipe, dimming the active chat and closing on tap-outside or swipe-back.
+/// Also hosts the floating frosted-glass `ModelPickerOverlay` and bottom `SettingsSheetView` drawer.
 struct AuthenticatedHomeView: View {
     @Bindable var controller: AppSessionController
     let session: ActiveServerSession
@@ -10,7 +13,10 @@ struct AuthenticatedHomeView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var activeChatViewModel: ChatViewModel
     @State private var isDrawerOpen: Bool = false
-    @State private var showCreateBotNotice: Bool = false
+    @State private var drawerDragOffset: CGFloat = 0
+    @State private var isModelPickerPresented: Bool = false
+    @State private var isSettingsPresented: Bool = false
+    @State private var comingSoonAlert: (title: String, message: String)?
 
     init(controller: AppSessionController, session: ActiveServerSession) {
         self.controller = controller
@@ -19,225 +25,205 @@ struct AuthenticatedHomeView: View {
     }
 
     var body: some View {
-        Group {
-            if horizontalSizeClass == .regular {
-                NavigationSplitView {
-                    sidebarContent
-                } detail: {
-                    NavigationStack {
-                        ChatScreenView(
-                            controller: controller,
-                            viewModel: activeChatViewModel,
-                            showDrawerButton: false,
-                            onOpenDrawer: {},
-                            onCreateBotTapped: { showCreateBotNotice = true }
-                        )
-                    }
-                }
-            } else {
-                ZStack(alignment: .leading) {
-                    NavigationStack {
-                        ChatScreenView(
-                            controller: controller,
-                            viewModel: activeChatViewModel,
-                            showDrawerButton: true,
-                            onOpenDrawer: {
-                                withAnimation(.spring(duration: 0.25)) {
-                                    isDrawerOpen = true
-                                }
-                            },
-                            onCreateBotTapped: { showCreateBotNotice = true }
-                        )
-                    }
-
-                    if isDrawerOpen {
-                        Color.black.opacity(0.35)
-                            .ignoresSafeArea()
-                            .onTapGesture {
-                                withAnimation(.spring(duration: 0.25)) {
-                                    isDrawerOpen = false
-                                }
-                            }
-                            .transition(.opacity)
-
+        ZStack {
+            Group {
+                if horizontalSizeClass == .regular {
+                    NavigationSplitView {
+                        sidebarView(showCollapse: false)
+                    } detail: {
                         NavigationStack {
-                            sidebarContent
+                            chatView(showDrawerButton: false)
                         }
-                        .frame(width: 300)
-                        .background(Color(.systemBackground))
-                        .transition(.move(edge: .leading))
-                        .zIndex(1)
                     }
+                } else {
+                    iphoneDrawerShell
                 }
             }
+
+            if isModelPickerPresented {
+                ModelPickerOverlay(
+                    models: controller.models,
+                    selectedModelId: activeChatViewModel.selectedModelId,
+                    defaultModelId: activeChatViewModel.activeBot?.defaultModelId ?? controller.models?.defaultModel,
+                    isBotDefault: activeChatViewModel.activeBot?.defaultModelId != nil,
+                    onSelect: { modelId in
+                        withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
+                            isModelPickerPresented = false
+                        }
+                        Task { await activeChatViewModel.selectModel(modelId) }
+                    },
+                    onDismiss: {
+                        withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
+                            isModelPickerPresented = false
+                        }
+                    }
+                )
+                .zIndex(50)
+            }
+        }
+        .animation(.spring(duration: 0.24, bounce: 0.12), value: isModelPickerPresented)
+        .sheet(isPresented: $isSettingsPresented) {
+            SettingsSheetView(controller: controller, session: session)
         }
         .task(id: session.serverURL) {
             await controller.bootstrapAuthenticatedSession(for: session.serverURL)
         }
+        .onDisappear {
+            controller.stopRealtimeEvents()
+        }
         .alert(
-            NSLocalizedString("chat.bots.coming_soon_title", comment: ""),
-            isPresented: $showCreateBotNotice
+            comingSoonAlert?.title ?? "",
+            isPresented: Binding(
+                get: { comingSoonAlert != nil },
+                set: { if !$0 { comingSoonAlert = nil } }
+            )
         ) {
-            Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {}
+            Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {
+                comingSoonAlert = nil
+            }
         } message: {
-            Text(NSLocalizedString("chat.bots.coming_soon_message", comment: ""))
+            Text(comingSoonAlert?.message ?? "")
         }
     }
 
-    private var sidebarContent: some View {
-        List {
-            Section {
-                Button {
-                    activeChatViewModel.resetForNewChat()
-                    closeDrawer()
-                } label: {
-                    Label(
-                        NSLocalizedString("chat.empty.start_chat", comment: ""),
-                        systemImage: "square.and.pencil"
-                    )
+    // MARK: - iPhone Sliding Drawer Shell
+
+    private var iphoneDrawerShell: some View {
+        GeometryReader { geometry in
+            let drawerWidth = min(geometry.size.width * 0.86, 340)
+            let progress: CGFloat = {
+                if isDrawerOpen {
+                    return max(0, min(1, 1 + drawerDragOffset / drawerWidth))
+                }
+                return max(0, min(1, drawerDragOffset / drawerWidth))
+            }()
+
+            ZStack(alignment: .leading) {
+                NavigationStack {
+                    chatView(showDrawerButton: true)
+                }
+                .allowsHitTesting(!isDrawerOpen)
+
+                if progress > 0.001 {
+                    Color.black
+                        .opacity(0.32 * progress)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            setDrawer(open: false)
+                        }
+                        .zIndex(1)
                 }
 
-                Button {
-                    closeDrawer()
-                    showCreateBotNotice = true
-                } label: {
-                    Label(
-                        NSLocalizedString("chat.empty.create_bot", comment: ""),
-                        systemImage: "sparkles"
-                    )
-                }
+                sidebarView(showCollapse: true)
+                    .frame(width: drawerWidth)
+                    .offset(x: -drawerWidth * (1 - progress))
+                    .shadow(color: .black.opacity(0.16 * progress), radius: 18, x: 4)
+                    .zIndex(2)
             }
+            .contentShape(Rectangle())
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 18)
+                    .onChanged { value in
+                        guard !isModelPickerPresented else { return }
+                        let horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.3
+                        guard horizontal else { return }
 
-            if !controller.cachedBots.isEmpty {
-                Section(NSLocalizedString("home.section.bots", comment: "")) {
-                    ForEach(controller.cachedBots) { bot in
-                        Button {
-                            activeChatViewModel.resetForNewChat(bot: bot)
-                            closeDrawer()
-                        } label: {
-                            HStack(spacing: 10) {
-                                Text(bot.avatarEmoji ?? "🤖")
-                                Text(bot.name)
-                                    .foregroundStyle(.primary)
+                        if !isDrawerOpen {
+                            // Open via left-edge swipe
+                            if value.startLocation.x <= 32, value.translation.width > 0 {
+                                drawerDragOffset = min(drawerWidth, value.translation.width)
                             }
+                        } else if value.translation.width < 0 {
+                            // Close via left swipe
+                            drawerDragOffset = max(-drawerWidth, value.translation.width)
                         }
                     }
-                }
-            }
-
-            chatSection(titleKey: "home.section.pinned", items: controller.cachedChatList.pinned)
-            chatSection(titleKey: "home.section.today", items: controller.cachedChatList.today)
-            chatSection(titleKey: "home.section.this_week", items: controller.cachedChatList.thisWeek)
-            chatSection(titleKey: "home.section.this_month", items: controller.cachedChatList.thisMonth)
-            chatSection(titleKey: "home.section.older", items: controller.cachedChatList.older)
-        }
-        .refreshable {
-            await controller.refreshAuthenticatedSession(for: session.serverURL)
-        }
-        .navigationTitle(session.serverName ?? NSLocalizedString("app.name", comment: ""))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    if let username = controller.me?.username ?? session.username {
-                        Text("@\(username)")
-                    }
-                    Text(session.serverURL.host)
-
-                    Divider()
-
-                    Button {
-                        Task {
-                            await controller.refreshAuthenticatedSession(for: session.serverURL)
+                    .onEnded { value in
+                        guard drawerDragOffset != 0 else { return }
+                        let threshold = drawerWidth * 0.32
+                        if isDrawerOpen {
+                            let shouldClose = value.translation.width < -threshold
+                                || value.predictedEndTranslation.width < -drawerWidth * 0.5
+                            setDrawer(open: !shouldClose)
+                        } else {
+                            let shouldOpen = value.translation.width > threshold
+                                || value.predictedEndTranslation.width > drawerWidth * 0.5
+                            setDrawer(open: shouldOpen)
                         }
-                    } label: {
-                        Label(
-                            NSLocalizedString("home.action.refresh", comment: ""),
-                            systemImage: "arrow.clockwise"
-                        )
                     }
-
-                    Button(role: .destructive) {
-                        closeDrawer()
-                        Task { await controller.signOut() }
-                    } label: {
-                        Label(
-                            NSLocalizedString("home.action.sign_out", comment: ""),
-                            systemImage: "rectangle.portrait.and.arrow.right"
-                        )
-                    }
-
-                    Button(role: .destructive) {
-                        closeDrawer()
-                        Task { await controller.changeServer() }
-                    } label: {
-                        Label(
-                            NSLocalizedString("home.action.change_server", comment: ""),
-                            systemImage: "server.rack"
-                        )
-                    }
-                } label: {
-                    Image(systemName: "person.circle")
-                }
-            }
+            )
         }
     }
 
-    @ViewBuilder
-    private func chatSection(titleKey: String, items: [ChatListItem]) -> some View {
-        if !items.isEmpty {
-            Section(NSLocalizedString(titleKey, comment: "")) {
-                ForEach(items) { chat in
-                    Button {
-                        selectChat(chat)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(chat.title)
-                                    .font(.body)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                if let modelId = chat.modelId {
-                                    Text(modelId.split(separator: "/").last.map(String.init) ?? modelId)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            if chat.waitingRunId != nil {
-                                Image(systemName: "hand.raised.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(.orange)
-                            } else if chat.unreadNotificationCount > 0 {
-                                Text("\(chat.unreadNotificationCount)")
-                                    .font(.caption2.bold())
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.accentColor, in: Capsule())
-                                    .foregroundStyle(.white)
-                            }
-                        }
-                    }
+    // MARK: - Child Builders
+
+    private func sidebarView(showCollapse: Bool) -> some View {
+        SidebarView(
+            controller: controller,
+            session: session,
+            selectedChatId: activeChatViewModel.isExistingChat ? activeChatViewModel.chatId : nil,
+            showCollapseButton: showCollapse,
+            onCollapse: { setDrawer(open: false) },
+            onSelectChat: { chat in
+                selectChat(chat)
+            },
+            onStartNewChat: { bot in
+                activeChatViewModel.resetForNewChat(bot: bot)
+                setDrawer(open: false)
+            },
+            onDeletedActiveChat: { _ in
+                activeChatViewModel.resetForNewChat()
+            },
+            onOpenSettings: {
+                setDrawer(open: false)
+                isSettingsPresented = true
+            },
+            onOpenComingSoon: { title, message in
+                comingSoonAlert = (title, message)
+            }
+        )
+    }
+
+    private func chatView(showDrawerButton: Bool) -> some View {
+        ChatScreenView(
+            controller: controller,
+            viewModel: activeChatViewModel,
+            showDrawerButton: showDrawerButton,
+            onOpenDrawer: { setDrawer(open: true) },
+            onCreateBotTapped: {
+                comingSoonAlert = (
+                    NSLocalizedString("chat.bots.coming_soon_title", comment: ""),
+                    NSLocalizedString("chat.bots.coming_soon_message", comment: "")
+                )
+            },
+            onTapModelPicker: {
+                withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
+                    isModelPickerPresented = true
                 }
             }
-        }
+        )
     }
 
     private func selectChat(_ chat: ChatListItem) {
         activeChatViewModel.disconnectStream()
+        let bot = chat.botId.flatMap { botId in
+            controller.cachedBots.first { $0.id == botId }
+        }
         activeChatViewModel = ChatViewModel(
             controller: controller,
             chatId: chat.id,
             initialTitle: chat.title,
             initialModelId: chat.modelId,
-            isIncognito: chat.isIncognito
+            isIncognito: chat.isIncognito,
+            bot: bot
         )
-        closeDrawer()
+        setDrawer(open: false)
     }
 
-    private func closeDrawer() {
-        withAnimation(.spring(duration: 0.25)) {
-            isDrawerOpen = false
+    private func setDrawer(open: Bool) {
+        withAnimation(.spring(duration: 0.28, bounce: 0.08)) {
+            isDrawerOpen = open
+            drawerDragOffset = 0
         }
     }
 }

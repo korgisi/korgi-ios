@@ -6,6 +6,7 @@ public final class CachedChatSummary {
     @Attribute(.unique) public var cacheKey: String
     public var serverURL: String
     public var chatId: String
+    public var botId: String?
     public var bucket: String
     public var sortOrder: Int
     public var title: String
@@ -19,6 +20,7 @@ public final class CachedChatSummary {
     public init(
         serverURL: String,
         chatId: String,
+        botId: String? = nil,
         bucket: String,
         sortOrder: Int,
         title: String,
@@ -32,6 +34,7 @@ public final class CachedChatSummary {
         self.cacheKey = "\(serverURL)::\(chatId)"
         self.serverURL = serverURL
         self.chatId = chatId
+        self.botId = botId
         self.bucket = bucket
         self.sortOrder = sortOrder
         self.title = title
@@ -79,6 +82,7 @@ public final class CachedBot {
     public var botId: String
     public var sortOrder: Int
     public var name: String
+    public var botDescription: String?
     public var persona: String?
     public var modelId: String?
     public var avatarEmoji: String?
@@ -90,6 +94,7 @@ public final class CachedBot {
         botId: String,
         sortOrder: Int,
         name: String,
+        botDescription: String? = nil,
         persona: String?,
         modelId: String?,
         avatarEmoji: String?,
@@ -101,6 +106,7 @@ public final class CachedBot {
         self.botId = botId
         self.sortOrder = sortOrder
         self.name = name
+        self.botDescription = botDescription
         self.persona = persona
         self.modelId = modelId
         self.avatarEmoji = avatarEmoji

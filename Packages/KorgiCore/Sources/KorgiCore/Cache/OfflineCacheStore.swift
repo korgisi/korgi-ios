@@ -40,6 +40,7 @@ public actor OfflineCacheStore {
                     StoredChatSummaryRecord(
                         serverURL: serverKey,
                         chatId: item.id,
+                        botId: item.botId,
                         bucket: bucket,
                         sortOrder: index,
                         title: item.title,
@@ -76,7 +77,8 @@ public actor OfflineCacheStore {
                 createdAt: row.createdAt,
                 updatedAt: row.updatedAt,
                 unreadNotificationCount: row.unreadNotificationCount,
-                waitingRunId: row.waitingRunId
+                waitingRunId: row.waitingRunId,
+                botId: row.botId
             )
             switch row.bucket {
             case .pinned: pinned.append(item)
@@ -156,9 +158,10 @@ public actor OfflineCacheStore {
                 botId: bot.id,
                 sortOrder: index,
                 name: bot.name,
+                botDescription: bot.description,
                 persona: bot.persona,
-                modelId: bot.modelId,
-                avatarEmoji: bot.avatarEmoji,
+                modelId: bot.defaultModelId,
+                avatarEmoji: bot.avatar,
                 createdAt: bot.createdAt,
                 updatedAt: bot.updatedAt
             )
@@ -172,9 +175,10 @@ public actor OfflineCacheStore {
             BotSummary(
                 id: row.botId,
                 name: row.name,
+                description: row.botDescription,
+                avatar: row.avatarEmoji,
                 persona: row.persona,
-                modelId: row.modelId,
-                avatarEmoji: row.avatarEmoji,
+                defaultModelId: row.modelId,
                 createdAt: row.createdAt,
                 updatedAt: row.updatedAt
             )

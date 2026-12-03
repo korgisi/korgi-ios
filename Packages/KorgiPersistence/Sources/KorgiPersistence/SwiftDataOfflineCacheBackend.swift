@@ -47,6 +47,7 @@ public actor SwiftDataOfflineCacheBackend: OfflineCacheBackend {
             let row = CachedChatSummary(
                 serverURL: record.serverURL,
                 chatId: record.chatId,
+                botId: record.botId,
                 bucket: record.bucket.rawValue,
                 sortOrder: record.sortOrder,
                 title: record.title,
@@ -71,6 +72,7 @@ public actor SwiftDataOfflineCacheBackend: OfflineCacheBackend {
             StoredChatSummaryRecord(
                 serverURL: row.serverURL,
                 chatId: row.chatId,
+                botId: row.botId,
                 bucket: OfflineChatBucket(rawValue: row.bucket) ?? .older,
                 sortOrder: row.sortOrder,
                 title: row.title,
@@ -178,6 +180,7 @@ public actor SwiftDataOfflineCacheBackend: OfflineCacheBackend {
                 botId: record.botId,
                 sortOrder: record.sortOrder,
                 name: record.name,
+                botDescription: record.botDescription,
                 persona: record.persona,
                 modelId: record.modelId,
                 avatarEmoji: record.avatarEmoji,
@@ -200,6 +203,7 @@ public actor SwiftDataOfflineCacheBackend: OfflineCacheBackend {
                 botId: row.botId,
                 sortOrder: row.sortOrder,
                 name: row.name,
+                botDescription: row.botDescription,
                 persona: row.persona,
                 modelId: row.modelId,
                 avatarEmoji: row.avatarEmoji,

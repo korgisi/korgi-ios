@@ -82,6 +82,8 @@ public struct UsageTotals: Equatable, Hashable, Sendable, Codable {
 public struct UsageEntry: Equatable, Hashable, Sendable, Codable {
     public let date: String
     public let model: String
+    public let botId: String?
+    public let botName: String?
     public let runs: Int
     public let requests: Int
     public let inputTokens: Int
@@ -92,6 +94,8 @@ public struct UsageEntry: Equatable, Hashable, Sendable, Codable {
     public init(
         date: String,
         model: String,
+        botId: String? = nil,
+        botName: String? = nil,
         runs: Int,
         requests: Int,
         inputTokens: Int,
@@ -101,6 +105,8 @@ public struct UsageEntry: Equatable, Hashable, Sendable, Codable {
     ) {
         self.date = date
         self.model = model
+        self.botId = botId
+        self.botName = botName
         self.runs = runs
         self.requests = requests
         self.inputTokens = inputTokens

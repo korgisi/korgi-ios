@@ -135,6 +135,7 @@ struct LoginView: View {
                 .frame(maxWidth: 480)
                 .frame(maxWidth: .infinity)
             }
+            .background(KorgiSunbeamBackground())
             .navigationTitle(NSLocalizedString("app.name", comment: ""))
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {

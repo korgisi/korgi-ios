@@ -5,8 +5,7 @@ struct ChatComposerView: View {
     @Bindable var viewModel: ChatViewModel
     let availableModels: ModelList?
     let onTapAttachment: () -> Void
-
-    @State private var showModelPicker = false
+    let onTapModelPicker: () -> Void
 
     private var trimmedText: String {
         viewModel.composerText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -60,12 +59,13 @@ struct ChatComposerView: View {
                     .disabled(viewModel.isOffline)
                     .accessibilityLabel(NSLocalizedString("chat.composer.attach", comment: ""))
 
-                    Button {
-                        showModelPicker = true
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "cpu")
-                                .font(.caption.weight(.medium))
+                    Button(action: onTapModelPicker) {
+                        HStack(spacing: 6) {
+                            Image("OpenRouterGlyph")
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 15, height: 11)
                             Text(currentModelShortName)
                                 .font(.caption.weight(.medium))
                                 .lineLimit(1)
@@ -164,17 +164,6 @@ struct ChatComposerView: View {
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 10)
-        .sheet(isPresented: $showModelPicker) {
-            ModelPickerSheet(
-                models: availableModels,
-                selectedModelId: viewModel.selectedModelId,
-                defaultLabel: viewModel.activeBot?.modelId ?? availableModels?.defaultModel
-            ) { chosenId in
-                showModelPicker = false
-                Task { await viewModel.selectModel(chosenId) }
-            }
-            .presentationDetents([.medium, .large])
-        }
     }
 
     private func sendButtonIcon(disabled: Bool) -> some View {
@@ -239,85 +228,5 @@ struct ChatComposerView: View {
             return nil
         }.joined(separator: " ")
         return text.isEmpty ? NSLocalizedString("chat.queue.queued_item", comment: "") : text
-    }
-}
-
-private struct ModelPickerSheet: View {
-    let models: ModelList?
-    let selectedModelId: String?
-    let defaultLabel: String?
-    let onSelect: (String) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var query: String = ""
-
-    private var filteredModels: [ModelOption] {
-        let all = models?.models ?? []
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !trimmed.isEmpty else { return all }
-        return all.filter {
-            $0.name.lowercased().contains(trimmed) || $0.id.lowercased().contains(trimmed)
-        }
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if let defaultLabel {
-                    Section(NSLocalizedString("chat.model.default_section", comment: "")) {
-                        Button {
-                            onSelect(defaultLabel)
-                        } label: {
-                            HStack {
-                                Text(defaultLabel)
-                                    .font(.subheadline.monospaced())
-                                    .foregroundStyle(KorgiTheme.textPrimary)
-                                Spacer()
-                                if selectedModelId == nil || selectedModelId == defaultLabel {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(KorgiTheme.primary)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-
-                Section(NSLocalizedString("chat.model.available_section", comment: "")) {
-                    ForEach(filteredModels) { model in
-                        Button {
-                            onSelect(model.id)
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(model.name)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(KorgiTheme.textPrimary)
-                                    Text(model.id)
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(KorgiTheme.textSecondary)
-                                }
-                                Spacer()
-                                if selectedModelId == model.id {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(KorgiTheme.primary)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .searchable(text: $query, prompt: NSLocalizedString("chat.model.search", comment: ""))
-            .navigationTitle(NSLocalizedString("chat.model.picker_title", comment: ""))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(NSLocalizedString("common.close", comment: "")) {
-                        dismiss()
-                    }
-                }
-            }
-        }
     }
 }

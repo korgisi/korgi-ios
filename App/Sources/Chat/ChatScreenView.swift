@@ -7,6 +7,7 @@ struct ChatScreenView: View {
     let showDrawerButton: Bool
     let onOpenDrawer: () -> Void
     let onCreateBotTapped: () -> Void
+    let onTapModelPicker: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var isNearBottom: Bool = true
@@ -31,7 +32,7 @@ struct ChatScreenView: View {
                 emptyStateView
             }
         }
-        .background(KorgiTheme.background.ignoresSafeArea())
+        .background(KorgiSunbeamBackground())
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 if viewModel.isOffline {
@@ -51,7 +52,8 @@ struct ChatScreenView: View {
                 availableModels: controller.models,
                 onTapAttachment: {
                     showAttachmentPlaceholderAlert = true
-                }
+                },
+                onTapModelPicker: onTapModelPicker
             )
         }
         .navigationTitle(viewModel.title)
@@ -81,6 +83,10 @@ struct ChatScreenView: View {
         }
         .task(id: viewModel.chatId) {
             await viewModel.openChat()
+        }
+        .onChange(of: controller.lastChatUpdatedSignal) { _, signal in
+            guard let signal, signal.chatId == viewModel.chatId else { return }
+            Task { await viewModel.syncLiveMetadata() }
         }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
@@ -167,10 +173,18 @@ struct ChatScreenView: View {
                     }
                     .padding(.horizontal, 24)
                 } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: viewModel.isIncognito ? "eyeglasses" : "bubble.left.and.bubble.right.fill")
-                            .font(.system(size: 42))
-                            .foregroundStyle(viewModel.isIncognito ? KorgiTheme.incognito : KorgiTheme.primary)
+                    VStack(spacing: 12) {
+                        if viewModel.isIncognito {
+                            Image(systemName: "eyeglasses")
+                                .font(.system(size: 42))
+                                .foregroundStyle(KorgiTheme.incognito)
+                        } else {
+                            Image("LaunchLogo")
+                                .interpolation(.none)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(height: 76)
+                        }
                         Text(NSLocalizedString("chat.empty.greeting", comment: ""))
                             .font(.title.bold())
                             .foregroundStyle(KorgiTheme.textPrimary)

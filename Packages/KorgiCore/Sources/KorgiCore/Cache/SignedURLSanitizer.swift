@@ -24,6 +24,7 @@ public enum SignedURLSanitizer {
     public static func sanitize(_ chat: ChatDetail) -> ChatDetail {
         ChatDetail(
             id: chat.id,
+            botId: chat.botId,
             title: chat.title,
             modelId: chat.modelId,
             isIncognito: chat.isIncognito,

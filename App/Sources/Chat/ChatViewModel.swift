@@ -82,6 +82,7 @@ final class ChatViewModel {
     private let controller: AppSessionController
     private var streamTask: Task<Void, Never>?
     private var titlePollTask: Task<Void, Never>?
+    private var pendingModelOverride: String?
 
     init(
         controller: AppSessionController,
@@ -327,9 +328,40 @@ final class ChatViewModel {
     // MARK: - Per-Chat Model Picker
 
     func selectModel(_ modelId: String) async {
+        let previous = selectedModelId
         selectedModelId = modelId
         guard isExistingChat else { return }
-        _ = try? await controller.apiClient.setChatModel(id: chatId, modelId: modelId)
+
+        pendingModelOverride = modelId
+        do {
+            let response = try await controller.apiClient.setChatModel(id: chatId, modelId: modelId)
+            selectedModelId = response.modelId
+            pendingModelOverride = nil
+            await controller.reloadFilteredChats()
+        } catch {
+            if pendingModelOverride == modelId {
+                selectedModelId = previous
+                pendingModelOverride = nil
+            }
+        }
+    }
+
+    /// Syncs chat title and metadata when a realtime `chat.updated` event arrives.
+    func syncLiveMetadata() async {
+        guard isExistingChat else { return }
+        if let item = controller.cachedChatList.allItems.first(where: { $0.id == chatId }) {
+            title = item.title
+            if pendingModelOverride == nil, let serverModel = item.modelId {
+                selectedModelId = serverModel
+            }
+            return
+        }
+        if let detail = try? await controller.apiClient.getChat(id: chatId) {
+            title = detail.title
+            if pendingModelOverride == nil {
+                selectedModelId = detail.modelId
+            }
+        }
     }
 
     // MARK: - Stream Consumption (~30 fps Throttled Reducer)
@@ -455,7 +487,9 @@ final class ChatViewModel {
             isExistingChat = true
             title = detail.title
             isIncognito = detail.isIncognito
-            selectedModelId = detail.modelId
+            if pendingModelOverride == nil {
+                selectedModelId = detail.modelId
+            }
             storedMessages = detail.messages
             queuedMessages = detail.queuedMessages
             todos = detail.todos

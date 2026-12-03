@@ -3,6 +3,25 @@ import KorgiCore
 import KorgiPersistence
 import Observation
 
+enum BotChatFilter: Equatable, Hashable {
+    case all
+    case regularOnly
+    case bot(id: String)
+
+    var queryParam: String? {
+        switch self {
+        case .all: nil
+        case .regularOnly: "none"
+        case .bot(let id): id
+        }
+    }
+}
+
+struct ChatUpdatedSignal: Equatable {
+    let chatId: String
+    let nonce: UUID
+}
+
 @Observable
 @MainActor
 final class AppSessionController {
@@ -13,9 +32,12 @@ final class AppSessionController {
     var cachedChatList: ChatList = ChatList()
     var cachedBots: [BotSummary] = []
     var models: ModelList?
+    var unreadNotificationCount: Int = 0
+    var activeBotFilter: BotChatFilter = .all
     var isOffline: Bool = false
     var isRefreshing: Bool = false
     var pendingDeepLink: KorgiDeepLink?
+    var lastChatUpdatedSignal: ChatUpdatedSignal?
 
     let sessionStore: UserDefaultsServerSessionStore
     let credentialStore: CredentialStore
@@ -24,6 +46,8 @@ final class AppSessionController {
     let streamClient: KorgiStreamClient
     let offlineCache: OfflineCacheStore
     let sessionManager: SessionManager
+
+    private var realtimeTask: Task<Void, Never>?
 
     init(
         sessionStore: UserDefaultsServerSessionStore = UserDefaultsServerSessionStore(
@@ -91,6 +115,7 @@ final class AppSessionController {
                 self.route = newRoute
                 self.activeSession = self.sessionStore.load()
                 if case .login = newRoute {
+                    self.stopRealtimeEvents()
                     self.me = nil
                     self.isOffline = false
                 }
@@ -126,13 +151,15 @@ final class AppSessionController {
         apply(snapshot)
     }
 
-    // MARK: - Launch & Background Refresh
+    // MARK: - Launch, Refresh & Realtime Events
 
     func bootstrapAuthenticatedSession(for serverURL: ServerURL) async {
         let cached = await sessionManager.loadCachedBootstrap(for: serverURL)
         cachedChatList = cached.chats
         cachedBots = cached.bots
         await refreshAuthenticatedSession(for: serverURL)
+        await refreshUnreadNotifications()
+        startRealtimeEvents(for: serverURL)
     }
 
     func refreshAuthenticatedSession(for serverURL: ServerURL) async {
@@ -143,16 +170,155 @@ final class AppSessionController {
         let snapshot = await sessionManager.refreshSession(for: serverURL, fallbackMe: me)
         activeSession = sessionStore.load()
         apply(snapshot)
+        if activeBotFilter != .all {
+            await reloadFilteredChats()
+        }
+    }
+
+    func setBotFilter(_ filter: BotChatFilter) async {
+        activeBotFilter = filter
+        await reloadFilteredChats()
+    }
+
+    func reloadFilteredChats() async {
+        guard let serverURL = activeSession?.serverURL else { return }
+        do {
+            let list = try await apiClient.listChats(botId: activeBotFilter.queryParam)
+            isOffline = false
+            cachedChatList = list
+            if activeBotFilter == .all {
+                try? await offlineCache.saveChatList(list, for: serverURL)
+            }
+        } catch let error {
+            if error.isOfflineError {
+                isOffline = true
+                if let cached = try? await offlineCache.loadChatList(for: serverURL) {
+                    switch activeBotFilter {
+                    case .all:
+                        cachedChatList = cached
+                    case .regularOnly:
+                        cachedChatList = cached.filtered(query: "", regularOnly: true)
+                    case .bot(let id):
+                        cachedChatList = cached.filtered(query: "", botId: id)
+                    }
+                }
+            }
+        }
+    }
+
+    func refreshBots() async {
+        guard let serverURL = activeSession?.serverURL else { return }
+        if let bots = try? await apiClient.listBots() {
+            cachedBots = bots
+            try? await offlineCache.saveBots(bots, for: serverURL)
+        }
+    }
+
+    func refreshUnreadNotifications() async {
+        if let notifications = try? await apiClient.listNotifications() {
+            unreadNotificationCount = notifications.filter { $0.readAt == nil }.count
+        }
+    }
+
+    func startRealtimeEvents(for serverURL: ServerURL) {
+        realtimeTask?.cancel()
+        realtimeTask = Task { @MainActor [weak self] in
+            var retryDelay: Double = 1.5
+            while !Task.isCancelled {
+                guard let self, self.activeSession?.serverURL == serverURL else { return }
+                do {
+                    let stream = try await self.streamClient.streamEvents()
+                    retryDelay = 1.5
+                    for try await event in stream {
+                        if Task.isCancelled { return }
+                        await self.handleRealtimeEvent(event)
+                    }
+                } catch let error as KorgiAPIError {
+                    if error.errorCode == .unauthorized || error.errorCode == .appOutdated {
+                        return
+                    }
+                } catch {
+                    // Transient network/EOF disconnect; reconnect with backoff below.
+                }
+
+                if Task.isCancelled { return }
+                try? await Task.sleep(for: .seconds(retryDelay))
+                retryDelay = min(retryDelay * 2, 30.0)
+                if !Task.isCancelled {
+                    await self.reloadFilteredChats()
+                    await self.refreshBots()
+                }
+            }
+        }
+    }
+
+    func stopRealtimeEvents() {
+        realtimeTask?.cancel()
+        realtimeTask = nil
+    }
+
+    private func handleRealtimeEvent(_ event: RealtimeEvent) async {
+        switch event {
+        case .chatUpdated(let chatId):
+            await reloadFilteredChats()
+            lastChatUpdatedSignal = ChatUpdatedSignal(chatId: chatId, nonce: UUID())
+
+        case .botUpdated:
+            await refreshBots()
+            await reloadFilteredChats()
+
+        case .goalUpdated:
+            await reloadFilteredChats()
+
+        case .notificationCreated:
+            await refreshUnreadNotifications()
+            await reloadFilteredChats()
+
+        case .runStatus:
+            await reloadFilteredChats()
+
+        case .unknown:
+            break
+        }
+    }
+
+    // MARK: - Chat Management Actions
+
+    func pinOrUnpinChat(_ chat: ChatListItem) async throws(KorgiAPIError) {
+        if chat.isPinned {
+            _ = try await apiClient.unpinChat(id: chat.id)
+        } else {
+            _ = try await apiClient.pinChat(id: chat.id)
+        }
+        await reloadFilteredChats()
+    }
+
+    func renameChat(id: String, title: String) async throws(KorgiAPIError) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        _ = try await apiClient.renameChat(id: id, title: String(trimmed.prefix(200)))
+        lastChatUpdatedSignal = ChatUpdatedSignal(chatId: id, nonce: UUID())
+        await reloadFilteredChats()
+    }
+
+    func deleteChat(id: String) async throws(KorgiAPIError) {
+        _ = try await apiClient.deleteChat(id: id)
+        if let serverURL = activeSession?.serverURL {
+            try? await offlineCache.deleteChat(id: id, for: serverURL)
+        }
+        await reloadFilteredChats()
     }
 
     // MARK: - Sign Out & Change Server
 
     func signOut() async {
+        stopRealtimeEvents()
         await sessionManager.signOut(clearServerURL: false)
         clearInMemoryUserData(clearServer: false)
     }
 
     func changeServer() async {
+        stopRealtimeEvents()
         await sessionManager.changeServer()
         clearInMemoryUserData(clearServer: true)
     }
@@ -178,6 +344,8 @@ final class AppSessionController {
         cachedChatList = ChatList()
         cachedBots = []
         models = nil
+        unreadNotificationCount = 0
+        activeBotFilter = .all
         isOffline = false
         if clearServer {
             verifiedServer = nil

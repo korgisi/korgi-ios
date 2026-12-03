@@ -403,6 +403,12 @@ public struct ChatListItem: Equatable, Hashable, Sendable, Codable, Identifiable
     public let updatedAt: Date
     public let unreadNotificationCount: Int
     public let waitingRunId: String?
+    public let botId: String?
+    public let botName: String?
+    public let botAvatar: String?
+    public let activeGoalStatus: String?
+
+    public var isPinned: Bool { pinnedAt != nil }
 
     public init(
         id: String,
@@ -413,7 +419,11 @@ public struct ChatListItem: Equatable, Hashable, Sendable, Codable, Identifiable
         createdAt: Date,
         updatedAt: Date,
         unreadNotificationCount: Int,
-        waitingRunId: String? = nil
+        waitingRunId: String? = nil,
+        botId: String? = nil,
+        botName: String? = nil,
+        botAvatar: String? = nil,
+        activeGoalStatus: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -424,6 +434,10 @@ public struct ChatListItem: Equatable, Hashable, Sendable, Codable, Identifiable
         self.updatedAt = updatedAt
         self.unreadNotificationCount = unreadNotificationCount
         self.waitingRunId = waitingRunId
+        self.botId = botId
+        self.botName = botName
+        self.botAvatar = botAvatar
+        self.activeGoalStatus = activeGoalStatus
     }
 }
 
@@ -433,6 +447,14 @@ public struct ChatList: Equatable, Hashable, Sendable, Codable {
     public let thisWeek: [ChatListItem]
     public let thisMonth: [ChatListItem]
     public let older: [ChatListItem]
+
+    public var isEmpty: Bool {
+        pinned.isEmpty && today.isEmpty && thisWeek.isEmpty && thisMonth.isEmpty && older.isEmpty
+    }
+
+    public var allItems: [ChatListItem] {
+        pinned + today + thisWeek + thisMonth + older
+    }
 
     public init(
         pinned: [ChatListItem] = [],
@@ -447,10 +469,35 @@ public struct ChatList: Equatable, Hashable, Sendable, Codable {
         self.thisMonth = thisMonth
         self.older = older
     }
+
+    public func filtered(query: String, botId: String? = nil, regularOnly: Bool = false) -> ChatList {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filterItems: ([ChatListItem]) -> [ChatListItem] = { items in
+            items.filter { item in
+                if item.isIncognito { return false }
+                if regularOnly && item.botId != nil { return false }
+                if let botId, item.botId != botId { return false }
+                if !trimmed.isEmpty {
+                    let titleMatch = item.title.lowercased().contains(trimmed)
+                    let botMatch = item.botName?.lowercased().contains(trimmed) ?? false
+                    return titleMatch || botMatch
+                }
+                return true
+            }
+        }
+        return ChatList(
+            pinned: filterItems(pinned),
+            today: filterItems(today),
+            thisWeek: filterItems(thisWeek),
+            thisMonth: filterItems(thisMonth),
+            older: filterItems(older)
+        )
+    }
 }
 
 public struct ChatSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let id: String
+    public let botId: String?
     public let title: String
     public let modelId: String?
     public let isIncognito: Bool
@@ -460,6 +507,7 @@ public struct ChatSummary: Equatable, Hashable, Sendable, Codable, Identifiable 
 
     public init(
         id: String,
+        botId: String? = nil,
         title: String,
         modelId: String?,
         isIncognito: Bool,
@@ -468,6 +516,7 @@ public struct ChatSummary: Equatable, Hashable, Sendable, Codable, Identifiable 
         updatedAt: Date
     ) {
         self.id = id
+        self.botId = botId
         self.title = title
         self.modelId = modelId
         self.isIncognito = isIncognito
@@ -594,6 +643,7 @@ public struct PendingRunRequest: Equatable, Hashable, Sendable, Codable, Identif
 
 public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let id: String
+    public let botId: String?
     public let title: String
     public let modelId: String?
     public let isIncognito: Bool
@@ -607,6 +657,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
 
     public init(
         id: String,
+        botId: String? = nil,
         title: String,
         modelId: String?,
         isIncognito: Bool,
@@ -619,6 +670,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         todos: [TodoItem] = []
     ) {
         self.id = id
+        self.botId = botId
         self.title = title
         self.modelId = modelId
         self.isIncognito = isIncognito
@@ -634,6 +686,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decode(String.self, forKey: .id)
+        self.botId = try container.decodeIfPresent(String.self, forKey: .botId)
         self.title = try container.decode(String.self, forKey: .title)
         self.modelId = try container.decodeIfPresent(String.self, forKey: .modelId)
         self.isIncognito = try container.decode(Bool.self, forKey: .isIncognito)

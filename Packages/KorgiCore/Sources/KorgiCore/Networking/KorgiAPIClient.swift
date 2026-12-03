@@ -61,8 +61,12 @@ public final class KorgiAPIClient: Sendable {
 
     // MARK: - Chats
 
-    public func listChats() async throws(KorgiAPIError) -> ChatList {
-        try await http.send(APIEndpoint(method: .get, path: "/api/v1/chats"))
+    public func listChats(botId: String? = nil) async throws(KorgiAPIError) -> ChatList {
+        var queryItems: [URLQueryItem] = []
+        if let botId, !botId.isEmpty {
+            queryItems.append(URLQueryItem(name: "botId", value: botId))
+        }
+        return try await http.send(APIEndpoint(method: .get, path: "/api/v1/chats", queryItems: queryItems))
     }
 
     public func getChat(id: String) async throws(KorgiAPIError) -> ChatDetail {
