@@ -101,6 +101,12 @@ struct SessionManagerTests {
             _ = try await manager.verifyServer(rawURL: "selfsigned.example.com")
         }
 
+        // ATS blocked plain HTTP on non-local host
+        MockURLProtocol.setHandler({ _ in throw URLError(.appTransportSecurityRequiresSecureConnection) }, for: urlSession)
+        await #expect(throws: ServerConnectionError.httpsRequired) {
+            _ = try await manager.verifyServer(rawURL: "http://public.example.com")
+        }
+
         // Non-Korgi 404 / HTML
         MockURLProtocol.setHandler({ request in
             let response = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!

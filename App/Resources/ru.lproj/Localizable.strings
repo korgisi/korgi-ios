@@ -19,6 +19,7 @@
 "onboarding.continue" = "Продолжить";
 "onboarding.verifying" = "Подключение…";
 "onboarding.error.invalid_url" = "Введите корректный адрес сервера (например, korgi.example.com или http://192.168.1.10:8000).";
+"onboarding.error.https_required" = "Для внешних серверов требуется HTTPS. Используйте https:// или локальный адрес.";
 "onboarding.error.unreachable" = "Не удалось подключиться к серверу. Проверьте адрес и сеть.";
 "onboarding.error.tls" = "Ошибка защищённого соединения (TLS/HTTPS). Проверьте сертификат сервера.";
 "onboarding.error.not_korgi" = "Это не сервер Korgi. Сервер не вернул корректный ответ.";

@@ -12,6 +12,7 @@ public struct VerifiedServer: Equatable, Hashable, Sendable {
 
 public enum ServerConnectionError: Error, Equatable, Sendable {
     case invalidURL(ServerURLError)
+    case httpsRequired
     case unreachable
     case tlsFailure
     case notAKorgiServer

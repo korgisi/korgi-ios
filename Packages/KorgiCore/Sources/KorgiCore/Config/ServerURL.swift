@@ -53,7 +53,15 @@ public struct ServerURL: Hashable, Sendable, Codable, CustomStringConvertible {
         guard let rawHost = components.host, !rawHost.isEmpty else {
             throw .missingHost
         }
-        components.host = rawHost.lowercased()
+        let loweredHost = rawHost.lowercased()
+        switch loweredHost {
+        case "0.0.0.0":
+            components.host = "127.0.0.1"
+        case "::", "[::]":
+            components.percentEncodedHost = "[::1]"
+        default:
+            components.host = loweredHost
+        }
 
         if (normalizedScheme == "https" && components.port == 443)
             || (normalizedScheme == "http" && components.port == 80)

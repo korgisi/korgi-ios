@@ -11,6 +11,8 @@ struct KeychainAndServerURLTests {
         #expect(try ServerURL(rawValue: "  HTTPS://KORGI.EXAMPLE.COM:443///  ").absoluteString == "https://korgi.example.com")
         #expect(try ServerURL(rawValue: "http://192.168.1.42:80/api/v1/").absoluteString == "http://192.168.1.42")
         #expect(try ServerURL(rawValue: "http://192.168.1.42:8000/subpath/").absoluteString == "http://192.168.1.42:8000/subpath")
+        #expect(try ServerURL(rawValue: "http://0.0.0.0:8080").absoluteString == "http://127.0.0.1:8080")
+        #expect(try ServerURL(rawValue: "http://[::]:8080").absoluteString == "http://[::1]:8080")
         #expect(try ServerURL(rawValue: "https://host.example/korgi/api/v1?foo=bar#frag").absoluteString == "https://host.example/korgi")
 
         #expect(throws: ServerURLError.empty) {

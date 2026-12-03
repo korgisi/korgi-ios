@@ -19,6 +19,7 @@
 "onboarding.continue" = "Continue";
 "onboarding.verifying" = "Connecting…";
 "onboarding.error.invalid_url" = "Enter a valid server address (for example, korgi.example.com or http://192.168.1.10:8000).";
+"onboarding.error.https_required" = "HTTPS is required for non-local servers. Use https:// or a local network address.";
 "onboarding.error.unreachable" = "Could not reach this server. Check the address and your network connection.";
 "onboarding.error.tls" = "Secure connection (TLS/HTTPS) failed. Verify the server's SSL certificate or use HTTPS.";
 "onboarding.error.not_korgi" = "Not a Korgi server. The server did not return a valid Korgi server profile.";

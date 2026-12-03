@@ -139,6 +139,7 @@ struct ServerOnboardingView: View {
     private func errorIcon(for error: ServerConnectionError) -> String {
         switch error {
         case .invalidURL: "exclamationmark.triangle"
+        case .httpsRequired: "lock.trianglebadge.exclamationmark"
         case .unreachable: "wifi.exclamationmark"
         case .tlsFailure: "lock.slash"
         case .notAKorgiServer: "questionmark.app.dashed"
@@ -158,6 +159,8 @@ struct ServerOnboardingView: View {
         switch error {
         case .invalidURL:
             return NSLocalizedString("onboarding.error.invalid_url", comment: "")
+        case .httpsRequired:
+            return NSLocalizedString("onboarding.error.https_required", comment: "")
         case .unreachable:
             return NSLocalizedString("onboarding.error.unreachable", comment: "")
         case .tlsFailure:

@@ -229,6 +229,7 @@ public final class SessionManager: Sendable {
         case .appOutdated(let minVersion, _):
             return .appOutdated(minVersion: minVersion)
         case .transport:
+            if error.isATSBlockedHTTP { return .httpsRequired }
             return error.isTLSError ? .tlsFailure : .unreachable
         case .decoding, .unexpectedStatusCode:
             return .notAKorgiServer
@@ -257,7 +258,7 @@ public final class SessionManager: Sendable {
         case .appOutdated(let minVersion, _):
             return .appOutdated(minVersion: minVersion)
         case .transport:
-            return error.isTLSError ? .tlsFailure : .unreachable
+            return (error.isTLSError || error.isATSBlockedHTTP) ? .tlsFailure : .unreachable
         case .serverError(_, let body):
             return .serverError(body.code)
         default:

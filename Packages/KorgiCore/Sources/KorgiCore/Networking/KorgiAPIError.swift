@@ -38,6 +38,13 @@ public enum KorgiAPIError: Error, Equatable, Sendable {
         }
     }
 
+    public var isATSBlockedHTTP: Bool {
+        if case .transport(.appTransportSecurityRequiresSecureConnection, _) = self {
+            return true
+        }
+        return false
+    }
+
     public var isTLSError: Bool {
         guard case .transport(let code, _) = self else {
             return false
@@ -49,8 +56,7 @@ public enum KorgiAPIError: Error, Equatable, Sendable {
              .serverCertificateHasUnknownRoot,
              .serverCertificateNotYetValid,
              .clientCertificateRejected,
-             .clientCertificateRequired,
-             .appTransportSecurityRequiresSecureConnection:
+             .clientCertificateRequired:
             return true
         default:
             return false
