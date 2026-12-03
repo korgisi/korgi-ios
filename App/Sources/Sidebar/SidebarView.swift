@@ -738,9 +738,10 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
     @State private var isDraggingHorizontally: Bool = false
     @State private var lastHorizontalDragEnd: Date = .distantPast
 
-    private let leadingRevealWidth: CGFloat = 56
-    private let trailingRevealWidth: CGFloat = 96
+    private let leadingRevealWidth: CGFloat = 48
+    private let trailingRevealWidth: CGFloat = 86
     private let fullSwipePinThreshold: CGFloat = 148
+    private let actionButtonSize: CGFloat = 32
 
     private var currentOffset: CGFloat {
         let raw = settledOffset + liveDragDelta
@@ -771,12 +772,14 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
                     Button {
                         closeAndRun(onPinToggle)
                     } label: {
-                        Image(systemName: chat.isPinned ? "pin.slash.fill" : "pin.fill")
-                            .font(.subheadline.weight(.semibold))
+                        Image(systemName: chat.isPinned ? "pin.slash" : "pin")
+                            .font(.footnote.weight(.semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
+                            .frame(width: actionButtonSize, height: actionButtonSize)
                             .background(KorgiTheme.primary, in: Circle())
-                            .scaleEffect(0.72 + 0.28 * leadingProgress)
+                            .frame(minWidth: 40, minHeight: 40)
+                            .contentShape(Rectangle())
+                            .scaleEffect(0.75 + 0.25 * leadingProgress)
                             .opacity(leadingProgress)
                     }
                     .buttonStyle(.plain)
@@ -785,7 +788,7 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
                             ? NSLocalizedString("sidebar.action.unpin", comment: "")
                             : NSLocalizedString("sidebar.action.pin", comment: "")
                     )
-                    .padding(.leading, 6)
+                    .padding(.leading, 4)
 
                     Spacer()
                 }
@@ -802,10 +805,11 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
                             closeAndRun(onRename)
                         } label: {
                             Image(systemName: "pencil")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 36, height: 36)
+                                .frame(width: actionButtonSize, height: actionButtonSize)
                                 .background(KorgiTheme.textSecondary, in: Circle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(NSLocalizedString("sidebar.action.rename", comment: ""))
@@ -814,10 +818,11 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
                             closeAndRun(onRequestDelete)
                         } label: {
                             Image(systemName: "trash")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 36, height: 36)
+                                .frame(width: actionButtonSize, height: actionButtonSize)
                                 .background(Color.red, in: Circle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(NSLocalizedString("sidebar.action.delete", comment: ""))
