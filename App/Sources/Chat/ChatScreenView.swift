@@ -1084,50 +1084,62 @@ private struct LegacyHeightReaderModifier: ViewModifier {
 private struct SoftTopScrollEdgeModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             content.scrollEdgeEffectStyle(.soft, for: .top)
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }
 
 private struct ChatHeaderBlurGradientOverlay: View {
     var body: some View {
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             EmptyView()
         } else {
-            GeometryReader { geometry in
-                let headerHeight = geometry.safeAreaInsets.top + 36
-                ZStack {
-                    Rectangle()
-                        .fill(.ultraThinMaterial)
-                    LinearGradient(
-                        stops: [
-                            .init(color: KorgiTheme.background.opacity(0.75), location: 0.0),
-                            .init(color: KorgiTheme.background.opacity(0.35), location: 0.65),
-                            .init(color: KorgiTheme.background.opacity(0.0), location: 1.0),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0.0),
-                            .init(color: .black, location: 0.58),
-                            .init(color: .clear, location: 1.0),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .frame(height: headerHeight)
-                .ignoresSafeArea(edges: .top)
-            }
-            .frame(height: 1)
-            .allowsHitTesting(false)
+            fallbackOverlay
         }
+        #else
+        fallbackOverlay
+        #endif
+    }
+
+    private var fallbackOverlay: some View {
+        GeometryReader { geometry in
+            let headerHeight = geometry.safeAreaInsets.top + 36
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                LinearGradient(
+                    stops: [
+                        .init(color: KorgiTheme.background.opacity(0.75), location: 0.0),
+                        .init(color: KorgiTheme.background.opacity(0.35), location: 0.65),
+                        .init(color: KorgiTheme.background.opacity(0.0), location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0.0),
+                        .init(color: .black, location: 0.58),
+                        .init(color: .clear, location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .frame(height: headerHeight)
+            .ignoresSafeArea(edges: .top)
+        }
+        .frame(height: 1)
+        .allowsHitTesting(false)
     }
 }
