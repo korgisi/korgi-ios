@@ -108,6 +108,8 @@ final class ChatViewModel {
     private var toastDismissTask: Task<Void, Never>?
     private var uploadTasks: [String: Task<Void, Never>] = [:]
     private var pendingModelOverride: String?
+    private var pendingBookmarkMessageIds: Set<String> = []
+    private var bookmarkMutationVersion: Int = 0
 
     init(
         controller: AppSessionController,
@@ -189,20 +191,27 @@ final class ChatViewModel {
         composerText = ""
         pendingAttachments = []
         attachmentError = nil
+        pendingBookmarkMessageIds = []
+        bookmarkMutationVersion += 1
     }
 
     // MARK: - Message Bookmarking & Toasts
 
     func toggleBookmark(for message: ChatMessage) async {
         guard message.canBookmark(inIncognitoChat: isIncognito) else { return }
+        guard !pendingBookmarkMessageIds.contains(message.id) else { return }
         guard !isOffline else {
             showToast(NSLocalizedString("offline.banner", comment: ""), systemImage: "wifi.slash")
             return
         }
         guard let index = storedMessages.firstIndex(where: { $0.id == message.id }) else { return }
 
+        pendingBookmarkMessageIds.insert(message.id)
+        defer { pendingBookmarkMessageIds.remove(message.id) }
+
         let previousDate = storedMessages[index].bookmarkedAt
         let isAdding = previousDate == nil
+        bookmarkMutationVersion += 1
         storedMessages[index] = storedMessages[index].withBookmarkedAt(isAdding ? Date() : nil)
 
         do {
@@ -212,6 +221,7 @@ final class ChatViewModel {
                     chatId: chatId,
                     chatTitle: title
                 )
+                bookmarkMutationVersion += 1
                 if let currentIndex = storedMessages.firstIndex(where: { $0.id == message.id }) {
                     storedMessages[currentIndex] = storedMessages[currentIndex].withBookmarkedAt(response.bookmarkedAt)
                 }
@@ -221,12 +231,14 @@ final class ChatViewModel {
                 )
             } else {
                 try await controller.removeBookmark(messageId: message.id)
+                bookmarkMutationVersion += 1
                 showToast(
                     NSLocalizedString("bookmarks.toast.removed", comment: ""),
                     systemImage: "bookmark.slash"
                 )
             }
         } catch let error {
+            bookmarkMutationVersion += 1
             if let currentIndex = storedMessages.firstIndex(where: { $0.id == message.id }) {
                 storedMessages[currentIndex] = storedMessages[currentIndex].withBookmarkedAt(previousDate)
             }
@@ -248,6 +260,7 @@ final class ChatViewModel {
     }
 
     func applyBookmarkChange(_ signal: BookmarkChangedSignal) {
+        bookmarkMutationVersion += 1
         guard let index = storedMessages.firstIndex(where: { $0.id == signal.messageId }) else { return }
         storedMessages[index] = storedMessages[index].withBookmarkedAt(signal.bookmarkedAt)
     }
@@ -788,31 +801,47 @@ final class ChatViewModel {
     }
 
     private func fetchStoredChat(keepStreamingErrorOnFailure: Bool) async {
-        do {
-            let detail = try await controller.apiClient.getChat(id: chatId)
-            isOffline = false
-            isExistingChat = true
-            title = detail.title
-            isIncognito = detail.isIncognito
-            if pendingModelOverride == nil {
-                selectedModelId = detail.modelId
-            }
-            storedMessages = detail.messages
-            queuedMessages = detail.queuedMessages
-            todos = detail.todos
-            pendingRequests = detail.pendingRequests
-            if !keepStreamingErrorOnFailure {
-                streamingTurn = nil
-            } else if storedMessages.last?.role == .assistant {
-                streamingTurn = nil
-            }
-            if let serverURL = controller.activeSession?.serverURL, !detail.isIncognito {
-                _ = try? await controller.offlineCache.saveChatDetail(detail, for: serverURL)
-            }
-        } catch let error {
-            if error.isOfflineError {
-                isOffline = true
-                await loadFromCacheIfAllowed()
+        for attempt in 0..<2 {
+            let requestedChatId = chatId
+            let startBookmarkVersion = bookmarkMutationVersion
+            do {
+                let detail = try await controller.apiClient.getChat(id: requestedChatId)
+                guard chatId == requestedChatId else { return }
+                if bookmarkMutationVersion != startBookmarkVersion || !pendingBookmarkMessageIds.isEmpty {
+                    // Discard stale fetch so an older snapshot cannot restore removed bookmarks
+                    // or write stale bookmark state into offline cache.
+                    if streamingTurn != nil && attempt == 0 && pendingBookmarkMessageIds.isEmpty {
+                        continue
+                    }
+                    return
+                }
+
+                isOffline = false
+                isExistingChat = true
+                title = detail.title
+                isIncognito = detail.isIncognito
+                if pendingModelOverride == nil {
+                    selectedModelId = detail.modelId
+                }
+                storedMessages = detail.messages
+                queuedMessages = detail.queuedMessages
+                todos = detail.todos
+                pendingRequests = detail.pendingRequests
+                if !keepStreamingErrorOnFailure {
+                    streamingTurn = nil
+                } else if storedMessages.last?.role == .assistant {
+                    streamingTurn = nil
+                }
+                if let serverURL = controller.activeSession?.serverURL, !detail.isIncognito {
+                    _ = try? await controller.offlineCache.saveChatDetail(detail, for: serverURL)
+                }
+                return
+            } catch let error {
+                if error.isOfflineError {
+                    isOffline = true
+                    await loadFromCacheIfAllowed()
+                }
+                return
             }
         }
     }

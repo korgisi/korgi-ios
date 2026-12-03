@@ -182,6 +182,7 @@ struct AuthenticatedHomeView: View {
                 selectChat(chat)
             },
             onStartNewChat: { bot in
+                bookmarksViewModel.cancelPendingNavigation()
                 activeChatViewModel.resetForNewChat(bot: bot)
                 activeDestination = .chat
                 setDrawer(open: false)
@@ -247,6 +248,7 @@ struct AuthenticatedHomeView: View {
     }
 
     private func selectChat(_ chat: ChatListItem) {
+        bookmarksViewModel.cancelPendingNavigation()
         activeChatViewModel.disconnectStream()
         let bot = chat.botId.flatMap { botId in
             controller.cachedBots.first { $0.id == botId }
@@ -264,6 +266,7 @@ struct AuthenticatedHomeView: View {
     }
 
     private func openSourceChat(_ detail: ChatDetail) {
+        bookmarksViewModel.cancelPendingNavigation()
         activeChatViewModel.disconnectStream()
         let bot = detail.botId.flatMap { botId in
             controller.cachedBots.first { $0.id == botId }

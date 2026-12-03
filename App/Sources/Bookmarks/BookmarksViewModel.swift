@@ -20,6 +20,9 @@ final class BookmarksViewModel {
     private var resolvedChatIdsByMessageId: [String: String] = [:]
     private var resolvedChatTitlesByMessageId: [String: String] = [:]
     private var deletedSourceChatMessageIds: Set<String> = []
+    private var mutationVersion: Int = 0
+    private var refreshVersion: Int = 0
+    private var navigationGeneration: Int = 0
     private var toastDismissTask: Task<Void, Never>?
     private let controller: AppSessionController
 
@@ -36,19 +39,29 @@ final class BookmarksViewModel {
     }
 
     func refresh(showSkeletonIfEmpty: Bool = false) async {
+        refreshVersion += 1
+        let expectedRefreshVersion = refreshVersion
+        let expectedMutationVersion = mutationVersion
+
         let shouldShowSkeleton = showSkeletonIfEmpty && bookmarks.isEmpty
         if shouldShowSkeleton {
             isLoading = true
         }
         errorMessage = nil
         defer {
-            if shouldShowSkeleton {
+            if shouldShowSkeleton && refreshVersion == expectedRefreshVersion {
                 isLoading = false
             }
         }
 
         do {
             let fetched = try await controller.apiClient.listBookmarks()
+            guard refreshVersion == expectedRefreshVersion,
+                  mutationVersion == expectedMutationVersion
+            else {
+                return
+            }
+
             let sorted = BookmarkListOrder.sortedNewestFirst(fetched)
             isOffline = false
 
@@ -62,16 +75,17 @@ final class BookmarksViewModel {
                 resolvedChatTitlesByMessageId.removeValue(forKey: bookmark.id)
             }
 
-            if !shouldShowSkeleton {
-                bookmarks = sorted
-                hasLoadedOnce = true
-            }
-
-            await resolveSourceChatMetadata(for: sorted)
-
+            // Publish the bookmark list once before resolving optional source titles,
+            // so metadata completion can never restore a bookmark removed afterward.
             bookmarks = sorted
             hasLoadedOnce = true
+            if shouldShowSkeleton {
+                isLoading = false
+            }
+
+            await resolveSourceChatMetadata(for: sorted, expectedRefreshVersion: expectedRefreshVersion)
         } catch let error {
+            guard refreshVersion == expectedRefreshVersion else { return }
             if error.isOfflineError {
                 isOffline = true
                 if bookmarks.isEmpty {
@@ -90,6 +104,7 @@ final class BookmarksViewModel {
 
     func removeBookmark(_ bookmark: ChatMessage) async {
         guard let index = bookmarks.firstIndex(where: { $0.id == bookmark.id }) else { return }
+        mutationVersion += 1
         bookmarks.remove(at: index)
 
         do {
@@ -102,6 +117,7 @@ final class BookmarksViewModel {
                 systemImage: "bookmark.slash"
             )
         } catch let error {
+            mutationVersion += 1
             // Restore immediately if the server failed to delete.
             if !bookmarks.contains(where: { $0.id == bookmark.id }) {
                 bookmarks = BookmarkListOrder.sortedNewestFirst(bookmarks + [bookmark])
@@ -119,6 +135,11 @@ final class BookmarksViewModel {
                 )
             }
         }
+    }
+
+    func cancelPendingNavigation() {
+        navigationGeneration += 1
+        openingSourceChatForMessageId = nil
     }
 
     func openSourceChat(
@@ -139,8 +160,14 @@ final class BookmarksViewModel {
             return
         }
 
+        navigationGeneration += 1
+        let expectedNavigationGeneration = navigationGeneration
         openingSourceChatForMessageId = bookmark.id
-        defer { openingSourceChatForMessageId = nil }
+        defer {
+            if navigationGeneration == expectedNavigationGeneration {
+                openingSourceChatForMessageId = nil
+            }
+        }
 
         let resolution: BookmarkSourceChatResolution
         if let cachedChatId = resolvedChatIdsByMessageId[bookmark.id] {
@@ -162,6 +189,8 @@ final class BookmarksViewModel {
                 client: controller.apiClient
             )
         }
+
+        guard navigationGeneration == expectedNavigationGeneration else { return }
 
         switch resolution {
         case .existing(let detail):
@@ -218,6 +247,7 @@ final class BookmarksViewModel {
     }
 
     func applyBookmarkChange(_ signal: BookmarkChangedSignal) async {
+        mutationVersion += 1
         if signal.bookmarkedAt == nil {
             bookmarks.removeAll { $0.id == signal.messageId }
             deletedSourceChatMessageIds.remove(signal.messageId)
@@ -253,6 +283,9 @@ final class BookmarksViewModel {
     func reset() {
         toastDismissTask?.cancel()
         toastDismissTask = nil
+        refreshVersion += 1
+        mutationVersion += 1
+        navigationGeneration += 1
         bookmarks = []
         isLoading = false
         hasLoadedOnce = false
@@ -267,13 +300,18 @@ final class BookmarksViewModel {
 
     // MARK: - Source Chat Metadata Resolution
 
+    private static let maxConcurrentMetadataLookups = 4
+
     private enum MetadataResolutionOutcome: Sendable {
         case resolved(messageId: String, chatId: String, title: String?)
         case deleted(messageId: String)
         case unresolved
     }
 
-    private func resolveSourceChatMetadata(for items: [ChatMessage]) async {
+    private func resolveSourceChatMetadata(
+        for items: [ChatMessage],
+        expectedRefreshVersion: Int
+    ) async {
         let cachedTitlesByChatId = Dictionary(
             uniqueKeysWithValues: controller.cachedChatList.allItems.map { ($0.id, $0.title) }
         )
@@ -304,7 +342,10 @@ final class BookmarksViewModel {
 
         let existingChatIds = resolvedChatIdsByMessageId
         let outcomes = await withTaskGroup(of: MetadataResolutionOutcome.self) { group in
-            for bookmark in pending {
+            var nextIndex = 0
+            let initialBatch = min(Self.maxConcurrentMetadataLookups, pending.count)
+
+            func enqueue(_ bookmark: ChatMessage) {
                 let messageId = bookmark.id
                 let knownChatId = existingChatIds[messageId] ?? bookmark.bookmarkSourceChatId
                 let runId = bookmark.runId
@@ -341,22 +382,36 @@ final class BookmarksViewModel {
                 }
             }
 
+            while nextIndex < initialBatch {
+                enqueue(pending[nextIndex])
+                nextIndex += 1
+            }
+
             var results: [MetadataResolutionOutcome] = []
             for await outcome in group {
                 results.append(outcome)
+                if nextIndex < pending.count {
+                    enqueue(pending[nextIndex])
+                    nextIndex += 1
+                }
             }
             return results
         }
 
+        guard refreshVersion == expectedRefreshVersion else { return }
+        let activeBookmarkIds = Set(bookmarks.map(\.id))
+
         for outcome in outcomes {
             switch outcome {
             case .resolved(let messageId, let chatId, let title):
+                guard activeBookmarkIds.contains(messageId) else { continue }
                 deletedSourceChatMessageIds.remove(messageId)
                 resolvedChatIdsByMessageId[messageId] = chatId
                 if let title, !title.isEmpty {
                     resolvedChatTitlesByMessageId[messageId] = title
                 }
             case .deleted(let messageId):
+                guard activeBookmarkIds.contains(messageId) else { continue }
                 deletedSourceChatMessageIds.insert(messageId)
                 resolvedChatIdsByMessageId.removeValue(forKey: messageId)
                 resolvedChatTitlesByMessageId.removeValue(forKey: messageId)

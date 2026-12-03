@@ -332,26 +332,32 @@ final class AppSessionController {
         chatId: String? = nil,
         chatTitle: String? = nil
     ) async throws(KorgiAPIError) -> BookmarkResponse {
+        let originatingServer = activeSession?.serverURL
         let response = try await apiClient.addBookmark(messageId: messageId)
-        lastBookmarkChangedSignal = BookmarkChangedSignal(
-            messageId: messageId,
-            bookmarkedAt: response.bookmarkedAt,
-            chatId: chatId,
-            chatTitle: chatTitle,
-            nonce: UUID()
-        )
+        if originatingServer != nil && activeSession?.serverURL == originatingServer {
+            lastBookmarkChangedSignal = BookmarkChangedSignal(
+                messageId: messageId,
+                bookmarkedAt: response.bookmarkedAt,
+                chatId: chatId,
+                chatTitle: chatTitle,
+                nonce: UUID()
+            )
+        }
         return response
     }
 
     func removeBookmark(messageId: String) async throws(KorgiAPIError) {
+        let originatingServer = activeSession?.serverURL
         _ = try await apiClient.removeBookmark(messageId: messageId)
-        lastBookmarkChangedSignal = BookmarkChangedSignal(
-            messageId: messageId,
-            bookmarkedAt: nil,
-            chatId: nil,
-            chatTitle: nil,
-            nonce: UUID()
-        )
+        if originatingServer != nil && activeSession?.serverURL == originatingServer {
+            lastBookmarkChangedSignal = BookmarkChangedSignal(
+                messageId: messageId,
+                bookmarkedAt: nil,
+                chatId: nil,
+                chatTitle: nil,
+                nonce: UUID()
+            )
+        }
     }
 
     // MARK: - Sign Out & Change Server
