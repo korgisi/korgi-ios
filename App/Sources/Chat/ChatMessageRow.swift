@@ -286,7 +286,10 @@ struct StreamingAssistantRow: View {
             }
 
             if !turn.combinedText.isEmpty {
-                MarkdownMessageView(markdown: turn.combinedText)
+                StreamingMarkdownMessageView(
+                    markdown: turn.combinedText,
+                    isFinished: turn.isFinished
+                )
             } else if turn.fileAttachments.isEmpty && !turn.isFinished && turn.errorMessage == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)

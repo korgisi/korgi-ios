@@ -12,22 +12,22 @@ enum KorgiTheme {
         )
     }
 
-    /// Warm paper background in Light mode (`#FFF9F5`), deep warm charcoal in Dark mode (`#1F191C`).
+    /// Subtle warm-white paper background in Light mode, clean charcoal in Dark mode.
     static let background = adaptive(
-        light: (1.000, 0.976, 0.961),
-        dark: (0.122, 0.098, 0.110)
+        light: (0.996, 0.992, 0.988),
+        dark: (0.098, 0.094, 0.098)
     )
 
-    /// Elevated card surface (`#FFFFFF` light / `#2D252A` dark).
+    /// Elevated card surface (`#FFFFFF` light / `#282427` dark).
     static let surface = adaptive(
         light: (1.000, 1.000, 1.000),
-        dark: (0.176, 0.145, 0.165)
+        dark: (0.157, 0.141, 0.153)
     )
 
-    /// Subtle warm surface for pills, chips, and code blocks (`#F5ECE6` light / `#362D32` dark).
+    /// Subtle neutral-warm surface for pills, chips, and code blocks.
     static let surfaceSubtle = adaptive(
-        light: (0.961, 0.925, 0.902),
-        dark: (0.212, 0.176, 0.196)
+        light: (0.962, 0.953, 0.946),
+        dark: (0.192, 0.176, 0.188)
     )
 
     /// Crisp primary text (`#262022` light / `#F5EDE8` dark).
@@ -80,11 +80,11 @@ struct KorgiSunbeamBackground: View {
     var body: some View {
         ZStack {
             if colorScheme == .dark {
-                Color(red: 0.071, green: 0.063, blue: 0.067) // #121011
+                Color(red: 0.075, green: 0.071, blue: 0.075)
 
                 RadialGradient(
                     colors: [
-                        Color(red: 0.953, green: 0.510, blue: 0.094).opacity(0.18), // #F38218
+                        Color(red: 0.953, green: 0.510, blue: 0.094).opacity(0.07),
                         Color.clear,
                     ],
                     center: UnitPoint(x: 0.88, y: 0.08),
@@ -94,7 +94,7 @@ struct KorgiSunbeamBackground: View {
 
                 RadialGradient(
                     colors: [
-                        Color(red: 0.659, green: 0.298, blue: 0.141).opacity(0.20), // #A84C24
+                        Color(red: 0.659, green: 0.298, blue: 0.141).opacity(0.08),
                         Color.clear,
                     ],
                     center: UnitPoint(x: 0.12, y: 0.94),
@@ -102,11 +102,11 @@ struct KorgiSunbeamBackground: View {
                     endRadius: 340
                 )
             } else {
-                Color(red: 1.000, green: 0.984, blue: 0.969) // #FFFBF7
+                Color(red: 0.996, green: 0.992, blue: 0.988)
 
                 RadialGradient(
                     colors: [
-                        Color(red: 0.953, green: 0.510, blue: 0.094).opacity(0.14), // #F38218
+                        Color(red: 0.953, green: 0.580, blue: 0.250).opacity(0.055),
                         Color.clear,
                     ],
                     center: UnitPoint(x: 0.88, y: 0.08),
@@ -116,7 +116,7 @@ struct KorgiSunbeamBackground: View {
 
                 RadialGradient(
                     colors: [
-                        Color(red: 1.000, green: 0.702, blue: 0.439).opacity(0.22), // #FFB370
+                        Color(red: 0.980, green: 0.730, blue: 0.500).opacity(0.075),
                         Color.clear,
                     ],
                     center: UnitPoint(x: 0.12, y: 0.94),
