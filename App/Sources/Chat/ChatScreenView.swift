@@ -30,6 +30,7 @@ struct ChatScreenView: View {
     let onTapModelPicker: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var isNearBottom: Bool = true
     @State private var isPhotosPickerPresented = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
@@ -91,22 +92,30 @@ struct ChatScreenView: View {
             )
         }
         .overlay(alignment: .top) {
-            if isPreparingFileAction {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(KorgiTheme.primary)
-                    Text(NSLocalizedString("chat.attachments.preparing", comment: ""))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(KorgiTheme.textPrimary)
+            VStack(spacing: 8) {
+                if isPreparingFileAction {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(KorgiTheme.primary)
+                        Text(NSLocalizedString("chat.attachments.preparing", comment: ""))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75))
+                    .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75))
-                .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
-                .padding(.top, 10)
+
+                if let toast = viewModel.toast {
+                    KorgiToastBanner(message: toast.message, systemImage: toast.systemImage)
+                }
             }
+            .padding(.top, 10)
+            .padding(.horizontal, 16)
+            .animation(.spring(duration: 0.25, bounce: 0.12), value: viewModel.toast)
         }
         .navigationTitle(viewModel.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -139,6 +148,10 @@ struct ChatScreenView: View {
         .onChange(of: controller.lastChatUpdatedSignal) { _, signal in
             guard let signal, signal.chatId == viewModel.chatId else { return }
             Task { await viewModel.syncLiveMetadata() }
+        }
+        .onChange(of: controller.lastBookmarkChangedSignal) { _, signal in
+            guard let signal else { return }
+            viewModel.applyBookmarkChange(signal)
         }
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
@@ -450,7 +463,28 @@ struct ChatScreenView: View {
                             StoredMessageRow(
                                 message: message,
                                 transferManager: controller.attachmentTransferManager,
-                                attachmentActions: attachmentActions
+                                attachmentActions: attachmentActions,
+                                isIncognito: viewModel.isIncognito,
+                                showAssistantActions: true,
+                                isOffline: viewModel.isOffline,
+                                onCopyMessage: { msg in
+                                    let text = msg.plainTextContent
+                                    guard !text.isEmpty else { return }
+                                    UIPasteboard.general.string = text
+                                    if hapticsEnabled {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    }
+                                    viewModel.showToast(
+                                        NSLocalizedString("chat.code.copied", comment: ""),
+                                        systemImage: "checkmark"
+                                    )
+                                },
+                                onToggleBookmark: { msg in
+                                    if hapticsEnabled {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    }
+                                    Task { await viewModel.toggleBookmark(for: msg) }
+                                }
                             )
                             .id(message.id)
                         }

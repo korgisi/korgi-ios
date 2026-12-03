@@ -22,6 +22,14 @@ struct ChatUpdatedSignal: Equatable {
     let nonce: UUID
 }
 
+struct BookmarkChangedSignal: Equatable {
+    let messageId: String
+    let bookmarkedAt: Date?
+    let chatId: String?
+    let chatTitle: String?
+    let nonce: UUID
+}
+
 @Observable
 @MainActor
 final class AppSessionController {
@@ -38,6 +46,7 @@ final class AppSessionController {
     var isRefreshing: Bool = false
     var pendingDeepLink: KorgiDeepLink?
     var lastChatUpdatedSignal: ChatUpdatedSignal?
+    var lastBookmarkChangedSignal: BookmarkChangedSignal?
 
     let sessionStore: UserDefaultsServerSessionStore
     let credentialStore: CredentialStore
@@ -315,6 +324,36 @@ final class AppSessionController {
         await reloadFilteredChats()
     }
 
+    // MARK: - Bookmark Actions
+
+    @discardableResult
+    func addBookmark(
+        messageId: String,
+        chatId: String? = nil,
+        chatTitle: String? = nil
+    ) async throws(KorgiAPIError) -> BookmarkResponse {
+        let response = try await apiClient.addBookmark(messageId: messageId)
+        lastBookmarkChangedSignal = BookmarkChangedSignal(
+            messageId: messageId,
+            bookmarkedAt: response.bookmarkedAt,
+            chatId: chatId,
+            chatTitle: chatTitle,
+            nonce: UUID()
+        )
+        return response
+    }
+
+    func removeBookmark(messageId: String) async throws(KorgiAPIError) {
+        _ = try await apiClient.removeBookmark(messageId: messageId)
+        lastBookmarkChangedSignal = BookmarkChangedSignal(
+            messageId: messageId,
+            bookmarkedAt: nil,
+            chatId: nil,
+            chatTitle: nil,
+            nonce: UUID()
+        )
+    }
+
     // MARK: - Sign Out & Change Server
 
     func signOut() async {
@@ -355,6 +394,7 @@ final class AppSessionController {
         unreadNotificationCount = 0
         activeBotFilter = .all
         isOffline = false
+        lastBookmarkChangedSignal = nil
         if clearServer {
             verifiedServer = nil
             activeSession = nil

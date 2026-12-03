@@ -108,13 +108,13 @@ public struct ServerURL: Hashable, Sendable, Codable, CustomStringConvertible {
         try container.encode(absoluteString)
     }
 
-    /// Builds an absolute URL for a path relative to this server base URL.
+    /// Builds an absolute URL for a percent-encoded path relative to this server base URL.
     public func endpointURL(path: String, queryItems: [URLQueryItem] = []) -> URL? {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return nil
         }
         let cleanPath = path.hasPrefix("/") ? path : "/\(path)"
-        components.path = components.path + cleanPath
+        components.percentEncodedPath = components.percentEncodedPath + cleanPath
         if !queryItems.isEmpty {
             components.queryItems = queryItems
         }
