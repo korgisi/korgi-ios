@@ -110,8 +110,10 @@ final class AppSessionController {
         didSet {
             let current = authSessionGeneration
             authGenerationLock.withLock { $0 = current }
+            pendingPinChatIds.removeAll()
         }
     }
+    private var pendingPinChatIds: Set<String> = []
     private var notificationMutationVersion: Int = 0
     private var chatListReloadSequence: Int = 0
     private var recentlyPresentedInAppNotifications: [String: Date] = [:]
@@ -975,17 +977,42 @@ final class AppSessionController {
     // MARK: - Chat Management Actions
 
     func pinOrUnpinChat(_ chat: ChatListItem) async throws(KorgiAPIError) {
-        let previousList = cachedChatList
-        cachedChatList = previousList.togglingPin(for: chat)
+        guard !pendingPinChatIds.contains(chat.id) else { return }
+        let startSessionGeneration = authSessionGeneration
+        let currentItem = cachedChatList.allItems.first(where: { $0.id == chat.id })
+        let wasPinned = currentItem?.isPinned ?? chat.isPinned
+        let previousPinnedAt = currentItem?.pinnedAt ?? chat.pinnedAt
+        let targetPinnedAt: Date? = wasPinned ? nil : Date()
+
+        pendingPinChatIds.insert(chat.id)
+        defer {
+            if authSessionGeneration == startSessionGeneration {
+                pendingPinChatIds.remove(chat.id)
+            }
+        }
+
+        if currentItem != nil {
+            cachedChatList = cachedChatList.settingPinnedAt(
+                forChatId: chat.id,
+                pinnedAt: targetPinnedAt
+            )
+        }
+
         do {
-            if chat.isPinned {
+            if wasPinned {
                 _ = try await apiClient.unpinChat(id: chat.id)
             } else {
                 _ = try await apiClient.pinChat(id: chat.id)
             }
+            guard authSessionGeneration == startSessionGeneration else { return }
             await reloadFilteredChats()
         } catch {
-            cachedChatList = previousList
+            if authSessionGeneration == startSessionGeneration {
+                cachedChatList = cachedChatList.settingPinnedAt(
+                    forChatId: chat.id,
+                    pinnedAt: previousPinnedAt
+                )
+            }
             throw error
         }
     }

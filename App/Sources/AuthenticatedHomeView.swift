@@ -227,6 +227,7 @@ struct AuthenticatedHomeView: View {
             session: session,
             selectedChatId: activeDestination == .chat && activeChatViewModel.isExistingChat ? activeChatViewModel.chatId : nil,
             isBookmarksSelected: activeDestination == .bookmarks,
+            isDrawerOpen: horizontalSizeClass == .regular || isDrawerOpen,
             onRowSwipeActiveChange: { active in
                 isSidebarRowSwiping = active
                 if active {

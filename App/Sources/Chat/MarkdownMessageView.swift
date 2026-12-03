@@ -154,6 +154,7 @@ struct StreamingMarkdownMessageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealedCharCount: Int = 0
     @State private var previousTargetText: String = ""
+    @State private var latestIsFinished: Bool = false
     @State private var fadeStrength: Double = 0
     @State private var revealTask: Task<Void, Never>?
 
@@ -193,6 +194,7 @@ struct StreamingMarkdownMessageView: View {
     }
 
     private func syncTarget(_ target: String, finished: Bool) {
+        latestIsFinished = finished
         if reduceMotion || finished {
             revealTask?.cancel()
             revealTask = nil
@@ -218,13 +220,13 @@ struct StreamingMarkdownMessageView: View {
         revealTask = Task { @MainActor in
             defer { revealTask = nil }
             while !Task.isCancelled {
-                if reduceMotion || isFinished {
-                    revealedCharCount = markdown.count
+                let targetCount = previousTargetText.count
+                if reduceMotion || latestIsFinished {
+                    revealedCharCount = targetCount
                     fadeStrength = 0
                     return
                 }
 
-                let targetCount = markdown.count
                 if revealedCharCount < targetCount {
                     let backlog = targetCount - revealedCharCount
                     let step: Int

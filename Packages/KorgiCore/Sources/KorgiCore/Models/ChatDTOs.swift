@@ -536,35 +536,53 @@ public struct ChatList: Equatable, Hashable, Sendable, Codable {
         now: Date = Date(),
         calendar: Calendar = .current
     ) -> ChatList {
-        var nextPinned = pinned.filter { $0.id != item.id }
-        var nextToday = today.filter { $0.id != item.id }
-        var nextThisWeek = thisWeek.filter { $0.id != item.id }
-        var nextThisMonth = thisMonth.filter { $0.id != item.id }
-        var nextOlder = older.filter { $0.id != item.id }
+        settingPinnedAt(
+            forChatId: item.id,
+            pinnedAt: item.isPinned ? nil : now,
+            now: now,
+            calendar: calendar
+        )
+    }
 
-        if item.isPinned {
-            let unpinned = item.updating(pinnedAt: .some(nil))
+    public func settingPinnedAt(
+        forChatId id: String,
+        pinnedAt: Date?,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> ChatList {
+        guard let currentItem = allItems.first(where: { $0.id == id }) else {
+            return self
+        }
+
+        var nextPinned = pinned.filter { $0.id != id }
+        var nextToday = today.filter { $0.id != id }
+        var nextThisWeek = thisWeek.filter { $0.id != id }
+        var nextThisMonth = thisMonth.filter { $0.id != id }
+        var nextOlder = older.filter { $0.id != id }
+
+        let updated = currentItem.updating(pinnedAt: .some(pinnedAt))
+
+        if pinnedAt != nil {
+            nextPinned.insert(updated, at: 0)
+            nextPinned.sort { ($0.pinnedAt ?? $0.updatedAt) > ($1.pinnedAt ?? $1.updatedAt) }
+        } else {
             let startOfToday = calendar.startOfDay(for: now)
             let startOfWeek = calendar.date(byAdding: .day, value: -7, to: startOfToday) ?? startOfToday
             let startOfMonth = calendar.date(byAdding: .day, value: -30, to: startOfToday) ?? startOfWeek
 
-            if unpinned.updatedAt >= startOfToday {
-                nextToday.append(unpinned)
+            if updated.updatedAt >= startOfToday {
+                nextToday.append(updated)
                 nextToday.sort { $0.updatedAt > $1.updatedAt }
-            } else if unpinned.updatedAt >= startOfWeek {
-                nextThisWeek.append(unpinned)
+            } else if updated.updatedAt >= startOfWeek {
+                nextThisWeek.append(updated)
                 nextThisWeek.sort { $0.updatedAt > $1.updatedAt }
-            } else if unpinned.updatedAt >= startOfMonth {
-                nextThisMonth.append(unpinned)
+            } else if updated.updatedAt >= startOfMonth {
+                nextThisMonth.append(updated)
                 nextThisMonth.sort { $0.updatedAt > $1.updatedAt }
             } else {
-                nextOlder.append(unpinned)
+                nextOlder.append(updated)
                 nextOlder.sort { $0.updatedAt > $1.updatedAt }
             }
-        } else {
-            let pinnedItem = item.updating(pinnedAt: .some(now))
-            nextPinned.insert(pinnedItem, at: 0)
-            nextPinned.sort { ($0.pinnedAt ?? $0.updatedAt) > ($1.pinnedAt ?? $1.updatedAt) }
         }
 
         return ChatList(

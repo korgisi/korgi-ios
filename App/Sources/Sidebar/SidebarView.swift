@@ -16,6 +16,7 @@ struct SidebarView: View {
     let session: ActiveServerSession
     let selectedChatId: String?
     let isBookmarksSelected: Bool
+    var isDrawerOpen: Bool = true
     var onRowSwipeActiveChange: (Bool) -> Void = { _ in }
     let onSelectChat: (ChatListItem) -> Void
     let onStartNewChat: (BotSummary?) -> Void
@@ -29,6 +30,7 @@ struct SidebarView: View {
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var searchQuery: String = ""
     @State private var openSwipedChatId: String?
+    @State private var draggingSwipedChatId: String?
     @State private var chatToRename: ChatListItem?
     @State private var renameText: String = ""
     @State private var chatToDelete: ChatListItem?
@@ -74,21 +76,19 @@ struct SidebarView: View {
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                     } else {
-                        VStack(alignment: .leading, spacing: 0) {
-                            chatSection(titleKey: "home.section.pinned", items: displayedChats.pinned)
-                            chatSection(titleKey: "home.section.today", items: displayedChats.today)
-                            chatSection(titleKey: "home.section.this_week", items: displayedChats.thisWeek)
-                            chatSection(titleKey: "home.section.this_month", items: displayedChats.thisMonth)
-                            chatSection(titleKey: "home.section.older", items: displayedChats.older)
-                        }
-                        .animation(
-                            reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.06),
-                            value: displayedChats
-                        )
+                        chatSection(titleKey: "home.section.pinned", items: displayedChats.pinned)
+                        chatSection(titleKey: "home.section.today", items: displayedChats.today)
+                        chatSection(titleKey: "home.section.this_week", items: displayedChats.thisWeek)
+                        chatSection(titleKey: "home.section.this_month", items: displayedChats.thisMonth)
+                        chatSection(titleKey: "home.section.older", items: displayedChats.older)
                     }
 
                     Spacer(minLength: 14)
                 }
+                .animation(
+                    reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.06),
+                    value: displayedChats
+                )
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
@@ -101,8 +101,29 @@ struct SidebarView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             bottomDock
         }
-        .onChange(of: openSwipedChatId) { _, newValue in
-            onRowSwipeActiveChange(newValue != nil)
+        .onChange(of: openSwipedChatId) { _, _ in
+            syncRowSwipeActivity()
+        }
+        .onChange(of: draggingSwipedChatId) { _, _ in
+            syncRowSwipeActivity()
+        }
+        .onChange(of: displayedChats) { _, nextList in
+            if let openId = openSwipedChatId,
+               !nextList.allItems.contains(where: { $0.id == openId })
+            {
+                openSwipedChatId = nil
+            }
+            if let draggingId = draggingSwipedChatId,
+               !nextList.allItems.contains(where: { $0.id == draggingId })
+            {
+                draggingSwipedChatId = nil
+            }
+        }
+        .onChange(of: isDrawerOpen) { _, open in
+            if !open {
+                openSwipedChatId = nil
+                draggingSwipedChatId = nil
+            }
         }
         .alert(
             NSLocalizedString("sidebar.rename.title", comment: ""),
@@ -387,7 +408,7 @@ struct SidebarView: View {
     @ViewBuilder
     private func chatSection(titleKey: String, items: [ChatListItem]) -> some View {
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
+            LazyVStack(alignment: .leading, spacing: 2) {
                 Text(NSLocalizedString(titleKey, comment: ""))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(KorgiTheme.textMuted)
@@ -403,7 +424,11 @@ struct SidebarView: View {
                         openSwipedChatId: $openSwipedChatId,
                         reduceMotion: reduceMotion,
                         onDragActiveChange: { active in
-                            onRowSwipeActiveChange(active || openSwipedChatId != nil)
+                            if active {
+                                draggingSwipedChatId = chat.id
+                            } else if draggingSwipedChatId == chat.id {
+                                draggingSwipedChatId = nil
+                            }
                         },
                         onSelect: {
                             onSelectChat(chat)
@@ -610,7 +635,7 @@ struct SidebarView: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.subheadline)
                             .foregroundStyle(KorgiTheme.textMuted)
-                            .frame(minWidth: 36, minHeight: 36)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -663,6 +688,10 @@ struct SidebarView: View {
     }
 
     // MARK: - Actions & Formatting
+
+    private func syncRowSwipeActivity() {
+        onRowSwipeActiveChange(openSwipedChatId != nil || draggingSwipedChatId != nil)
+    }
 
     private func closeAnyOpenSwipe() {
         guard openSwipedChatId != nil else { return }
@@ -898,14 +927,14 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
                             settledOffset = target
                             openSwipedChatId = target == 0 ? nil : chat.id
                         }
-                        onDragActiveChange(target != 0)
+                        onDragActiveChange(false)
                     }
             )
         }
         .onChange(of: liveDragDelta) { _, newValue in
             if newValue == 0 && isDraggingHorizontally {
                 isDraggingHorizontally = false
-                onDragActiveChange(settledOffset != 0)
+                onDragActiveChange(false)
             }
         }
         .onChange(of: openSwipedChatId) { _, activeId in

@@ -607,8 +607,9 @@ struct ChatScreenView: View {
                     .padding(.top, 12)
                     .modifier(
                         LegacyHeightReaderModifier { height in
+                            let grew = height > fallbackContentHeight + 1
                             fallbackContentHeight = height
-                            updateFallbackOverflowState(proxy: proxy)
+                            updateFallbackOverflowState(proxy: proxy, shouldSnapToBottom: grew)
                         }
                     )
                 }
@@ -627,8 +628,9 @@ struct ChatScreenView: View {
                             }
                         },
                         onLegacyViewportHeightChange: { height in
+                            let shrank = fallbackViewportHeight > 0 && height < fallbackViewportHeight - 1
                             fallbackViewportHeight = height
-                            updateFallbackOverflowState(proxy: proxy)
+                            updateFallbackOverflowState(proxy: proxy, shouldSnapToBottom: shrank)
                         }
                     )
                 )
@@ -719,12 +721,17 @@ struct ChatScreenView: View {
         new: ChatScrollMetrics,
         proxy: ScrollViewProxy
     ) {
+        let contentGrew = new.roundedContentHeight != old.roundedContentHeight
+        let overflowChanged = new.isOverflowing != old.isOverflowing
+        let bottomInsetIncreased = new.roundedBottomInset > old.roundedBottomInset
+        let layoutDrivenChange = contentGrew || overflowChanged || bottomInsetIncreased
+
         isContentOverflowing = new.isOverflowing
         isNearBottom = new.isNearBottom
 
         if new.isNearBottom {
             shouldAutoFollowStream = true
-        } else if isUserScrolling || (!viewModel.isStreaming && old.isNearBottom) {
+        } else if isUserScrolling || (!viewModel.isStreaming && old.isNearBottom && !layoutDrivenChange) {
             shouldAutoFollowStream = false
         }
 
@@ -743,20 +750,16 @@ struct ChatScreenView: View {
             return
         }
 
-        let contentGrew = new.roundedContentHeight != old.roundedContentHeight
-        let overflowChanged = new.isOverflowing != old.isOverflowing
-        let bottomInsetIncreased = new.roundedBottomInset > old.roundedBottomInset
-
         if shouldAutoFollowStream,
            !isUserScrolling,
            new.needsBottomSnap,
-           contentGrew || overflowChanged || bottomInsetIncreased
+           layoutDrivenChange
         {
             scrollToBottom(proxy: proxy, animated: false)
         }
     }
 
-    private func updateFallbackOverflowState(proxy: ScrollViewProxy) {
+    private func updateFallbackOverflowState(proxy: ScrollViewProxy, shouldSnapToBottom: Bool) {
         let overflowing = fallbackViewportHeight > 0 && fallbackContentHeight > fallbackViewportHeight + 1
         let wasOverflowing = isContentOverflowing
         isContentOverflowing = overflowing
@@ -776,7 +779,7 @@ struct ChatScreenView: View {
             initialScrolledChatId = viewModel.chatId
             shouldAutoFollowStream = true
             scrollToBottom(proxy: proxy, animated: false)
-        } else if !wasOverflowing && shouldAutoFollowStream {
+        } else if shouldAutoFollowStream && (!wasOverflowing || shouldSnapToBottom) {
             scrollToBottom(proxy: proxy, animated: false)
         }
     }

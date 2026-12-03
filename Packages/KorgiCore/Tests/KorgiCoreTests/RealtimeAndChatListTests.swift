@@ -321,5 +321,13 @@ struct RealtimeAndChatListTests {
         #expect(afterUnpin.pinned.map(\.id) == ["t1"])
         #expect(afterUnpin.older.map(\.id) == ["p1"])
         #expect(afterUnpin.older.first?.isPinned == false)
+
+        // Surgical rollback/update ignores missing IDs and preserves other items' latest metadata.
+        let renamedToday = afterUnpin.updatingItem(id: "t1") { $0.updating(title: "Renamed Chat") }
+        let revertedMissing = renamedToday.settingPinnedAt(forChatId: "deleted-id", pinnedAt: now, now: now)
+        #expect(revertedMissing == renamedToday)
+        let revertedT1 = renamedToday.settingPinnedAt(forChatId: "t1", pinnedAt: nil, now: now)
+        #expect(revertedT1.today.first?.title == "Renamed Chat")
+        #expect(revertedT1.today.first?.isPinned == false)
     }
 }
