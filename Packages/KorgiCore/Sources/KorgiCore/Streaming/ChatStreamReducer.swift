@@ -136,6 +136,32 @@ public struct StreamingTurnState: Equatable, Hashable, Sendable {
             return nil
         }
     }
+
+    public var fileAttachments: [ChatFileAttachment] {
+        var result: [ChatFileAttachment] = []
+        var indexByStorageKey: [String: Int] = [:]
+
+        for (offset, segment) in segments.enumerated() {
+            guard case .dataEvent(let event) = segment, event.type == "data-file" else { continue }
+            let attachment = ChatFileAttachment.fromDataFile(
+                id: event.id,
+                data: event.data,
+                fallbackId: "stream-file-\(offset)"
+            )
+            if let key = attachment.storageKey, let existingIndex = indexByStorageKey[key] {
+                if attachment.status == .done || result[existingIndex].status != .done {
+                    result[existingIndex] = attachment
+                }
+            } else {
+                if let key = attachment.storageKey {
+                    indexByStorageKey[key] = result.count
+                }
+                result.append(attachment)
+            }
+        }
+
+        return result
+    }
 }
 
 /// Pure, deterministic reducer folding AI SDK UI stream chunks into `StreamingTurnState`.
@@ -294,8 +320,21 @@ public enum ChatStreamReducer {
             let eventId = id ?? data["callId"]?.stringValue ?? UUID().uuidString
             upsertDataSegment(&state, type: type, id: eventId, data: data)
 
+        case "data-file":
+            let candidates: [String?] = [
+                id,
+                data["id"]?.stringValue,
+                data["fileId"]?.stringValue,
+                data["key"]?.stringValue,
+                data["s3Key"]?.stringValue,
+                data["s3_path"]?.stringValue,
+                data["filename"]?.stringValue,
+            ]
+            let eventId = candidates.compactMap { $0 }.first ?? "data-file-\(state.segments.count)"
+            upsertDataSegment(&state, type: type, id: eventId, data: data)
+
         default:
-            // Preserve `data-step`, `data-file`, `data-scheduled-trigger`, `data-subagent`,
+            // Preserve `data-step`, `data-scheduled-trigger`, `data-subagent`,
             // `data-artifact`, `data-goal`, and any future `data-*` parts in-order.
             let eventId = id ?? data["id"]?.stringValue ?? "\(type)-\(state.segments.count)"
             upsertDataSegment(&state, type: type, id: eventId, data: data)

@@ -64,6 +64,56 @@ public final class KorgiHTTPClient: Sendable {
         )
     }
 
+    public func uploadMultipart<Response: Decodable & Sendable>(
+        _ endpoint: APIEndpoint,
+        multipart: MultipartFormData,
+        serverURL overrideServerURL: ServerURL? = nil,
+        responseType: Response.Type = Response.self,
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws(KorgiAPIError) -> Response {
+        let serverURL = try resolveServerURL(overrideServerURL)
+        var request = try buildRequest(for: endpoint, bodyData: nil, serverURL: serverURL)
+        let bodyData = multipart.encode()
+        request.setValue(multipart.contentTypeHeader, forHTTPHeaderField: "Content-Type")
+        request.setValue(String(bodyData.count), forHTTPHeaderField: "Content-Length")
+
+        let data: Data
+        let urlResponse: URLResponse
+        do {
+            if let onProgress {
+                let delegate = UploadProgressDelegate(onProgress: onProgress)
+                (data, urlResponse) = try await session.upload(for: request, from: bodyData, delegate: delegate)
+            } else {
+                (data, urlResponse) = try await session.upload(for: request, from: bodyData)
+            }
+        } catch let error as URLError {
+            throw .transport(error.code, description: error.localizedDescription)
+        } catch {
+            throw .transport(.unknown, description: error.localizedDescription)
+        }
+
+        guard let httpResponse = urlResponse as? HTTPURLResponse else {
+            throw .transport(.badServerResponse, description: "Expected HTTPURLResponse")
+        }
+
+        let statusCode = httpResponse.statusCode
+        if (200..<300).contains(statusCode) {
+            onProgress?(1.0)
+            do {
+                return try KorgiCoding.makeDecoder().decode(responseType, from: data)
+            } catch {
+                throw .decoding(String(describing: error))
+            }
+        }
+
+        try await handleErrorResponse(
+            httpResponse: httpResponse,
+            data: data,
+            endpoint: endpoint,
+            serverURL: serverURL
+        )
+    }
+
     public func buildRequest(
         for endpoint: APIEndpoint,
         bodyData: Data?,
@@ -222,5 +272,25 @@ public final class KorgiHTTPClient: Sendable {
             try? sessionStore.save(current.clearingUserSession())
         }
         await statusHandler?.handleUnauthorized(serverURL: serverURL, error: body)
+    }
+}
+
+private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    private let onProgress: @Sendable (Double) -> Void
+
+    init(onProgress: @escaping @Sendable (Double) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64,
+        totalBytesExpectedToSend: Int64
+    ) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        let fraction = min(1.0, max(0.0, Double(totalBytesSent) / Double(totalBytesExpectedToSend)))
+        onProgress(fraction)
     }
 }

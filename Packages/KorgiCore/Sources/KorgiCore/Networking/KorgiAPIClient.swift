@@ -1,7 +1,7 @@
 import Foundation
 
 /// High-level typed client for Korgi's `/api/v1` REST endpoints.
-public final class KorgiAPIClient: Sendable {
+public final class KorgiAPIClient: Sendable, FileURLSigningClient {
     public let http: KorgiHTTPClient
 
     public init(http: KorgiHTTPClient) {
@@ -156,12 +156,28 @@ public final class KorgiAPIClient: Sendable {
         )
     }
 
-    public func getFileUrl(key: String) async throws(KorgiAPIError) -> SignedUrl {
-        try await http.send(
+    public func uploadFiles(
+        _ files: [FileUploadPayload],
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws(KorgiAPIError) -> [UploadedFile] {
+        let multipart = MultipartFormData(files: files, fieldName: "files")
+        return try await http.uploadMultipart(
+            APIEndpoint(method: .post, path: "/api/v1/files"),
+            multipart: multipart,
+            onProgress: onProgress
+        )
+    }
+
+    public func getFileUrl(key: String, downloadName: String? = nil) async throws(KorgiAPIError) -> SignedUrl {
+        var queryItems = [URLQueryItem(name: "key", value: key)]
+        if let downloadName, !downloadName.isEmpty {
+            queryItems.append(URLQueryItem(name: "downloadName", value: downloadName))
+        }
+        return try await http.send(
             APIEndpoint(
                 method: .get,
                 path: "/api/v1/files/url",
-                queryItems: [URLQueryItem(name: "key", value: key)]
+                queryItems: queryItems
             )
         )
     }

@@ -55,6 +55,12 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Korgi uses the camera to take photos and videos to attach to your messages.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Korgi uses the microphone when recording video attachments.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Korgi saves downloaded photos and videos to your library when you choose to export them.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

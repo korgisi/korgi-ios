@@ -1,6 +1,7 @@
 import Foundation
 import KorgiCore
 import Observation
+import UIKit
 
 /// Drives a single chat screen: ~30 fps throttled SSE streaming, steering/queueing,
 /// foreground reattach via `/stream`, Stop, Resume, model selection, and incognito lock.
@@ -33,16 +34,37 @@ final class ChatViewModel {
     private(set) var isOffline: Bool = false
     private(set) var inlineError: String?
     private(set) var lastFailedPrompt: String?
+    private var lastFailedFileParts: [MessagePart] = []
 
-    // MARK: - Composer
+    // MARK: - Composer & Attachments
 
     var composerText: String = ""
     var queueMode: QueueMode = .steer
+    private(set) var pendingAttachments: [PendingAttachment] = []
+    var attachmentError: String?
 
     // MARK: - Computed Properties
 
     var hasMessages: Bool {
         !storedMessages.isEmpty || streamingTurn != nil
+    }
+
+    var hasUploadingAttachments: Bool {
+        pendingAttachments.contains { $0.isUploading }
+    }
+
+    var uploadedAttachments: [UploadedFile] {
+        pendingAttachments.compactMap(\.uploadedFile)
+    }
+
+    var remainingAttachmentSlots: Int {
+        max(0, AttachmentPolicy.maxUploadFiles - pendingAttachments.count)
+    }
+
+    var canSendCurrentMessage: Bool {
+        let hasText = !composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasUploadedFiles = !uploadedAttachments.isEmpty
+        return !isOffline && !hasUploadingAttachments && (hasText || hasUploadedFiles)
     }
 
     /// Incognito can only be toggled before the first message of a new chat.
@@ -82,6 +104,7 @@ final class ChatViewModel {
     private let controller: AppSessionController
     private var streamTask: Task<Void, Never>?
     private var titlePollTask: Task<Void, Never>?
+    private var uploadTasks: [String: Task<Void, Never>] = [:]
     private var pendingModelOverride: String?
 
     init(
@@ -129,6 +152,7 @@ final class ChatViewModel {
     func resetForNewChat(bot: BotSummary? = nil, isIncognito: Bool = false) {
         disconnectStream()
         titlePollTask?.cancel()
+        cancelAllPendingUploads()
         chatId = ClientIDGenerator.makeID()
         isExistingChat = false
         title = Self.newChatPlaceholderTitle
@@ -143,19 +167,199 @@ final class ChatViewModel {
         activeRunId = nil
         inlineError = nil
         lastFailedPrompt = nil
+        lastFailedFileParts = []
         composerText = ""
+        pendingAttachments = []
+        attachmentError = nil
+    }
+
+    // MARK: - Attachments (Immediate Multipart Upload)
+
+    func enqueuePreparedAttachments(_ results: [Result<PreparedAttachment, AttachmentValidationError>]) {
+        guard !results.isEmpty else { return }
+        var errors: [String] = []
+
+        for result in results {
+            switch result {
+            case .failure(let error):
+                errors.append(AttachmentPreprocessor.localizedMessage(for: error))
+
+            case .success(let prepared):
+                if pendingAttachments.count >= AttachmentPolicy.maxUploadFiles {
+                    errors.append(
+                        AttachmentPreprocessor.localizedMessage(
+                            for: .tooManyFiles(maxCount: AttachmentPolicy.maxUploadFiles)
+                        )
+                    )
+                    continue
+                }
+
+                let attachmentID = UUID().uuidString
+                let thumb = prepared.thumbnailData.flatMap { UIImage(data: $0) }
+                let item = PendingAttachment(
+                    id: attachmentID,
+                    filename: prepared.filename,
+                    mediaType: prepared.mediaType,
+                    sizeBytes: prepared.sizeBytes,
+                    kind: prepared.kind,
+                    thumbnail: thumb,
+                    payload: prepared.payload,
+                    state: .uploading(progress: 0.0)
+                )
+                pendingAttachments.append(item)
+                startUpload(for: attachmentID, payload: prepared.payload)
+            }
+        }
+
+        if !errors.isEmpty {
+            attachmentError = errors.joined(separator: "\n")
+        } else {
+            attachmentError = nil
+        }
+    }
+
+    func removePendingAttachment(id: String) {
+        uploadTasks[id]?.cancel()
+        uploadTasks.removeValue(forKey: id)
+        pendingAttachments.removeAll { $0.id == id }
+    }
+
+    func retryPendingAttachment(id: String) {
+        guard let idx = pendingAttachments.firstIndex(where: { $0.id == id }),
+              let payload = pendingAttachments[idx].payload
+        else {
+            return
+        }
+        attachmentError = nil
+        pendingAttachments[idx].state = .uploading(progress: 0.0)
+        startUpload(for: id, payload: payload)
+    }
+
+    func dismissAttachmentError() {
+        attachmentError = nil
+    }
+
+    private func cancelAllPendingUploads() {
+        for task in uploadTasks.values {
+            task.cancel()
+        }
+        uploadTasks.removeAll()
+    }
+
+    private func startUpload(for attachmentID: String, payload: FileUploadPayload) {
+        uploadTasks[attachmentID]?.cancel()
+        uploadTasks[attachmentID] = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let uploaded = try await self.controller.apiClient.uploadFiles([payload]) { [weak self] progress in
+                    Task { @MainActor [weak self] in
+                        self?.updateUploadProgress(id: attachmentID, progress: progress)
+                    }
+                }
+                if Task.isCancelled { return }
+                self.uploadTasks.removeValue(forKey: attachmentID)
+
+                guard let first = uploaded.first else {
+                    self.markUploadFailed(
+                        id: attachmentID,
+                        message: NSLocalizedString("chat.attachments.error.upload_failed", comment: "")
+                    )
+                    return
+                }
+
+                // Seed the fresh 1-hour signed URL in RAM only so the optimistic bubble renders immediately.
+                if let signedURL = URL(string: first.url) {
+                    await self.controller.signedURLCache.seed(key: first.key, url: signedURL)
+                }
+
+                if let idx = self.pendingAttachments.firstIndex(where: { $0.id == attachmentID }) {
+                    self.pendingAttachments[idx].state = .uploaded(first)
+                    self.pendingAttachments[idx].payload = nil
+                }
+            } catch let error as KorgiAPIError {
+                if Task.isCancelled { return }
+                self.uploadTasks.removeValue(forKey: attachmentID)
+                if error.isOfflineError {
+                    self.isOffline = true
+                }
+                self.markUploadFailed(id: attachmentID, message: self.localizedUploadError(for: error, filename: payload.filename))
+            } catch {
+                if Task.isCancelled { return }
+                self.uploadTasks.removeValue(forKey: attachmentID)
+                self.markUploadFailed(
+                    id: attachmentID,
+                    message: NSLocalizedString("chat.attachments.error.upload_failed", comment: "")
+                )
+            }
+        }
+    }
+
+    private func updateUploadProgress(id: String, progress: Double) {
+        guard let idx = pendingAttachments.firstIndex(where: { $0.id == id }),
+              case .uploading = pendingAttachments[idx].state
+        else {
+            return
+        }
+        pendingAttachments[idx].state = .uploading(progress: progress)
+    }
+
+    private func markUploadFailed(id: String, message: String) {
+        if let idx = pendingAttachments.firstIndex(where: { $0.id == id }) {
+            pendingAttachments[idx].state = .failed(message)
+        }
+        attachmentError = message
+    }
+
+    private func localizedUploadError(for error: KorgiAPIError, filename: String) -> String {
+        switch error {
+        case .transport where error.isOfflineError:
+            return NSLocalizedString("offline.banner", comment: "")
+        case .serverError(_, let body):
+            switch body.code {
+            case .payloadTooLarge:
+                let maxMB = AttachmentPolicy.maxAttachmentBytes / (1024 * 1024)
+                return String(format: NSLocalizedString("chat.attachments.error.too_large", comment: ""), filename, maxMB)
+            case .badRequest, .validationError:
+                return body.message
+            default:
+                return NSLocalizedString("chat.attachments.error.upload_failed", comment: "")
+            }
+        case .rateLimited:
+            return NSLocalizedString("chat.error.rate_limited", comment: "")
+        case .unauthorized:
+            return NSLocalizedString("login.session_expired", comment: "")
+        case .appOutdated:
+            return NSLocalizedString("update.message", comment: "")
+        default:
+            return NSLocalizedString("chat.attachments.error.upload_failed", comment: "")
+        }
     }
 
     // MARK: - Send, Steer/Queue, Retry
 
     func sendCurrentMessage(mode overrideMode: QueueMode? = nil) async {
+        guard canSendCurrentMessage else { return }
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isOffline else { return }
+        let uploadedFiles = uploadedAttachments
+        guard !trimmed.isEmpty || !uploadedFiles.isEmpty else { return }
+
         if let overrideMode {
             queueMode = overrideMode
         }
+
+        let fileParts: [MessagePart] = uploadedFiles.map { uploaded in
+            .file(.uploadReference(
+                key: uploaded.key,
+                mediaType: uploaded.contentType,
+                filename: uploaded.name
+            ))
+        }
+
         composerText = ""
-        await sendPrompt(trimmed, mode: overrideMode ?? queueMode)
+        pendingAttachments.removeAll { $0.uploadedFile != nil }
+        attachmentError = nil
+
+        await sendPrompt(trimmed, fileParts: fileParts, mode: overrideMode ?? queueMode)
     }
 
     func sendSuggestion(_ prompt: String) async {
@@ -164,19 +368,29 @@ final class ChatViewModel {
     }
 
     func retryLastPrompt() async {
-        guard let prompt = lastFailedPrompt, !isOffline else { return }
+        guard !isOffline else { return }
+        guard lastFailedPrompt != nil || !lastFailedFileParts.isEmpty else { return }
+        let prompt = lastFailedPrompt ?? ""
+        let files = lastFailedFileParts
         // Retry always generates a fresh message.id
-        await sendPrompt(prompt)
+        await sendPrompt(prompt, fileParts: files)
     }
 
-    func sendPrompt(_ text: String, mode: QueueMode? = nil) async {
+    func sendPrompt(_ text: String, fileParts: [MessagePart] = [], mode: QueueMode? = nil) async {
         inlineError = nil
         lastFailedPrompt = nil
+        lastFailedFileParts = []
 
         let resolvedMode = mode ?? queueMode
         let freshMessageId = ClientIDGenerator.makeID()
-        let userPart = MessagePart.text(.init(text: text))
-        let uiMessage = UiMessage(id: freshMessageId, role: "user", parts: [userPart])
+        var parts: [MessagePart] = []
+        if !text.isEmpty {
+            parts.append(.text(.init(text: text)))
+        }
+        parts.append(contentsOf: fileParts)
+        guard !parts.isEmpty else { return }
+
+        let uiMessage = UiMessage(id: freshMessageId, role: "user", parts: parts)
         let request = SendMessageRequest(
             message: uiMessage,
             modelId: selectedModelId ?? activeBot?.modelId,
@@ -198,7 +412,7 @@ final class ChatViewModel {
         let optimisticUser = ChatMessage(
             id: freshMessageId,
             role: .user,
-            parts: [userPart],
+            parts: parts,
             runId: freshMessageId,
             createdAt: Date()
         )
@@ -228,16 +442,17 @@ final class ChatViewModel {
                     self.recordOptimisticQueuedMessage(
                         id: queuedId,
                         mode: connection.metadata.queueMode ?? request.mode,
-                        parts: [userPart]
+                        parts: parts
                     )
                 }
                 await self.consumeStream(connection, wasNewChat: wasNewChat)
             } catch let error as KorgiAPIError {
-                self.handleStreamError(error, failedPrompt: text)
+                self.handleStreamError(error, failedPrompt: text, failedFileParts: fileParts)
             } catch {
                 if !Task.isCancelled {
                     self.inlineError = error.localizedDescription
                     self.lastFailedPrompt = text
+                    self.lastFailedFileParts = fileParts
                     self.isStreaming = false
                 }
             }
@@ -389,7 +604,7 @@ final class ChatViewModel {
                 switch chunk {
                 case .finish, .error, .start, .toolInputAvailable, .toolOutputAvailable:
                     shouldFlushImmediately = true
-                case .data(let type, _, _) where type == "data-run-status" || type == "data-queued-message" || type == "data-compaction" || type == "data-question" || type == "data-permission":
+                case .data(let type, _, _) where type == "data-run-status" || type == "data-queued-message" || type == "data-compaction" || type == "data-question" || type == "data-permission" || type == "data-file":
                     shouldFlushImmediately = true
                 default:
                     let now = DispatchTime.now().uptimeNanoseconds
@@ -557,7 +772,7 @@ final class ChatViewModel {
         )
     }
 
-    private func handleStreamError(_ error: KorgiAPIError, failedPrompt: String?) {
+    private func handleStreamError(_ error: KorgiAPIError, failedPrompt: String?, failedFileParts: [MessagePart] = []) {
         isStreaming = false
         streamTask = nil
         if error.isOfflineError {
@@ -565,6 +780,7 @@ final class ChatViewModel {
         }
         inlineError = localizedError(for: error)
         lastFailedPrompt = failedPrompt
+        lastFailedFileParts = failedFileParts
         if streamingTurn?.combinedText.isEmpty == true {
             streamingTurn = nil
         }

@@ -85,10 +85,18 @@ public enum SignedURLSanitizer {
                 )
             )
         case .file(let file):
+            let sanitizedURL: String? = {
+                guard let raw = file.url?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      isOpaqueStorageKey(raw)
+                else {
+                    return nil
+                }
+                return raw
+            }()
             return .file(
                 MessagePart.FilePart(
                     key: file.key,
-                    url: nil,
+                    url: sanitizedURL,
                     mediaType: file.mediaType,
                     contentType: file.contentType,
                     filename: file.filename,
@@ -167,5 +175,22 @@ public enum SignedURLSanitizer {
             return true
         }
         return false
+    }
+
+    /// Returns true when `string` represents an opaque object storage key (e.g. `uploads/<uuid>`,
+    /// `generated/<uuid>`) rather than an HTTP(S), blob, data, or signed URL.
+    public static func isOpaqueStorageKey(_ string: String) -> Bool {
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let lowered = trimmed.lowercased()
+        if lowered.hasPrefix("http://")
+            || lowered.hasPrefix("https://")
+            || lowered.hasPrefix("blob:")
+            || lowered.hasPrefix("data:")
+            || lowered.hasPrefix("file:")
+        {
+            return false
+        }
+        return !isSignedFileURL(trimmed)
     }
 }

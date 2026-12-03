@@ -44,6 +44,8 @@ final class AppSessionController {
     let coordinator: SessionStateCoordinator
     let apiClient: KorgiAPIClient
     let streamClient: KorgiStreamClient
+    let signedURLCache: SignedURLCache
+    let attachmentTransferManager: AttachmentTransferManager
     let offlineCache: OfflineCacheStore
     let sessionManager: SessionManager
 
@@ -84,6 +86,9 @@ final class AppSessionController {
         )
         let apiClient = KorgiAPIClient(http: httpClient)
         self.apiClient = apiClient
+        let signedURLCache = SignedURLCache(signer: apiClient)
+        self.signedURLCache = signedURLCache
+        self.attachmentTransferManager = AttachmentTransferManager(signedURLCache: signedURLCache)
         self.streamClient = KorgiStreamClient(
             httpClient: httpClient,
             sessionStore: sessionStore,
@@ -118,6 +123,7 @@ final class AppSessionController {
                     self.stopRealtimeEvents()
                     self.me = nil
                     self.isOffline = false
+                    await self.attachmentTransferManager.clearAll()
                 }
             }
         }
@@ -313,12 +319,14 @@ final class AppSessionController {
 
     func signOut() async {
         stopRealtimeEvents()
+        await attachmentTransferManager.clearAll()
         await sessionManager.signOut(clearServerURL: false)
         clearInMemoryUserData(clearServer: false)
     }
 
     func changeServer() async {
         stopRealtimeEvents()
+        await attachmentTransferManager.clearAll()
         await sessionManager.changeServer()
         clearInMemoryUserData(clearServer: true)
     }

@@ -168,6 +168,50 @@ struct OfflineCacheTests {
         #expect(cachedFile.extra["signedUrl"] == nil)
     }
 
+    @Test("Preserves opaque S3 keys stored in file.url across offline cache round-trip")
+    func preservesOpaqueStorageKeyInFileURL() async throws {
+        let store = OfflineCacheStore(backend: InMemoryOfflineCacheBackend())
+        let server = try ServerURL(rawValue: "https://korgi.example.com")
+
+        let chat = makeChatDetail(
+            id: "chat-opaque-keys",
+            title: "Opaque Keys",
+            messages: [
+                ChatMessage(
+                    id: "m1",
+                    role: .user,
+                    parts: [
+                        .file(.uploadReference(
+                            key: "uploads/abc-123",
+                            mediaType: "image/jpeg",
+                            filename: "photo.jpg"
+                        ))
+                    ]
+                ),
+                ChatMessage(
+                    id: "m2",
+                    role: .assistant,
+                    parts: [
+                        .file(.init(
+                            url: "generated/report-456",
+                            mediaType: "application/pdf",
+                            filename: "report.pdf"
+                        ))
+                    ]
+                ),
+            ]
+        )
+
+        let saved = try await store.saveChatDetail(chat, for: server)
+        #expect(saved)
+
+        let loaded = try #require(try await store.loadChatDetail(id: "chat-opaque-keys", for: server))
+        let userFiles = ChatFileAttachment.extract(from: loaded.messages[0].parts)
+        let assistantFiles = ChatFileAttachment.extract(from: loaded.messages[1].parts)
+        #expect(userFiles.first?.storageKey == "uploads/abc-123")
+        #expect(assistantFiles.first?.storageKey == "generated/report-456")
+    }
+
     @Test("Keeps only the last N opened non-incognito chats per server")
     func evictsOldestOpenedChats() async throws {
         let store = OfflineCacheStore(backend: InMemoryOfflineCacheBackend(), maxCachedChats: 2)

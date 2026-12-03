@@ -5,6 +5,8 @@ import SwiftUI
 /// attachments, scheduled-trigger pills, compaction dividers, and stop-reason footers.
 struct StoredMessageRow: View {
     let message: ChatMessage
+    let transferManager: AttachmentTransferManager
+    let attachmentActions: AttachmentActions
 
     var body: some View {
         switch message.role {
@@ -23,17 +25,14 @@ struct StoredMessageRow: View {
         HStack {
             Spacer(minLength: 48)
             VStack(alignment: .trailing, spacing: 6) {
-                let attachments = fileParts
+                let attachments = fileAttachments
                 if !attachments.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(Array(attachments.enumerated()), id: \.offset) { _, file in
-                            Label(file.filename ?? file.name ?? "Attachment", systemImage: "paperclip")
-                                .font(.caption)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Color(.secondarySystemBackground), in: Capsule())
-                        }
-                    }
+                    MessageAttachmentsView(
+                        attachments: attachments,
+                        alignment: .trailing,
+                        transferManager: transferManager,
+                        actions: attachmentActions
+                    )
                 }
 
                 if !combinedText.isEmpty {
@@ -100,19 +99,14 @@ struct StoredMessageRow: View {
                 MarkdownMessageView(markdown: combinedText)
             }
 
-            let attachments = fileParts
+            let attachments = fileAttachments
             if !attachments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(attachments.enumerated()), id: \.offset) { _, file in
-                            Label(file.filename ?? file.name ?? "File", systemImage: "doc.fill")
-                                .font(.caption)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
-                        }
-                    }
-                }
+                MessageAttachmentsView(
+                    attachments: attachments,
+                    alignment: .leading,
+                    transferManager: transferManager,
+                    actions: attachmentActions
+                )
             }
 
             if let stopReason = stopReasonFooterText {
@@ -138,11 +132,8 @@ struct StoredMessageRow: View {
         }.joined(separator: "\n")
     }
 
-    private var fileParts: [MessagePart.FilePart] {
-        message.parts.compactMap { part in
-            if case .file(let file) = part { return file }
-            return nil
-        }
+    private var fileAttachments: [ChatFileAttachment] {
+        ChatFileAttachment.extract(from: message.parts)
     }
 
     private var scheduledTriggerTitle: String? {
@@ -197,6 +188,8 @@ struct StoredMessageRow: View {
 /// ~30 fps token commits only re-layout this single row.
 struct StreamingAssistantRow: View {
     let turn: StreamingTurnState
+    let transferManager: AttachmentTransferManager
+    let attachmentActions: AttachmentActions
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -228,13 +221,22 @@ struct StreamingAssistantRow: View {
 
             if !turn.combinedText.isEmpty {
                 MarkdownMessageView(markdown: turn.combinedText)
-            } else if !turn.isFinished && turn.errorMessage == nil {
+            } else if turn.fileAttachments.isEmpty && !turn.isFinished && turn.errorMessage == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(NSLocalizedString("chat.thinking", comment: ""))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            if !turn.fileAttachments.isEmpty {
+                MessageAttachmentsView(
+                    attachments: turn.fileAttachments,
+                    alignment: .leading,
+                    transferManager: transferManager,
+                    actions: attachmentActions
+                )
             }
 
             if let stopReason = turn.stopReason,

@@ -4,7 +4,9 @@ import SwiftUI
 struct ChatComposerView: View {
     @Bindable var viewModel: ChatViewModel
     let availableModels: ModelList?
-    let onTapAttachment: () -> Void
+    let onPickPhotoLibrary: () -> Void
+    let onPickCamera: () -> Void
+    let onPickFiles: () -> Void
     let onTapModelPicker: () -> Void
 
     private var trimmedText: String {
@@ -21,10 +23,22 @@ struct ChatComposerView: View {
         return modelId.split(separator: "/").last.map(String.init) ?? modelId
     }
 
+    private var hasPendingContent: Bool {
+        !trimmedText.isEmpty || !viewModel.pendingAttachments.isEmpty
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             if !viewModel.queuedMessages.isEmpty {
                 queuedMessagesStrip
+            }
+
+            if let attachmentError = viewModel.attachmentError {
+                attachmentErrorBanner(attachmentError)
+            }
+
+            if !viewModel.pendingAttachments.isEmpty {
+                pendingAttachmentsStrip
             }
 
             VStack(spacing: 8) {
@@ -48,14 +62,32 @@ struct ChatComposerView: View {
                 .padding(.top, 12)
 
                 HStack(spacing: 8) {
-                    Button(action: onTapAttachment) {
+                    Menu {
+                        Button(action: onPickPhotoLibrary) {
+                            Label(
+                                NSLocalizedString("chat.attachments.source.photo_library", comment: ""),
+                                systemImage: "photo.on.rectangle"
+                            )
+                        }
+                        Button(action: onPickCamera) {
+                            Label(
+                                NSLocalizedString("chat.attachments.source.camera", comment: ""),
+                                systemImage: "camera"
+                            )
+                        }
+                        Button(action: onPickFiles) {
+                            Label(
+                                NSLocalizedString("chat.attachments.source.files", comment: ""),
+                                systemImage: "folder"
+                            )
+                        }
+                    } label: {
                         Image(systemName: "plus")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(KorgiTheme.textPrimary)
                             .frame(width: 30, height: 30)
                             .background(KorgiTheme.surfaceSubtle.opacity(0.85), in: Circle())
                     }
-                    .buttonStyle(.plain)
                     .disabled(viewModel.isOffline)
                     .accessibilityLabel(NSLocalizedString("chat.composer.attach", comment: ""))
 
@@ -100,8 +132,8 @@ struct ChatComposerView: View {
                         .accessibilityLabel(NSLocalizedString("chat.composer.stop", comment: ""))
                     }
 
-                    if !viewModel.isStreaming || !trimmedText.isEmpty {
-                        let sendDisabled = trimmedText.isEmpty || viewModel.isOffline
+                    if !viewModel.isStreaming || hasPendingContent {
+                        let sendDisabled = !viewModel.canSendCurrentMessage
                         if viewModel.isStreaming {
                             Menu {
                                 Button {
@@ -222,11 +254,236 @@ struct ChatComposerView: View {
         }
     }
 
+    private func attachmentErrorBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .padding(.top, 2)
+
+            Text(message)
+                .font(.caption)
+                .foregroundStyle(KorgiTheme.textPrimary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                viewModel.dismissAttachmentError()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(KorgiTheme.textSecondary)
+                    .padding(4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(NSLocalizedString("common.close", comment: ""))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.red.opacity(0.3), lineWidth: 0.75)
+        )
+    }
+
+    private var pendingAttachmentsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(viewModel.pendingAttachments) { item in
+                    PendingAttachmentChip(
+                        item: item,
+                        onRemove: { viewModel.removePendingAttachment(id: item.id) },
+                        onRetry: { viewModel.retryPendingAttachment(id: item.id) }
+                    )
+                }
+            }
+            .padding(.horizontal, 2)
+            .padding(.top, 4)
+        }
+    }
+
     private func queuedPreviewText(_ message: QueuedMessage) -> String {
         let text = message.parts.compactMap { part -> String? in
             if case .text(let value) = part { return value.text }
             return nil
         }.joined(separator: " ")
-        return text.isEmpty ? NSLocalizedString("chat.queue.queued_item", comment: "") : text
+        if !text.isEmpty {
+            return text
+        }
+        let files = ChatFileAttachment.extract(from: message.parts)
+        if let first = files.first {
+            let suffix = files.count > 1 ? " +\(files.count - 1)" : ""
+            return "📎 \(first.filename)\(suffix)"
+        }
+        return NSLocalizedString("chat.queue.queued_item", comment: "")
+    }
+}
+
+private struct PendingAttachmentChip: View {
+    let item: PendingAttachment
+    let onRemove: () -> Void
+    let onRetry: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if let thumbnail = item.thumbnail {
+                    mediaThumbnailCard(thumbnail)
+                } else {
+                    fileChipCard
+                }
+            }
+
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 20, height: 20)
+                    .background(Color.black.opacity(0.72), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .offset(x: 6, y: -6)
+            .accessibilityLabel(NSLocalizedString("chat.attachments.remove", comment: ""))
+        }
+        .padding(.trailing, 6)
+        .padding(.top, 2)
+    }
+
+    private func mediaThumbnailCard(_ thumbnail: UIImage) -> some View {
+        ZStack {
+            Image(uiImage: thumbnail)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 60, height: 60)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            if item.kind == .video && !item.isUploading && item.errorMessage == nil {
+                Image(systemName: "play.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.white)
+                    .padding(6)
+                    .background(Color.black.opacity(0.55), in: Circle())
+            }
+
+            switch item.state {
+            case .uploading(let progress):
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.black.opacity(0.45))
+                VStack(spacing: 4) {
+                    if progress > 0.02 && progress < 1.0 {
+                        ProgressView(value: progress)
+                            .progressViewStyle(.circular)
+                            .tint(.white)
+                            .scaleEffect(0.8)
+                    } else {
+                        ProgressView()
+                            .tint(.white)
+                            .scaleEffect(0.8)
+                    }
+                    Text("\(Int((progress * 100).rounded()))%")
+                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                }
+
+            case .failed:
+                Button(action: onRetry) {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.red.opacity(0.68))
+                        .overlay {
+                            VStack(spacing: 2) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.caption.weight(.bold))
+                                Text(NSLocalizedString("chat.error.retry", comment: ""))
+                                    .font(.system(size: 9, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                        }
+                }
+                .buttonStyle(.plain)
+
+            case .uploaded:
+                EmptyView()
+            }
+        }
+        .frame(width: 60, height: 60)
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(item.errorMessage != nil ? Color.red : KorgiTheme.border.opacity(0.85), lineWidth: 0.75)
+        )
+    }
+
+    private var fileChipCard: some View {
+        HStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(iconTint.opacity(0.15))
+                    .frame(width: 34, height: 34)
+                if case .uploading = item.state {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(KorgiTheme.primary)
+                } else if item.errorMessage != nil {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                } else {
+                    Image(systemName: iconName)
+                        .font(.subheadline)
+                        .foregroundStyle(iconTint)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.filename)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(KorgiTheme.textPrimary)
+                    .lineLimit(1)
+
+                switch item.state {
+                case .uploading(let progress):
+                    ProgressView(value: progress > 0.02 ? progress : nil)
+                        .tint(KorgiTheme.primary)
+                        .frame(width: 88)
+                case .failed:
+                    Button(NSLocalizedString("chat.error.retry", comment: ""), action: onRetry)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.red)
+                        .buttonStyle(.plain)
+                case .uploaded:
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(item.sizeBytes), countStyle: .file))
+                        .font(.caption2)
+                        .foregroundStyle(KorgiTheme.textSecondary)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 190, alignment: .leading)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(item.errorMessage != nil ? Color.red.opacity(0.6) : KorgiTheme.border.opacity(0.8), lineWidth: 0.75)
+        )
+    }
+
+    private var iconName: String {
+        switch item.kind {
+        case .pdf: "doc.richtext.fill"
+        case .audio: "waveform"
+        case .video: "film"
+        case .image: "photo"
+        case .document: "doc.plaintext.fill"
+        }
+    }
+
+    private var iconTint: Color {
+        switch item.kind {
+        case .pdf: .red
+        case .audio: .purple
+        case .video: .blue
+        case .image: KorgiTheme.primary
+        case .document: KorgiTheme.primary
+        }
     }
 }

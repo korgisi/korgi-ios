@@ -1,5 +1,25 @@
 import KorgiCore
+import PhotosUI
 import SwiftUI
+import UIKit
+
+private enum ActiveAttachmentSheet: Identifiable {
+    case camera
+    case files
+    case quickLook(url: URL, title: String)
+    case exportFile(url: URL)
+    case share(url: URL)
+
+    var id: String {
+        switch self {
+        case .camera: "camera"
+        case .files: "files"
+        case .quickLook(let url, _): "ql:\(url.path)"
+        case .exportFile(let url): "export:\(url.path)"
+        case .share(let url): "share:\(url.path)"
+        }
+    }
+}
 
 struct ChatScreenView: View {
     @Bindable var controller: AppSessionController
@@ -11,7 +31,11 @@ struct ChatScreenView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var isNearBottom: Bool = true
-    @State private var showAttachmentPlaceholderAlert = false
+    @State private var isPhotosPickerPresented = false
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    @State private var activeAttachmentSheet: ActiveAttachmentSheet?
+    @State private var isPreparingFileAction = false
+    @State private var fileActionError: String?
 
     private let bottomAnchorID = "korgi-chat-bottom-anchor"
 
@@ -50,11 +74,39 @@ struct ChatScreenView: View {
             ChatComposerView(
                 viewModel: viewModel,
                 availableModels: controller.models,
-                onTapAttachment: {
-                    showAttachmentPlaceholderAlert = true
+                onPickPhotoLibrary: {
+                    isPhotosPickerPresented = true
+                },
+                onPickCamera: {
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        activeAttachmentSheet = .camera
+                    } else {
+                        viewModel.attachmentError = NSLocalizedString("chat.attachments.error.camera_unavailable", comment: "")
+                    }
+                },
+                onPickFiles: {
+                    activeAttachmentSheet = .files
                 },
                 onTapModelPicker: onTapModelPicker
             )
+        }
+        .overlay(alignment: .top) {
+            if isPreparingFileAction {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(KorgiTheme.primary)
+                    Text(NSLocalizedString("chat.attachments.preparing", comment: ""))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75))
+                .shadow(color: .black.opacity(0.1), radius: 8, y: 2)
+                .padding(.top, 10)
+            }
         }
         .navigationTitle(viewModel.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -101,13 +153,138 @@ struct ChatScreenView: View {
         .onDisappear {
             viewModel.disconnectStream()
         }
+        .photosPicker(
+            isPresented: $isPhotosPickerPresented,
+            selection: $selectedPhotoItems,
+            maxSelectionCount: max(1, viewModel.remainingAttachmentSlots),
+            matching: .any(of: [.images, .videos])
+        )
+        .onChange(of: selectedPhotoItems) { _, items in
+            guard !items.isEmpty else { return }
+            selectedPhotoItems = []
+            Task {
+                var prepared: [Result<PreparedAttachment, AttachmentValidationError>] = []
+                for item in items {
+                    prepared.append(await AttachmentPreprocessor.prepare(photoItem: item))
+                }
+                viewModel.enqueuePreparedAttachments(prepared)
+            }
+        }
+        .sheet(item: $activeAttachmentSheet) { sheet in
+            switch sheet {
+            case .camera:
+                CameraCapturePicker(
+                    onCapture: { result in
+                        activeAttachmentSheet = nil
+                        Task {
+                            let prepared: Result<PreparedAttachment, AttachmentValidationError>
+                            switch result {
+                            case .image(let image):
+                                prepared = await AttachmentPreprocessor.prepare(cameraImage: image)
+                            case .video(let url):
+                                prepared = await AttachmentPreprocessor.prepare(fileURL: url)
+                            }
+                            viewModel.enqueuePreparedAttachments([prepared])
+                        }
+                    },
+                    onCancel: {
+                        activeAttachmentSheet = nil
+                    }
+                )
+                .ignoresSafeArea()
+
+            case .files:
+                DocumentPickerView(
+                    allowsMultipleSelection: true,
+                    onPick: { urls in
+                        activeAttachmentSheet = nil
+                        Task {
+                            var prepared: [Result<PreparedAttachment, AttachmentValidationError>] = []
+                            for url in urls {
+                                prepared.append(await AttachmentPreprocessor.prepare(fileURL: url))
+                            }
+                            viewModel.enqueuePreparedAttachments(prepared)
+                        }
+                    },
+                    onCancel: {
+                        activeAttachmentSheet = nil
+                    }
+                )
+                .ignoresSafeArea()
+
+            case .quickLook(let url, let title):
+                QuickLookPreviewSheet(fileURL: url, title: title) {
+                    activeAttachmentSheet = nil
+                }
+                .ignoresSafeArea()
+
+            case .exportFile(let url):
+                DocumentExportPicker(fileURL: url) {
+                    activeAttachmentSheet = nil
+                }
+                .ignoresSafeArea()
+
+            case .share(let url):
+                ShareSheetView(items: [url])
+                    .presentationDetents([.medium, .large])
+            }
+        }
         .alert(
-            NSLocalizedString("chat.attachments.coming_soon_title", comment: ""),
-            isPresented: $showAttachmentPlaceholderAlert
+            NSLocalizedString("chat.attachments.error.title", comment: ""),
+            isPresented: Binding(
+                get: { fileActionError != nil },
+                set: { if !$0 { fileActionError = nil } }
+            )
         ) {
-            Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {}
+            Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {
+                fileActionError = nil
+            }
         } message: {
-            Text(NSLocalizedString("chat.attachments.coming_soon_message", comment: ""))
+            Text(fileActionError ?? "")
+        }
+    }
+
+    private var attachmentActions: AttachmentActions {
+        AttachmentActions(
+            onPreview: { attachment in
+                openFileAction(attachment, mode: .preview)
+            },
+            onDownload: { attachment in
+                openFileAction(attachment, mode: .download)
+            },
+            onShare: { attachment in
+                openFileAction(attachment, mode: .share)
+            }
+        )
+    }
+
+    private enum FileActionMode {
+        case preview
+        case download
+        case share
+    }
+
+    private func openFileAction(_ attachment: ChatFileAttachment, mode: FileActionMode) {
+        guard !isPreparingFileAction else { return }
+        isPreparingFileAction = true
+        Task {
+            defer { isPreparingFileAction = false }
+            do {
+                let localURL = try await controller.attachmentTransferManager.downloadToTemporaryFile(
+                    for: attachment,
+                    forDownload: mode == .download
+                )
+                switch mode {
+                case .preview:
+                    activeAttachmentSheet = .quickLook(url: localURL, title: attachment.filename)
+                case .download:
+                    activeAttachmentSheet = .exportFile(url: localURL)
+                case .share:
+                    activeAttachmentSheet = .share(url: localURL)
+                }
+            } catch {
+                fileActionError = error.localizedDescription
+            }
         }
     }
 
@@ -270,13 +447,21 @@ struct ChatScreenView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         ForEach(viewModel.storedMessages) { message in
-                            StoredMessageRow(message: message)
-                                .id(message.id)
+                            StoredMessageRow(
+                                message: message,
+                                transferManager: controller.attachmentTransferManager,
+                                attachmentActions: attachmentActions
+                            )
+                            .id(message.id)
                         }
 
                         if let streamingTurn = viewModel.streamingTurn {
-                            StreamingAssistantRow(turn: streamingTurn)
-                                .id("streaming-assistant-turn")
+                            StreamingAssistantRow(
+                                turn: streamingTurn,
+                                transferManager: controller.attachmentTransferManager,
+                                attachmentActions: attachmentActions
+                            )
+                            .id("streaming-assistant-turn")
                         }
 
                         if viewModel.waitingInputRunId != nil {
