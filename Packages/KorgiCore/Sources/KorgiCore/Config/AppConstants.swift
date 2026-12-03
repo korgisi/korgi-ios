@@ -28,4 +28,21 @@ public enum AppConstants {
         #endif
         return nil
     }
+
+    public static func resolvedAPSEnvironment(bundle: Bundle = .main) -> DeviceEnvironment {
+        if let value = bundle.object(forInfoDictionaryKey: "KorgiAPSEnvironment") as? String {
+            let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if normalized == "production" {
+                return .production
+            }
+            if normalized == "development" || normalized == "sandbox" {
+                return .sandbox
+            }
+        }
+        #if DEBUG
+        return .sandbox
+        #else
+        return .production
+        #endif
+    }
 }

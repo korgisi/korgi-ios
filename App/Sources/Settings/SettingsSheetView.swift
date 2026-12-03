@@ -29,11 +29,13 @@ enum KorgiAppearanceMode: String, CaseIterable, Identifiable {
 struct SettingsSheetView: View {
     @Bindable var controller: AppSessionController
     let session: ActiveServerSession
+    let onOpenNotifications: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @AppStorage("korgi.appearance") private var appearanceRaw: String = KorgiAppearanceMode.system.rawValue
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var searchQuery: String = ""
+    @State private var isNotificationSettingsPresented: Bool = false
     @State private var showComingSoonTitle: String?
 
     private var appearance: KorgiAppearanceMode {
@@ -136,9 +138,10 @@ struct SettingsSheetView: View {
                             if showNotifications {
                                 settingsNavRow(
                                     icon: "bell",
-                                    title: NSLocalizedString("settings.row.notifications", comment: "")
+                                    title: NSLocalizedString("settings.row.notifications", comment: ""),
+                                    trailingText: controller.unreadNotificationCount > 0 ? "\(controller.unreadNotificationCount)" : nil
                                 ) {
-                                    showComingSoonTitle = NSLocalizedString("settings.row.notifications", comment: "")
+                                    isNotificationSettingsPresented = true
                                 }
                                 if showLanguage { cardDivider }
                             }
@@ -264,6 +267,12 @@ struct SettingsSheetView: View {
         }
         .presentationCornerRadius(32)
         .presentationDragIndicator(.hidden)
+        .sheet(isPresented: $isNotificationSettingsPresented) {
+            NotificationSettingsSheetView(controller: controller) {
+                dismiss()
+                onOpenNotifications()
+            }
+        }
         .alert(
             showComingSoonTitle ?? "",
             isPresented: Binding(

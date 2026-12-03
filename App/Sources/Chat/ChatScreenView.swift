@@ -26,12 +26,14 @@ struct ChatScreenView: View {
     @Bindable var viewModel: ChatViewModel
     let showDrawerButton: Bool
     let onOpenDrawer: () -> Void
+    let onOpenNotifications: () -> Void
     let onCreateBotTapped: () -> Void
     let onTapModelPicker: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var isNearBottom: Bool = true
+    @State private var didEnterBackground: Bool = false
     @State private var isPhotosPickerPresented = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var activeAttachmentSheet: ActiveAttachmentSheet?
@@ -39,6 +41,8 @@ struct ChatScreenView: View {
     @State private var fileActionError: String?
 
     private let bottomAnchorID = "korgi-chat-bottom-anchor"
+    private let goalBannerAnchorID = "korgi-chat-goal-banner"
+    private let waitingInputAnchorID = "korgi-chat-waiting-input"
 
     private var suggestionChips: [String] {
         [
@@ -68,6 +72,10 @@ struct ChatScreenView: View {
 
                 if viewModel.isIncognito && !viewModel.canToggleIncognito {
                     incognitoLockedBar
+                }
+
+                if let goalStatus = viewModel.activeGoalStatus, !goalStatus.isEmpty {
+                    activeGoalBanner(status: goalStatus)
                 }
             }
         }
@@ -131,6 +139,11 @@ struct ChatScreenView: View {
             }
 
             ToolbarItemGroup(placement: .topBarTrailing) {
+                NotificationsBellToolbarButton(
+                    unreadCount: controller.unreadNotificationCount,
+                    action: onOpenNotifications
+                )
+
                 incognitoToolbarButton
 
                 Button {
@@ -149,6 +162,18 @@ struct ChatScreenView: View {
             guard let signal, signal.chatId == viewModel.chatId else { return }
             Task { await viewModel.syncLiveMetadata() }
         }
+        .onChange(of: controller.lastRunStatusSignal) { _, signal in
+            guard let signal, signal.chatId == viewModel.chatId else { return }
+            Task { await viewModel.applyRunStatus(signal) }
+        }
+        .onChange(of: controller.lastGoalUpdatedSignal) { _, signal in
+            guard let signal, signal.chatId == viewModel.chatId else { return }
+            viewModel.applyGoalUpdated(signal)
+        }
+        .onChange(of: controller.lastRealtimeReconnectSignal) { _, signal in
+            guard signal != nil else { return }
+            Task { await viewModel.handleForegroundResume() }
+        }
         .onChange(of: controller.lastBookmarkChangedSignal) { _, signal in
             guard let signal else { return }
             viewModel.applyBookmarkChange(signal)
@@ -156,8 +181,12 @@ struct ChatScreenView: View {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .active:
-                Task { await viewModel.handleForegroundResume() }
+                if didEnterBackground {
+                    didEnterBackground = false
+                    Task { await viewModel.handleForegroundResume() }
+                }
             case .background:
+                didEnterBackground = true
                 viewModel.disconnectStream()
             default:
                 break
@@ -459,6 +488,10 @@ struct ChatScreenView: View {
             ZStack(alignment: .bottomTrailing) {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
+                        Color.clear
+                            .frame(height: 1)
+                            .id(goalBannerAnchorID)
+
                         ForEach(viewModel.storedMessages) { message in
                             StoredMessageRow(
                                 message: message,
@@ -498,8 +531,15 @@ struct ChatScreenView: View {
                             .id("streaming-assistant-turn")
                         }
 
-                        if viewModel.waitingInputRunId != nil {
+                        let activePendingRequests = viewModel.pendingRequests.filter { $0.status == .pending }
+                        if !activePendingRequests.isEmpty {
+                            ForEach(activePendingRequests) { request in
+                                pendingRequestCard(request)
+                                    .id(Self.pendingRequestAnchorID(for: request.id))
+                            }
+                        } else if viewModel.waitingInputRunId != nil {
                             waitingInputBanner
+                                .id(waitingInputAnchorID)
                         }
 
                         if viewModel.interruptedRunId != nil && !viewModel.isStreaming {
@@ -522,13 +562,35 @@ struct ChatScreenView: View {
                 .defaultScrollAnchor(.bottom)
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: viewModel.storedMessages.count) { _, _ in
-                    if isNearBottom {
+                    if viewModel.pendingScrollTarget != nil {
+                        performPendingScrollIfReady(proxy: proxy)
+                    } else if isNearBottom {
                         scrollToBottom(proxy: proxy, animated: true)
+                    }
+                }
+                .onChange(of: viewModel.pendingRequests.count) { _, _ in
+                    if viewModel.pendingScrollTarget != nil {
+                        performPendingScrollIfReady(proxy: proxy)
+                    }
+                }
+                .onChange(of: viewModel.hasLoadedChatFromServer) { _, loaded in
+                    if loaded && viewModel.pendingScrollTarget != nil {
+                        performPendingScrollIfReady(proxy: proxy)
+                    }
+                }
+                .onChange(of: viewModel.pendingScrollTarget) { _, target in
+                    if target != nil {
+                        performPendingScrollIfReady(proxy: proxy)
                     }
                 }
                 .onChange(of: viewModel.streamingTurn?.combinedText.count) { _, _ in
                     if isNearBottom {
                         scrollToBottom(proxy: proxy, animated: false)
+                    }
+                }
+                .onAppear {
+                    if viewModel.pendingScrollTarget != nil {
+                        performPendingScrollIfReady(proxy: proxy)
                     }
                 }
 
@@ -563,7 +625,132 @@ struct ChatScreenView: View {
         }
     }
 
-    // MARK: - Run Status & Error Banners
+    private static func pendingRequestAnchorID(for requestId: String) -> String {
+        "korgi-pending-request-\(requestId)"
+    }
+
+    private func performPendingScrollIfReady(proxy: ScrollViewProxy) {
+        guard let target = viewModel.pendingScrollTarget else { return }
+        switch target {
+        case .goalBanner:
+            _ = viewModel.consumePendingScrollTarget()
+            withAnimation(.easeOut(duration: 0.25)) {
+                proxy.scrollTo(goalBannerAnchorID, anchor: .top)
+            }
+        case .pendingRequest(let requestId):
+            let activeRequests = viewModel.pendingRequests.filter { $0.status == .pending }
+            if let requestId, activeRequests.contains(where: { $0.id == requestId }) {
+                _ = viewModel.consumePendingScrollTarget()
+                withAnimation(.easeOut(duration: 0.25)) {
+                    proxy.scrollTo(Self.pendingRequestAnchorID(for: requestId), anchor: .center)
+                }
+            } else if viewModel.hasLoadedChatFromServer && !viewModel.isLoadingChat {
+                _ = viewModel.consumePendingScrollTarget()
+                let anchor = activeRequests.first.map { Self.pendingRequestAnchorID(for: $0.id) }
+                    ?? (viewModel.waitingInputRunId != nil ? waitingInputAnchorID : bottomAnchorID)
+                withAnimation(.easeOut(duration: 0.25)) {
+                    proxy.scrollTo(anchor, anchor: .bottom)
+                }
+            }
+        }
+    }
+
+    // MARK: - Goal, Run Status & Error Banners
+
+    private func activeGoalBanner(status: String) -> some View {
+        let normalized = status.lowercased()
+        let iconName: String = switch normalized {
+        case "completed": "checkmark.circle.fill"
+        case "paused": "pause.circle.fill"
+        case "failed": "exclamationmark.triangle.fill"
+        default: "target"
+        }
+        let tintColor: Color = switch normalized {
+        case "completed": .green
+        case "paused", "failed": .orange
+        default: KorgiTheme.primary
+        }
+
+        return HStack(spacing: 8) {
+            Image(systemName: iconName)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(tintColor)
+            Text(NSLocalizedString("chat.goal.banner_prefix", comment: ""))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(KorgiTheme.textPrimary)
+            Text(localizedGoalStatus(status))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(tintColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(tintColor.opacity(0.14), in: Capsule())
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(
+            viewModel.isGoalBannerHighlighted
+                ? tintColor.opacity(0.16)
+                : Color.clear
+        )
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+        .animation(.easeInOut(duration: 0.25), value: viewModel.isGoalBannerHighlighted)
+    }
+
+    private func localizedGoalStatus(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "active", "running":
+            NSLocalizedString("goal.status.active", comment: "")
+        case "completed":
+            NSLocalizedString("goal.status.completed", comment: "")
+        case "paused":
+            NSLocalizedString("goal.status.paused", comment: "")
+        case "failed":
+            NSLocalizedString("goal.status.failed", comment: "")
+        default:
+            raw.capitalized
+        }
+    }
+
+    private func pendingRequestCard(_ request: PendingRunRequest) -> some View {
+        let isHighlighted = viewModel.highlightedRequestId == request.id
+        let promptText = request.payload["prompt"]?.stringValue
+            ?? request.payload["title"]?.stringValue
+            ?? request.payload["question"]?.stringValue
+            ?? NSLocalizedString("chat.waiting_input", comment: "")
+
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: request.kind == .permission ? "lock.shield.fill" : "hand.raised.fill")
+                .foregroundStyle(.orange)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(
+                    request.kind == .permission
+                        ? NSLocalizedString("chat.pending_request.permission_title", comment: "")
+                        : NSLocalizedString("chat.pending_request.question_title", comment: "")
+                )
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.orange)
+                Text(promptText)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(KorgiTheme.textPrimary)
+            }
+            Spacer()
+        }
+        .padding(12)
+        .background(
+            Color.orange.opacity(isHighlighted ? 0.24 : 0.14),
+            in: RoundedRectangle(cornerRadius: 12)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(Color.orange.opacity(isHighlighted ? 0.75 : 0.25), lineWidth: isHighlighted ? 1.5 : 0.75)
+        )
+        .animation(.easeInOut(duration: 0.25), value: isHighlighted)
+    }
 
     private var waitingInputBanner: some View {
         HStack(spacing: 10) {

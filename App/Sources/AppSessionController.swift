@@ -1,7 +1,10 @@
+import AudioToolbox
 import Foundation
 import KorgiCore
 import KorgiPersistence
 import Observation
+import SwiftUI
+import UIKit
 
 enum BotChatFilter: Equatable, Hashable {
     case all
@@ -19,6 +22,26 @@ enum BotChatFilter: Equatable, Hashable {
 
 struct ChatUpdatedSignal: Equatable {
     let chatId: String
+    let nonce: UUID
+}
+
+struct RealtimeRunStatusSignal: Equatable {
+    let runId: String
+    let chatId: String
+    let status: RunStatus
+    let stopReason: String?
+    let nonce: UUID
+}
+
+struct RealtimeGoalUpdatedSignal: Equatable {
+    let chatId: String
+    let goalId: String?
+    let status: String?
+    let nonce: UUID
+}
+
+struct PendingPushRoute: Equatable {
+    let payload: PushNotificationPayload
     let nonce: UUID
 }
 
@@ -40,26 +63,52 @@ final class AppSessionController {
     var cachedChatList: ChatList = ChatList()
     var cachedBots: [BotSummary] = []
     var models: ModelList?
+
+    // Notifications & Push State
+    var notifications: [NotificationDTO] = []
     var unreadNotificationCount: Int = 0
+    var isLoadingNotifications: Bool = false
+    var notificationsError: String?
+    var isMarkingAllNotificationsRead: Bool = false
+    var inAppNotificationBanner: NotificationDTO?
+    var pushPermissionState: PushPermissionState = .notDetermined
+    var isPushRegisteredOnServer: Bool = false
+
+    // Realtime & Routing State
     var activeBotFilter: BotChatFilter = .all
+    var activeChatId: String?
     var isOffline: Bool = false
     var isRefreshing: Bool = false
+    var isRealtimeConnected: Bool = false
     var pendingDeepLink: KorgiDeepLink?
+    var pendingPushRoute: PendingPushRoute?
     var lastChatUpdatedSignal: ChatUpdatedSignal?
+    var lastRunStatusSignal: RealtimeRunStatusSignal?
+    var lastGoalUpdatedSignal: RealtimeGoalUpdatedSignal?
+    var lastRealtimeReconnectSignal: UUID?
     var lastBookmarkChangedSignal: BookmarkChangedSignal?
+    var liveRunStatusByChatId: [String: RealtimeRunStatusSignal] = [:]
+    var liveGoalStatusByChatId: [String: RealtimeGoalUpdatedSignal] = [:]
 
     let sessionStore: UserDefaultsServerSessionStore
     let credentialStore: CredentialStore
     let coordinator: SessionStateCoordinator
     let apiClient: KorgiAPIClient
     let streamClient: KorgiStreamClient
+    let pushCoordinator: PushRegistrationCoordinator
     let signedURLCache: SignedURLCache
     let attachmentTransferManager: AttachmentTransferManager
     let offlineCache: OfflineCacheStore
     let sessionManager: SessionManager
 
     private var realtimeTask: Task<Void, Never>?
+    private var bannerDismissTask: Task<Void, Never>?
+    private var pushRegisterTask: Task<Void, Never>?
     private var authSessionGeneration: Int = 0
+    private var currentScenePhase: ScenePhase = .active
+    private var wasBackgrounded: Bool = false
+    private var hasRequestedPushPermissionThisSession: Bool = false
+    private var latestAPNsDeviceTokenHex: String?
 
     init(
         sessionStore: UserDefaultsServerSessionStore = UserDefaultsServerSessionStore(
@@ -96,6 +145,12 @@ final class AppSessionController {
         )
         let apiClient = KorgiAPIClient(http: httpClient)
         self.apiClient = apiClient
+        self.pushCoordinator = PushRegistrationCoordinator(
+            relayClient: PushRelayClient(),
+            deviceAPI: apiClient,
+            credentialStore: credentialStore,
+            metadataStore: UserDefaultsPushRegistrationMetadataStore(suiteName: AppConstants.appGroupIdentifier)
+        )
         let signedURLCache = SignedURLCache(signer: apiClient)
         self.signedURLCache = signedURLCache
         self.attachmentTransferManager = AttachmentTransferManager(signedURLCache: signedURLCache)
@@ -127,21 +182,107 @@ final class AppSessionController {
         coordinator.setRouteChangeHandler { [weak self] newRoute in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                let previousServerURL = self.activeSession?.serverURL
                 self.route = newRoute
                 self.activeSession = self.sessionStore.load()
                 if case .login = newRoute {
                     self.authSessionGeneration += 1
                     self.stopRealtimeEvents()
+                    self.pushRegisterTask?.cancel()
+                    self.pushRegisterTask = nil
                     self.me = nil
                     self.isOffline = false
+                    self.notifications = []
+                    self.unreadNotificationCount = 0
+                    self.inAppNotificationBanner = nil
+                    self.liveRunStatusByChatId = [:]
+                    self.liveGoalStatusByChatId = [:]
+                    self.isPushRegisteredOnServer = false
+                    if let previousServerURL {
+                        self.pushCoordinator.clearMetadata(for: previousServerURL)
+                    }
+                    SystemPushManager.updateBadgeCount(0)
                     await self.attachmentTransferManager.clearAll()
                 }
             }
         }
+
+        AppPushBridge.shared.attach(
+            onDeviceToken: { [weak self] tokenHex in
+                self?.handleAPNsDeviceToken(tokenHex)
+            },
+            onPushTap: { [weak self] payload in
+                self?.handlePushTap(payload)
+            },
+            shouldSuppressForegroundBanner: { [weak self] payload in
+                guard let self, let payload else { return false }
+                if self.activeChatId == payload.chatId {
+                    return true
+                }
+                // Avoid double banner when SSE is already connected and displays our in-app banner
+                // for stored follow-up notifications.
+                if self.isRealtimeConnected,
+                   payload.kind == .scheduledFollowUpCompleted || payload.kind == .scheduledFollowUpFailed
+                {
+                    return true
+                }
+                return false
+            }
+        )
     }
 
     func handleIncomingURL(_ url: URL) {
         pendingDeepLink = KorgiURLRouter.parse(url)
+    }
+
+    func handlePushTap(_ payload: PushNotificationPayload) {
+        pendingPushRoute = PendingPushRoute(payload: payload, nonce: UUID())
+    }
+
+    func consumePendingPushRoute() -> PushNotificationPayload? {
+        guard let pending = pendingPushRoute else { return nil }
+        pendingPushRoute = nil
+        return pending.payload
+    }
+
+    // MARK: - Scene Phase & Foreground Recovery
+
+    func handleScenePhaseChange(_ newPhase: ScenePhase) {
+        let previousPhase = currentScenePhase
+        currentScenePhase = newPhase
+
+        switch newPhase {
+        case .background:
+            wasBackgrounded = true
+            stopRealtimeEvents()
+
+        case .active:
+            guard case .authenticated(let session) = route else { return }
+            let returningFromBackground = wasBackgrounded || previousPhase == .background
+            wasBackgrounded = false
+
+            if realtimeTask == nil {
+                startRealtimeEvents(for: session.serverURL)
+            }
+
+            if returningFromBackground {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.refreshAuthenticatedSession(for: session.serverURL)
+                    await self.refreshNotifications()
+                    await self.ensurePushRegistered(
+                        for: session.serverURL,
+                        requestPermissionIfNeeded: false
+                    )
+                }
+            }
+
+        case .inactive:
+            break
+
+        @unknown default:
+            break
+        }
     }
 
     // MARK: - Step 1: Verify Server
@@ -164,6 +305,7 @@ final class AppSessionController {
             serverInfo: info
         )
         self.authSessionGeneration += 1
+        self.hasRequestedPushPermissionThisSession = false
         self.activeSession = sessionStore.load()
         self.route = coordinator.currentRoute
         apply(snapshot)
@@ -176,8 +318,11 @@ final class AppSessionController {
         cachedChatList = cached.chats
         cachedBots = cached.bots
         await refreshAuthenticatedSession(for: serverURL)
-        await refreshUnreadNotifications()
-        startRealtimeEvents(for: serverURL)
+        await refreshNotifications()
+        if currentScenePhase == .active {
+            startRealtimeEvents(for: serverURL)
+        }
+        await ensurePushRegistered(for: serverURL, requestPermissionIfNeeded: true)
     }
 
     func refreshAuthenticatedSession(for serverURL: ServerURL) async {
@@ -204,6 +349,7 @@ final class AppSessionController {
             let list = try await apiClient.listChats(botId: activeBotFilter.queryParam)
             isOffline = false
             cachedChatList = list
+            reconcileLiveStatuses(against: list)
             if activeBotFilter == .all {
                 try? await offlineCache.saveChatList(list, for: serverURL)
             }
@@ -232,47 +378,332 @@ final class AppSessionController {
         }
     }
 
-    func refreshUnreadNotifications() async {
-        if let notifications = try? await apiClient.listNotifications() {
-            unreadNotificationCount = notifications.filter { $0.readAt == nil }.count
+    // MARK: - Notifications
+
+    func refreshNotifications() async {
+        let generation = authSessionGeneration
+        isLoadingNotifications = true
+        notificationsError = nil
+        defer { isLoadingNotifications = false }
+
+        do {
+            let fetched = try await apiClient.listNotifications()
+            guard authSessionGeneration == generation else { return }
+            isOffline = false
+            applyNotifications(NotificationListOrder.sorted(fetched))
+        } catch let error {
+            guard authSessionGeneration == generation else { return }
+            if error.isOfflineError {
+                isOffline = true
+                if notifications.isEmpty {
+                    notificationsError = NSLocalizedString("offline.banner", comment: "")
+                }
+            } else if error.errorCode != .unauthorized && error.errorCode != .appOutdated {
+                notificationsError = NSLocalizedString("notifications.error.load", comment: "")
+            }
         }
     }
 
-    func startRealtimeEvents(for serverURL: ServerURL) {
-        realtimeTask?.cancel()
-        realtimeTask = Task { @MainActor [weak self] in
-            var retryDelay: Double = 1.5
-            while !Task.isCancelled {
-                guard let self, self.activeSession?.serverURL == serverURL else { return }
-                do {
-                    let stream = try await self.streamClient.streamEvents()
-                    retryDelay = 1.5
-                    for try await event in stream {
-                        if Task.isCancelled { return }
-                        await self.handleRealtimeEvent(event)
-                    }
-                } catch let error as KorgiAPIError {
-                    if error.errorCode == .unauthorized || error.errorCode == .appOutdated {
-                        return
-                    }
-                } catch {
-                    // Transient network/EOF disconnect; reconnect with backoff below.
-                }
+    func refreshUnreadNotifications() async {
+        await refreshNotifications()
+    }
 
-                if Task.isCancelled { return }
-                try? await Task.sleep(for: .seconds(retryDelay))
-                retryDelay = min(retryDelay * 2, 30.0)
-                if !Task.isCancelled {
-                    await self.reloadFilteredChats()
-                    await self.refreshBots()
+    func markNotificationRead(_ notification: NotificationDTO) async {
+        guard notification.isUnread else { return }
+        let generation = authSessionGeneration
+        applyNotifications(
+            NotificationListOrder.markingRead(ids: [notification.id], in: notifications)
+        )
+        updateChatUnreadCountLocally(chatId: notification.chatId)
+        SystemPushManager.clearDeliveredNotifications(forChatId: notification.chatId)
+
+        do {
+            _ = try await apiClient.markNotificationsRead(ids: [notification.id])
+            guard authSessionGeneration == generation else { return }
+            await reloadFilteredChats()
+        } catch {
+            // Re-sync from server on failure so local unread state stays truthful.
+            if authSessionGeneration == generation {
+                await refreshNotifications()
+            }
+        }
+    }
+
+    func markNotificationsRead(forChatId chatId: String) async {
+        let generation = authSessionGeneration
+        SystemPushManager.clearDeliveredNotifications(forChatId: chatId)
+
+        var unreadIds = notifications
+            .filter { $0.chatId == chatId && $0.isUnread }
+            .map(\.id)
+
+        // If the chat list reports unread notifications we haven't loaded yet, fetch them first.
+        let chatReportsUnread = (cachedChatList.allItems.first(where: { $0.id == chatId })?.unreadNotificationCount ?? 0) > 0
+        if unreadIds.isEmpty && chatReportsUnread {
+            await refreshNotifications()
+            guard authSessionGeneration == generation else { return }
+            unreadIds = notifications
+                .filter { $0.chatId == chatId && $0.isUnread }
+                .map(\.id)
+        }
+
+        guard !unreadIds.isEmpty else {
+            if chatReportsUnread {
+                cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
+                    item.updating(unreadNotificationCount: 0)
                 }
             }
+            return
+        }
+
+        let idSet = Set(unreadIds)
+        applyNotifications(NotificationListOrder.markingRead(ids: idSet, in: notifications))
+        cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
+            item.updating(unreadNotificationCount: 0)
+        }
+
+        var hadFailure = false
+        for batch in NotificationBatcher.chunkIds(unreadIds) {
+            do {
+                _ = try await apiClient.markNotificationsRead(ids: batch)
+            } catch {
+                hadFailure = true
+            }
+        }
+
+        guard authSessionGeneration == generation else { return }
+        if hadFailure {
+            await refreshNotifications()
+        }
+        await reloadFilteredChats()
+    }
+
+    func markAllNotificationsRead() async {
+        guard !isMarkingAllNotificationsRead else { return }
+        let unreadIds = notifications.filter(\.isUnread).map(\.id)
+        guard !unreadIds.isEmpty else { return }
+
+        let generation = authSessionGeneration
+        isMarkingAllNotificationsRead = true
+        defer { isMarkingAllNotificationsRead = false }
+
+        applyNotifications(NotificationListOrder.markingRead(ids: Set(unreadIds), in: notifications))
+        SystemPushManager.clearAllDeliveredNotifications()
+
+        var hadFailure = false
+        for batch in NotificationBatcher.chunkIds(unreadIds) {
+            do {
+                _ = try await apiClient.markNotificationsRead(ids: batch)
+            } catch {
+                hadFailure = true
+            }
+        }
+
+        guard authSessionGeneration == generation else { return }
+        if hadFailure {
+            await refreshNotifications()
+        }
+        await reloadFilteredChats()
+    }
+
+    func dismissInAppNotificationBanner() {
+        bannerDismissTask?.cancel()
+        bannerDismissTask = nil
+        inAppNotificationBanner = nil
+    }
+
+    private func showInAppNotificationBanner(_ notification: NotificationDTO) {
+        let bannersEnabled = UserDefaults.standard.object(forKey: "korgi.inAppNotifications") as? Bool ?? true
+        guard bannersEnabled else { return }
+
+        bannerDismissTask?.cancel()
+        inAppNotificationBanner = notification
+
+        let hapticsEnabled = UserDefaults.standard.object(forKey: "korgi.haptics") as? Bool ?? true
+        if hapticsEnabled {
+            UINotificationFeedbackGenerator().notificationOccurred(
+                notification.kind == .scheduledFollowUpFailed ? .warning : .success
+            )
+        }
+        AudioServicesPlaySystemSound(1007)
+
+        bannerDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(4.5))
+            guard let self, !Task.isCancelled else { return }
+            if self.inAppNotificationBanner?.id == notification.id {
+                self.inAppNotificationBanner = nil
+            }
+        }
+    }
+
+    private func applyNotifications(_ list: [NotificationDTO]) {
+        notifications = list
+        unreadNotificationCount = list.filter(\.isUnread).count
+        SystemPushManager.updateBadgeCount(unreadNotificationCount)
+    }
+
+    private func updateChatUnreadCountLocally(chatId: String) {
+        let remainingForChat = notifications.filter { $0.chatId == chatId && $0.isUnread }.count
+        cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
+            item.updating(unreadNotificationCount: remainingForChat)
+        }
+    }
+
+    // MARK: - Push Relay & APNs Registration
+
+    func refreshPushPermissionState() async {
+        pushPermissionState = await SystemPushManager.permissionState()
+    }
+
+    func requestPushPermissionAndRegister() async {
+        guard let serverURL = activeSession?.serverURL else { return }
+        hasRequestedPushPermissionThisSession = true
+        pushPermissionState = await SystemPushManager.requestAuthorizationAndRegister()
+        if pushPermissionState.canReceivePushes, let tokenHex = latestAPNsDeviceTokenHex {
+            await registerDeviceWithPushRelay(serverURL: serverURL, deviceTokenHex: tokenHex)
+        }
+    }
+
+    func ensurePushRegistered(for serverURL: ServerURL, requestPermissionIfNeeded: Bool) async {
+        guard PushRegistrationCoordinator.isPushSupported(
+            pushFeatureEnabled: activeSession?.pushFeatureEnabled,
+            pushConfig: activeSession?.pushConfig
+        ) != nil else {
+            isPushRegisteredOnServer = false
+            return
+        }
+
+        if requestPermissionIfNeeded && !hasRequestedPushPermissionThisSession {
+            hasRequestedPushPermissionThisSession = true
+            pushPermissionState = await SystemPushManager.requestAuthorizationAndRegister()
+        } else {
+            pushPermissionState = await SystemPushManager.registerIfAlreadyAuthorized()
+        }
+
+        if pushPermissionState.canReceivePushes, let tokenHex = latestAPNsDeviceTokenHex {
+            await registerDeviceWithPushRelay(serverURL: serverURL, deviceTokenHex: tokenHex)
+        }
+    }
+
+    private func handleAPNsDeviceToken(_ tokenHex: String) {
+        latestAPNsDeviceTokenHex = tokenHex
+        guard case .authenticated(let session) = route else { return }
+        pushRegisterTask?.cancel()
+        pushRegisterTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.registerDeviceWithPushRelay(
+                serverURL: session.serverURL,
+                deviceTokenHex: tokenHex
+            )
+        }
+    }
+
+    private func registerDeviceWithPushRelay(serverURL: ServerURL, deviceTokenHex: String) async {
+        let generation = authSessionGeneration
+        guard activeSession?.serverURL == serverURL else { return }
+
+        let outcome = try? await pushCoordinator.registerIfSupported(
+            serverURL: serverURL,
+            pushFeatureEnabled: activeSession?.pushFeatureEnabled,
+            pushConfig: activeSession?.pushConfig,
+            deviceTokenHex: deviceTokenHex,
+            environment: AppConstants.resolvedAPSEnvironment(),
+            locale: DeviceLocaleFormatter.bcp47Identifier()
+        )
+        guard authSessionGeneration == generation else { return }
+
+        switch outcome {
+        case .registered:
+            isPushRegisteredOnServer = true
+        case .skippedPushDisabled, .none:
+            if outcome == .skippedPushDisabled {
+                isPushRegisteredOnServer = false
+            }
+        }
+    }
+
+    // MARK: - Realtime SSE Channel (`GET /api/v1/events`)
+
+    func startRealtimeEvents(for serverURL: ServerURL) {
+        realtimeTask?.cancel()
+        let generation = authSessionGeneration
+        let streamClient = self.streamClient
+        let loop = RealtimeEventLoop(
+            backoff: RealtimeBackoffPolicy(
+                initialDelaySeconds: 1.0,
+                maxDelaySeconds: 30.0,
+                multiplier: 2.0
+            )
+        )
+
+        realtimeTask = Task { @MainActor [weak self] in
+            await loop.run(
+                connect: {
+                    try await streamClient.streamEvents()
+                },
+                onEvent: { [weak self] event in
+                    await self?.handleRealtimeEventIfCurrent(
+                        event,
+                        serverURL: serverURL,
+                        expectedGeneration: generation
+                    )
+                },
+                onReconnect: { [weak self] in
+                    await self?.reconcileAfterRealtimeReconnect(
+                        for: serverURL,
+                        expectedGeneration: generation
+                    )
+                },
+                onStateChange: { [weak self] state in
+                    await MainActor.run {
+                        guard let self, self.authSessionGeneration == generation else { return }
+                        switch state {
+                        case .connected:
+                            self.isRealtimeConnected = true
+                            self.isOffline = false
+                        case .disconnected(let offline):
+                            self.isRealtimeConnected = false
+                            if offline {
+                                self.isOffline = true
+                            }
+                        case .event:
+                            break
+                        }
+                    }
+                }
+            )
         }
     }
 
     func stopRealtimeEvents() {
         realtimeTask?.cancel()
         realtimeTask = nil
+        isRealtimeConnected = false
+    }
+
+    private func reconcileAfterRealtimeReconnect(
+        for serverURL: ServerURL,
+        expectedGeneration: Int
+    ) async {
+        guard authSessionGeneration == expectedGeneration,
+              activeSession?.serverURL == serverURL
+        else { return }
+
+        await refreshAuthenticatedSession(for: serverURL)
+        await refreshNotifications()
+        guard authSessionGeneration == expectedGeneration else { return }
+        lastRealtimeReconnectSignal = UUID()
+    }
+
+    private func handleRealtimeEventIfCurrent(
+        _ event: RealtimeEvent,
+        serverURL: ServerURL,
+        expectedGeneration: Int
+    ) async {
+        guard authSessionGeneration == expectedGeneration,
+              activeSession?.serverURL == serverURL
+        else { return }
+        await handleRealtimeEvent(event)
     }
 
     private func handleRealtimeEvent(_ event: RealtimeEvent) async {
@@ -285,18 +716,105 @@ final class AppSessionController {
             await refreshBots()
             await reloadFilteredChats()
 
-        case .goalUpdated:
+        case .goalUpdated(let chatId, let goalId, let status):
+            if let chatId {
+                let normalizedStatus = status?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let signal = RealtimeGoalUpdatedSignal(
+                    chatId: chatId,
+                    goalId: goalId,
+                    status: normalizedStatus,
+                    nonce: UUID()
+                )
+                if let normalizedStatus, !normalizedStatus.isEmpty {
+                    liveGoalStatusByChatId[chatId] = signal
+                } else {
+                    liveGoalStatusByChatId.removeValue(forKey: chatId)
+                }
+                cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
+                    item.updating(activeGoalStatus: .some(normalizedStatus))
+                }
+                lastGoalUpdatedSignal = signal
+            }
             await reloadFilteredChats()
 
-        case .notificationCreated:
-            await refreshUnreadNotifications()
+        case .notificationCreated(let notification):
+            if let notification {
+                applyNotifications(NotificationListOrder.inserting(notification, into: notifications))
+                if notification.isUnread {
+                    if activeChatId == notification.chatId {
+                        await markNotificationRead(notification)
+                    } else {
+                        updateChatUnreadCountLocally(chatId: notification.chatId)
+                        showInAppNotificationBanner(notification)
+                    }
+                }
+            } else {
+                await refreshNotifications()
+            }
             await reloadFilteredChats()
 
-        case .runStatus:
+        case .runStatus(let runId, let chatId, let status, let stopReason):
+            let signal = RealtimeRunStatusSignal(
+                runId: runId,
+                chatId: chatId,
+                status: status,
+                stopReason: stopReason,
+                nonce: UUID()
+            )
+            switch status {
+            case .running:
+                liveRunStatusByChatId[chatId] = signal
+                cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
+                    item.updating(waitingRunId: .some(nil))
+                }
+            case .waitingInput:
+                liveRunStatusByChatId[chatId] = signal
+                cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
+                    item.updating(waitingRunId: .some(runId))
+                }
+            case .completed, .aborted, .failed, .interrupted, .unknown:
+                liveRunStatusByChatId.removeValue(forKey: chatId)
+                cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
+                    item.updating(waitingRunId: .some(nil))
+                }
+            }
+            lastRunStatusSignal = signal
             await reloadFilteredChats()
 
         case .unknown:
             break
+        }
+    }
+
+    func effectiveGoalStatus(for chat: ChatListItem) -> String? {
+        if let serverStatus = chat.activeGoalStatus, !serverStatus.isEmpty {
+            return serverStatus
+        }
+        return liveGoalStatusByChatId[chat.id]?.status
+    }
+
+    func isChatRunning(_ chatId: String) -> Bool {
+        liveRunStatusByChatId[chatId]?.status == .running
+    }
+
+    func isChatWaitingInput(_ chat: ChatListItem) -> Bool {
+        if liveRunStatusByChatId[chat.id]?.status == .waitingInput {
+            return true
+        }
+        return chat.waitingRunId != nil
+    }
+
+    private func reconcileLiveStatuses(against list: ChatList) {
+        let itemsById = Dictionary(uniqueKeysWithValues: list.allItems.map { ($0.id, $0) })
+        for (chatId, goalSignal) in liveGoalStatusByChatId {
+            if let item = itemsById[chatId], item.activeGoalStatus == goalSignal.status {
+                liveGoalStatusByChatId.removeValue(forKey: chatId)
+            }
+        }
+        for (chatId, runSignal) in liveRunStatusByChatId where runSignal.status == .waitingInput {
+            if let item = itemsById[chatId], item.waitingRunId == nil {
+                liveRunStatusByChatId.removeValue(forKey: chatId)
+            }
         }
     }
 
@@ -324,6 +842,8 @@ final class AppSessionController {
         if let serverURL = activeSession?.serverURL {
             try? await offlineCache.deleteChat(id: id, for: serverURL)
         }
+        liveRunStatusByChatId.removeValue(forKey: id)
+        liveGoalStatusByChatId.removeValue(forKey: id)
         await reloadFilteredChats()
     }
 
@@ -366,16 +886,34 @@ final class AppSessionController {
     // MARK: - Sign Out & Change Server
 
     func signOut() async {
+        let serverURL = activeSession?.serverURL
         stopRealtimeEvents()
+        pushRegisterTask?.cancel()
+        pushRegisterTask = nil
+        dismissInAppNotificationBanner()
         await attachmentTransferManager.clearAll()
         await sessionManager.signOut(clearServerURL: false)
+        if let serverURL {
+            pushCoordinator.clearMetadata(for: serverURL)
+        }
+        SystemPushManager.clearAllDeliveredNotifications()
+        SystemPushManager.updateBadgeCount(0)
         clearInMemoryUserData(clearServer: false)
     }
 
     func changeServer() async {
+        let serverURL = activeSession?.serverURL
         stopRealtimeEvents()
+        pushRegisterTask?.cancel()
+        pushRegisterTask = nil
+        dismissInAppNotificationBanner()
         await attachmentTransferManager.clearAll()
         await sessionManager.changeServer()
+        if let serverURL {
+            pushCoordinator.clearMetadata(for: serverURL)
+        }
+        SystemPushManager.clearAllDeliveredNotifications()
+        SystemPushManager.updateBadgeCount(0)
         clearInMemoryUserData(clearServer: true)
     }
 
@@ -385,6 +923,7 @@ final class AppSessionController {
         }
         if let chats = snapshot.chats {
             self.cachedChatList = chats
+            reconcileLiveStatuses(against: chats)
         }
         if let bots = snapshot.bots {
             self.cachedBots = bots
@@ -397,14 +936,27 @@ final class AppSessionController {
 
     private func clearInMemoryUserData(clearServer: Bool) {
         authSessionGeneration += 1
+        hasRequestedPushPermissionThisSession = false
         me = nil
         cachedChatList = ChatList()
         cachedBots = []
         models = nil
+        notifications = []
         unreadNotificationCount = 0
+        notificationsError = nil
+        inAppNotificationBanner = nil
+        isPushRegisteredOnServer = false
+        liveRunStatusByChatId = [:]
+        liveGoalStatusByChatId = [:]
+        activeChatId = nil
         activeBotFilter = .all
         isOffline = false
         lastBookmarkChangedSignal = nil
+        lastChatUpdatedSignal = nil
+        lastRunStatusSignal = nil
+        lastGoalUpdatedSignal = nil
+        lastRealtimeReconnectSignal = nil
+        pendingPushRoute = nil
         if clearServer {
             verifiedServer = nil
             activeSession = nil

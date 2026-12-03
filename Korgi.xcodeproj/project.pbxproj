@@ -10,6 +10,7 @@
 		09F13EA94E6F7A4EFC0003CC /* KorgiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 97F4AB6C740D265FD9C6A9B6 /* KorgiCore */; };
 		1629FC4FBE44F98C0C1D4223 /* BookmarksViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1793C5D4292F87CB235262A1 /* BookmarksViewModel.swift */; };
 		1F4764E4448FCA7286F2C34D /* ChatScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD8EE19A07F4CF342649B8BE /* ChatScreenView.swift */; };
+		23051F15E9D3B14A25A00A5A /* InAppNotificationBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FE3A5F44C8839F958AEA6CA /* InAppNotificationBannerView.swift */; };
 		29316FB05936AFE90BC513C8 /* SettingsSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DF14F3742535210E40115C9 /* SettingsSheetView.swift */; };
 		3216A7C1ACE3249F662BF1BF /* InlineErrorBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEA1F7FFCD614DCB14C41CC7 /* InlineErrorBanner.swift */; };
 		35602CDBFEC92F646E2285F3 /* BookmarksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18A712EA591E69D438EF8385 /* BookmarksView.swift */; };
@@ -26,8 +27,11 @@
 		8EC45F5C554626FBC96B61F9 /* PendingAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 563388F78C7EE04D32C9D6DF /* PendingAttachment.swift */; };
 		9004157885888685968C5085 /* KorgiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3561AAEBF5D2F8BCCF7FA65E /* KorgiCore */; };
 		98D7AA51003E625C102DBB04 /* AttachmentPreprocessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 479976CA21122B7D3C9C4FD1 /* AttachmentPreprocessor.swift */; };
+		9DE78E6B0E25EF809344807E /* NotificationsSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF3D6111A2F528D2A8A1A753 /* NotificationsSheetView.swift */; };
 		9FBD319E4B50DF02C93B7252 /* ChatMessageRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99DC601C53B62A99FCC58F63 /* ChatMessageRow.swift */; };
 		9FE35799B7BBAB745E4EFFC8 /* ChatComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BAA9FDD8D7246E171BE0ED1 /* ChatComposerView.swift */; };
+		AD86A213B0ADFF3131916169 /* NotificationSettingsSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AC5D114C03B0EC80DEF0415 /* NotificationSettingsSheetView.swift */; };
+		AE235C3843BEAB7358AAF58A /* PushNotificationBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28432E786B31EAEE575F9D94 /* PushNotificationBridge.swift */; };
 		AFFBC07A24AE3C7A56EFFB29 /* KorgiNotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BCA6D1FA31CEF3F631E82C7A /* KorgiToastBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC93E5C7773FE7EED8C04A16 /* KorgiToastBanner.swift */; };
 		C0E47D59A190B2ED5E40D898 /* AttachmentPickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B3BCD1E916FC6679BFF0651 /* AttachmentPickers.swift */; };
@@ -84,7 +88,9 @@
 		1BA8739C52E361F63FA6BED4 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
 		1DF14F3742535210E40115C9 /* SettingsSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheetView.swift; sourceTree = "<group>"; };
 		276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KorgiNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		28432E786B31EAEE575F9D94 /* PushNotificationBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushNotificationBridge.swift; sourceTree = "<group>"; };
 		2ABDE477067627E71FA2952E /* Korgi.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Korgi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2FE3A5F44C8839F958AEA6CA /* InAppNotificationBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InAppNotificationBannerView.swift; sourceTree = "<group>"; };
 		311BE8379D8441AE87C3D830 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
 		31DCD3D30A36AE8F39314B27 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		36C1FB35C50B24DE1806654E /* ServerOnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerOnboardingView.swift; sourceTree = "<group>"; };
@@ -101,6 +107,7 @@
 		94AC6824A7C642FF7A5A4E91 /* ChatViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatViewModel.swift; sourceTree = "<group>"; };
 		971AE4832B607E819DC302D5 /* KorgiCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KorgiCore; path = Packages/KorgiCore; sourceTree = SOURCE_ROOT; };
 		99DC601C53B62A99FCC58F63 /* ChatMessageRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessageRow.swift; sourceTree = "<group>"; };
+		9AC5D114C03B0EC80DEF0415 /* NotificationSettingsSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationSettingsSheetView.swift; sourceTree = "<group>"; };
 		9B3BCD1E916FC6679BFF0651 /* AttachmentPickers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentPickers.swift; sourceTree = "<group>"; };
 		9BAA9FDD8D7246E171BE0ED1 /* ChatComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatComposerView.swift; sourceTree = "<group>"; };
 		AC4FCF67B022D9A2EB3116F9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -112,6 +119,7 @@
 		CEA1F7FFCD614DCB14C41CC7 /* InlineErrorBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineErrorBanner.swift; sourceTree = "<group>"; };
 		D66225DF094E74C1542CA60F /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		DD8EE19A07F4CF342649B8BE /* ChatScreenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatScreenView.swift; sourceTree = "<group>"; };
+		DF3D6111A2F528D2A8A1A753 /* NotificationsSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationsSheetView.swift; sourceTree = "<group>"; };
 		ED65F3A780722F36E8C6AAF2 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		F0EAB18878848668ED2986B1 /* KorgiApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KorgiApp.swift; sourceTree = "<group>"; };
 		F58E89DFA607B5341AD66B77 /* KorgiAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KorgiAppTests.swift; sourceTree = "<group>"; };
@@ -238,6 +246,17 @@
 			path = Sidebar;
 			sourceTree = "<group>";
 		};
+		70B80054072EA43D80FDAFE1 /* Notifications */ = {
+			isa = PBXGroup;
+			children = (
+				2FE3A5F44C8839F958AEA6CA /* InAppNotificationBannerView.swift */,
+				9AC5D114C03B0EC80DEF0415 /* NotificationSettingsSheetView.swift */,
+				DF3D6111A2F528D2A8A1A753 /* NotificationsSheetView.swift */,
+				28432E786B31EAEE575F9D94 /* PushNotificationBridge.swift */,
+			);
+			path = Notifications;
+			sourceTree = "<group>";
+		};
 		87CD55760544B0FFA95CB3EA /* Bookmarks */ = {
 			isa = PBXGroup;
 			children = (
@@ -252,6 +271,7 @@
 			children = (
 				87CD55760544B0FFA95CB3EA /* Bookmarks */,
 				15AD176CABEB01E71DE5D156 /* Chat */,
+				70B80054072EA43D80FDAFE1 /* Notifications */,
 				153AE0444632E373275AC6EE /* Settings */,
 				6E381866CA9BE984EFAE67F4 /* Sidebar */,
 				A22EC1CB0785F9EE091CEB91 /* Theme */,
@@ -460,6 +480,7 @@
 				9FBD319E4B50DF02C93B7252 /* ChatMessageRow.swift in Sources */,
 				1F4764E4448FCA7286F2C34D /* ChatScreenView.swift in Sources */,
 				E098F5CF0A13EDDA9AF3A242 /* ChatViewModel.swift in Sources */,
+				23051F15E9D3B14A25A00A5A /* InAppNotificationBannerView.swift in Sources */,
 				3216A7C1ACE3249F662BF1BF /* InlineErrorBanner.swift in Sources */,
 				F7B5C93CB57259703E258AF2 /* KorgiApp.swift in Sources */,
 				47F3C8B1E44772F10691DBEB /* KorgiTheme.swift in Sources */,
@@ -468,8 +489,11 @@
 				FC4E40F4156191DA281BCEEE /* MarkdownMessageView.swift in Sources */,
 				DD35E1E143592CE3E07AA5BE /* MessageAttachmentsView.swift in Sources */,
 				440D9A13BCE2AD7A32323DF9 /* ModelPickerOverlay.swift in Sources */,
+				AD86A213B0ADFF3131916169 /* NotificationSettingsSheetView.swift in Sources */,
+				9DE78E6B0E25EF809344807E /* NotificationsSheetView.swift in Sources */,
 				E4A4F9204D20BBB7D264DC52 /* OfflineBannerView.swift in Sources */,
 				8EC45F5C554626FBC96B61F9 /* PendingAttachment.swift in Sources */,
+				AE235C3843BEAB7358AAF58A /* PushNotificationBridge.swift in Sources */,
 				D9FB6AF0A60BD92567F4D418 /* RootView.swift in Sources */,
 				856ECAD8D7B536ABDE3731AF /* ServerOnboardingView.swift in Sources */,
 				29316FB05936AFE90BC513C8 /* SettingsSheetView.swift in Sources */,

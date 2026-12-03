@@ -5,7 +5,8 @@ import SwiftUI
 /// - iPad (`regular`): persistent `NavigationSplitView` sidebar + chat detail.
 /// - iPhone (`compact`): Grok-style full-height sliding drawer opened via navigation bar button
 ///   or left-edge swipe, dimming the active chat and closing on tap-outside or swipe-back.
-/// Also hosts the floating frosted-glass `ModelPickerOverlay` and bottom `SettingsSheetView` drawer.
+/// Also hosts the floating frosted-glass `ModelPickerOverlay`, `NotificationsSheetView`,
+/// `InAppNotificationBannerView`, and bottom `SettingsSheetView` drawer.
 private enum HomeDestination: Equatable {
     case chat
     case bookmarks
@@ -22,6 +23,7 @@ struct AuthenticatedHomeView: View {
     @State private var isDrawerOpen: Bool = false
     @State private var drawerDragOffset: CGFloat = 0
     @State private var isModelPickerPresented: Bool = false
+    @State private var isNotificationsPresented: Bool = false
     @State private var isSettingsPresented: Bool = false
     @State private var comingSoonAlert: (title: String, message: String)?
 
@@ -33,7 +35,7 @@ struct AuthenticatedHomeView: View {
     }
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .top) {
             Group {
                 if horizontalSizeClass == .regular {
                     NavigationSplitView {
@@ -46,6 +48,22 @@ struct AuthenticatedHomeView: View {
                 } else {
                     iphoneDrawerShell
                 }
+            }
+
+            if let bannerNotification = controller.inAppNotificationBanner {
+                InAppNotificationBannerView(
+                    notification: bannerNotification,
+                    onTap: {
+                        controller.dismissInAppNotificationBanner()
+                        openNotification(bannerNotification)
+                    },
+                    onDismiss: {
+                        controller.dismissInAppNotificationBanner()
+                    }
+                )
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .zIndex(40)
             }
 
             if isModelPickerPresented {
@@ -70,18 +88,48 @@ struct AuthenticatedHomeView: View {
             }
         }
         .animation(.spring(duration: 0.24, bounce: 0.12), value: isModelPickerPresented)
+        .animation(.spring(duration: 0.28, bounce: 0.12), value: controller.inAppNotificationBanner?.id)
+        .sheet(isPresented: $isNotificationsPresented) {
+            NotificationsSheetView(controller: controller) { notification in
+                openNotification(notification)
+            }
+        }
         .sheet(isPresented: $isSettingsPresented) {
-            SettingsSheetView(controller: controller, session: session)
+            SettingsSheetView(
+                controller: controller,
+                session: session,
+                onOpenNotifications: {
+                    isNotificationsPresented = true
+                }
+            )
         }
         .task(id: session.serverURL) {
             bookmarksViewModel.reset()
+            syncActiveChatId()
             await controller.bootstrapAuthenticatedSession(for: session.serverURL)
+            consumePendingPushIfPresent()
+        }
+        .onChange(of: controller.pendingPushRoute) { _, _ in
+            consumePendingPushIfPresent()
+        }
+        .onChange(of: controller.cachedBots) { _, bots in
+            activeChatViewModel.syncActiveBot(from: bots)
         }
         .onChange(of: controller.lastBookmarkChangedSignal) { _, signal in
             guard let signal else { return }
             Task { await bookmarksViewModel.applyBookmarkChange(signal) }
         }
+        .onChange(of: activeDestination) { _, _ in
+            syncActiveChatId()
+        }
+        .onChange(of: activeChatViewModel.chatId) { _, _ in
+            syncActiveChatId()
+        }
+        .onChange(of: activeChatViewModel.isExistingChat) { _, _ in
+            syncActiveChatId()
+        }
         .onDisappear {
+            controller.activeChatId = nil
             controller.stopRealtimeEvents()
         }
         .alert(
@@ -185,15 +233,22 @@ struct AuthenticatedHomeView: View {
                 bookmarksViewModel.cancelPendingNavigation()
                 activeChatViewModel.resetForNewChat(bot: bot)
                 activeDestination = .chat
+                syncActiveChatId()
                 setDrawer(open: false)
             },
             onDeletedActiveChat: { _ in
                 activeChatViewModel.resetForNewChat()
+                syncActiveChatId()
             },
             onOpenBookmarks: {
                 activeChatViewModel.disconnectStream()
                 activeDestination = .bookmarks
+                syncActiveChatId()
                 setDrawer(open: false)
+            },
+            onOpenNotifications: {
+                setDrawer(open: false)
+                isNotificationsPresented = true
             },
             onOpenSettings: {
                 setDrawer(open: false)
@@ -221,6 +276,7 @@ struct AuthenticatedHomeView: View {
             viewModel: bookmarksViewModel,
             showDrawerButton: showDrawerButton,
             onOpenDrawer: { setDrawer(open: true) },
+            onOpenNotifications: { isNotificationsPresented = true },
             onOpenSourceChat: { detail in
                 openSourceChat(detail)
             }
@@ -233,6 +289,7 @@ struct AuthenticatedHomeView: View {
             viewModel: activeChatViewModel,
             showDrawerButton: showDrawerButton,
             onOpenDrawer: { setDrawer(open: true) },
+            onOpenNotifications: { isNotificationsPresented = true },
             onCreateBotTapped: {
                 comingSoonAlert = (
                     NSLocalizedString("chat.bots.coming_soon_title", comment: ""),
@@ -247,7 +304,9 @@ struct AuthenticatedHomeView: View {
         )
     }
 
-    private func selectChat(_ chat: ChatListItem) {
+    // MARK: - Navigation & Deep-Link Routing
+
+    private func selectChat(_ chat: ChatListItem, scrollTarget: ChatScrollTarget? = nil) {
         bookmarksViewModel.cancelPendingNavigation()
         activeChatViewModel.disconnectStream()
         let bot = chat.botId.flatMap { botId in
@@ -259,10 +318,98 @@ struct AuthenticatedHomeView: View {
             initialTitle: chat.title,
             initialModelId: chat.modelId,
             isIncognito: chat.isIncognito,
-            bot: bot
+            bot: bot,
+            initialGoalStatus: controller.effectiveGoalStatus(for: chat),
+            initialScrollTarget: scrollTarget
         )
+        if let scrollTarget {
+            activeChatViewModel.applyScrollTarget(scrollTarget)
+        }
         activeDestination = .chat
+        syncActiveChatId()
         setDrawer(open: false)
+    }
+
+    private func openChatById(
+        _ chatId: String,
+        scrollTarget: ChatScrollTarget? = nil
+    ) {
+        bookmarksViewModel.cancelPendingNavigation()
+        isNotificationsPresented = false
+        isSettingsPresented = false
+        isModelPickerPresented = false
+
+        if activeDestination == .chat,
+           activeChatViewModel.isExistingChat,
+           activeChatViewModel.chatId == chatId
+        {
+            if let scrollTarget {
+                activeChatViewModel.applyScrollTarget(scrollTarget)
+            }
+            Task {
+                await controller.markNotificationsRead(forChatId: chatId)
+                await activeChatViewModel.handleForegroundResume()
+            }
+            setDrawer(open: false)
+            return
+        }
+
+        if let existing = controller.cachedChatList.allItems.first(where: { $0.id == chatId }) {
+            selectChat(existing, scrollTarget: scrollTarget)
+            return
+        }
+
+        activeChatViewModel.disconnectStream()
+        let goalStatus: String? = if case .goalBanner(_, let status) = scrollTarget { status } else { nil }
+        let goalId: String? = if case .goalBanner(let id, _) = scrollTarget { id } else { nil }
+        activeChatViewModel = ChatViewModel(
+            controller: controller,
+            chatId: chatId,
+            initialTitle: nil,
+            initialModelId: nil,
+            isIncognito: false,
+            bot: nil,
+            initialGoalStatus: goalStatus,
+            initialGoalId: goalId,
+            initialScrollTarget: scrollTarget
+        )
+        if let scrollTarget {
+            activeChatViewModel.applyScrollTarget(scrollTarget)
+        }
+        activeDestination = .chat
+        syncActiveChatId()
+        setDrawer(open: false)
+    }
+
+    private func openNotification(_ notification: NotificationDTO) {
+        Task { await controller.markNotificationRead(notification) }
+        openChatById(notification.chatId)
+    }
+
+    private func consumePendingPushIfPresent() {
+        guard let payload = controller.consumePendingPushRoute() else { return }
+
+        switch payload.routeTarget {
+        case .chat(let chatId, let notificationId):
+            if let notificationId,
+               let match = controller.notifications.first(where: { $0.id == notificationId })
+            {
+                Task { await controller.markNotificationRead(match) }
+            }
+            openChatById(chatId)
+
+        case .chatGoalBanner(let chatId, let goalId, let goalStatus):
+            openChatById(
+                chatId,
+                scrollTarget: .goalBanner(goalId: goalId, status: goalStatus)
+            )
+
+        case .chatPendingRequest(let chatId, _, let requestId):
+            openChatById(
+                chatId,
+                scrollTarget: .pendingRequest(requestId: requestId)
+            )
+        }
     }
 
     private func openSourceChat(_ detail: ChatDetail) {
@@ -271,13 +418,26 @@ struct AuthenticatedHomeView: View {
         let bot = detail.botId.flatMap { botId in
             controller.cachedBots.first { $0.id == botId }
         }
+        let goalStatus = controller.cachedChatList.allItems
+            .first(where: { $0.id == detail.id })
+            .flatMap { controller.effectiveGoalStatus(for: $0) }
         activeChatViewModel = ChatViewModel(
             controller: controller,
             bot: bot,
-            initialDetail: detail
+            initialDetail: detail,
+            initialGoalStatus: goalStatus
         )
         activeDestination = .chat
+        syncActiveChatId()
         setDrawer(open: false)
+    }
+
+    private func syncActiveChatId() {
+        if activeDestination == .chat && activeChatViewModel.isExistingChat {
+            controller.activeChatId = activeChatViewModel.chatId
+        } else {
+            controller.activeChatId = nil
+        }
     }
 
     private func setDrawer(open: Bool) {

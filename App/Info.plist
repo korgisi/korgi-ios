@@ -40,6 +40,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>KorgiAPSEnvironment</key>
+	<string>$(APS_ENVIRONMENT)</string>
 	<key>KorgiAppGroup</key>
 	<string>$(KORGI_APP_GROUP)</string>
 	<key>KorgiDebugDefaultServerURL</key>

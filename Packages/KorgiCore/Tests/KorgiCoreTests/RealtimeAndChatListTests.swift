@@ -1,5 +1,6 @@
 import Foundation
 import KorgiCore
+import os
 import Testing
 
 @Suite("Realtime Events & Chat List Filtering Tests")
@@ -12,8 +13,20 @@ struct RealtimeAndChatListTests {
         let botFrame = SSEFrame(event: "bot.updated", data: #"{"botId":"b-7"}"#)
         #expect(RealtimeEvent.decode(from: botFrame) == .botUpdated(botId: "b-7"))
 
-        let goalFrame = SSEFrame(event: "goal.updated", data: #"{"chatId":"c-1","goalId":"g-2"}"#)
-        #expect(RealtimeEvent.decode(from: goalFrame) == .goalUpdated(chatId: "c-1", goalId: "g-2"))
+        let goalFrame = SSEFrame(
+            event: "goal.updated",
+            data: #"{"chatId":"c-1","goalId":"g-2","status":"completed"}"#
+        )
+        #expect(
+            RealtimeEvent.decode(from: goalFrame)
+                == .goalUpdated(chatId: "c-1", goalId: "g-2", status: "completed")
+        )
+
+        let goalWithoutStatusFrame = SSEFrame(event: "goal.updated", data: #"{"chatId":"c-1","goalId":"g-2"}"#)
+        #expect(
+            RealtimeEvent.decode(from: goalWithoutStatusFrame)
+                == .goalUpdated(chatId: "c-1", goalId: "g-2", status: nil)
+        )
 
         let runFrame = SSEFrame(
             event: "run.status",
@@ -33,6 +46,7 @@ struct RealtimeAndChatListTests {
         if case .notificationCreated(let notif) = RealtimeEvent.decode(from: notifFrame) {
             #expect(notif?.id == "n-1")
             #expect(notif?.title == "Done")
+            #expect(notif?.isUnread == true)
         } else {
             Issue.record("Expected notificationCreated")
         }
@@ -44,6 +58,132 @@ struct RealtimeAndChatListTests {
         } else {
             Issue.record("Expected unknown event")
         }
+    }
+
+    @Test("SSEByteParser ignores : keepalive comments on /api/v1/events and decodes subsequent events")
+    func realtimeKeepaliveIgnored() {
+        var parser = SSEByteParser()
+        let wire = """
+        : keepalive
+
+        : keepalive
+
+        event: chat.updated
+        data: {"chatId":"c-42"}
+
+        : keepalive
+
+        event: goal.updated
+        data: {"goalId":"g-1","chatId":"c-42","status":"paused"}
+
+        """
+        let frames = parser.feed(Data(wire.utf8)) + parser.finish()
+        let events = frames.compactMap(RealtimeEvent.decode(from:))
+        #expect(events == [
+            .chatUpdated(chatId: "c-42"),
+            .goalUpdated(chatId: "c-42", goalId: "g-1", status: "paused"),
+        ])
+    }
+
+    @Test("RealtimeBackoffPolicy doubles from 1s to 30s cap and resets after success")
+    func backoffExponentialSchedule() {
+        var policy = RealtimeBackoffPolicy(initialDelaySeconds: 1.0, maxDelaySeconds: 30.0, multiplier: 2.0)
+        let delays = (0..<7).map { _ in policy.nextDelay() }
+        #expect(delays == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0])
+
+        policy.reset()
+        #expect(policy.nextDelay() == 1.0)
+        #expect(policy.nextDelay() == 2.0)
+    }
+
+    @Test("RealtimeEventLoop reconnects with exponential backoff and triggers full reconciliation on reconnect")
+    func realtimeLoopReconnectsAndReconciles() async {
+        final class LoopProbe: Sendable {
+            let attempt = OSAllocatedUnfairLock<Int>(initialState: 0)
+            let recordedDelays = OSAllocatedUnfairLock<[Double]>(initialState: [])
+            let recordedEvents = OSAllocatedUnfairLock<[RealtimeEvent]>(initialState: [])
+            let reconnectCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+        }
+
+        let probe = LoopProbe()
+        let loop = RealtimeEventLoop(
+            backoff: RealtimeBackoffPolicy(initialDelaySeconds: 1.0, maxDelaySeconds: 30.0, multiplier: 2.0),
+            sleep: { seconds in
+                probe.recordedDelays.withLock { $0.append(seconds) }
+            }
+        )
+
+        let task = Task {
+            await loop.run(
+                connect: {
+                    let current = probe.attempt.withLock { count -> Int in
+                        count += 1
+                        return count
+                    }
+                    switch current {
+                    case 1:
+                        return AsyncThrowingStream { continuation in
+                            continuation.yield(.chatUpdated(chatId: "c-1"))
+                            continuation.finish(throwing: URLError(.networkConnectionLost))
+                        }
+                    case 2:
+                        throw KorgiAPIError.transport(.notConnectedToInternet, description: "offline")
+                    case 3:
+                        return AsyncThrowingStream { continuation in
+                            continuation.yield(.goalUpdated(chatId: "c-1", goalId: "g-1", status: "completed"))
+                            continuation.finish()
+                        }
+                    default:
+                        throw KorgiAPIError.unauthorized(ErrorBody(code: .unauthorized, message: "expired"))
+                    }
+                },
+                onEvent: { event in
+                    probe.recordedEvents.withLock { $0.append(event) }
+                },
+                onReconnect: {
+                    probe.reconnectCount.withLock { $0 += 1 }
+                }
+            )
+        }
+
+        await task.value
+
+        #expect(probe.recordedEvents.withLock { $0 } == [
+            .chatUpdated(chatId: "c-1"),
+            .goalUpdated(chatId: "c-1", goalId: "g-1", status: "completed"),
+        ])
+        // After attempt 1 fails: 1s. After attempt 2 fails: 2s. Attempt 3 succeeds (resets backoff),
+        // then closes EOF -> 1s before attempt 4 which returns 401 and stops immediately.
+        #expect(probe.recordedDelays.withLock { $0 } == [1.0, 2.0, 1.0])
+        // Reconcile fired once on attempt 3 (reconnecting after drops on attempts 1 & 2).
+        #expect(probe.reconnectCount.withLock { $0 } == 1)
+    }
+
+    @Test("RealtimeEventLoop stops immediately on 426 app_outdated without backoff retry")
+    func realtimeLoopStopsOnAppOutdated() async {
+        final class Counter: Sendable {
+            let sleeps = OSAllocatedUnfairLock<Int>(initialState: 0)
+            let attempts = OSAllocatedUnfairLock<Int>(initialState: 0)
+        }
+        let counter = Counter()
+        let loop = RealtimeEventLoop(
+            sleep: { _ in counter.sleeps.withLock { $0 += 1 } }
+        )
+
+        await loop.run(
+            connect: {
+                counter.attempts.withLock { $0 += 1 }
+                throw KorgiAPIError.appOutdated(
+                    minVersion: "2.0.0",
+                    body: ErrorBody(code: .appOutdated, message: "Update required")
+                )
+            },
+            onEvent: { _ in },
+            onReconnect: {}
+        )
+
+        #expect(counter.attempts.withLock { $0 } == 1)
+        #expect(counter.sleeps.withLock { $0 } == 0)
     }
 
     @Test("ChatList filters by search query, botId, and excludes incognito chats")
@@ -93,5 +233,11 @@ struct RealtimeAndChatListTests {
         #expect(list.filtered(query: "arch").today.isEmpty)
         #expect(list.filtered(query: "", botId: "bot-arch").allItems.map(\.id) == ["c1"])
         #expect(list.filtered(query: "", regularOnly: true).allItems.map(\.id) == ["c2"])
+
+        let updated = list.updatingItem(id: "c2") {
+            $0.updating(unreadNotificationCount: 0, activeGoalStatus: .some("active"))
+        }
+        #expect(updated.today.first?.unreadNotificationCount == 0)
+        #expect(updated.today.first?.activeGoalStatus == "active")
     }
 }

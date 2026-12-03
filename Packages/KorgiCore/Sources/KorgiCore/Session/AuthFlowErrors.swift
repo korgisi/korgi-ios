@@ -42,6 +42,7 @@ public struct CachedBootstrapSnapshot: Equatable, Sendable {
 }
 
 public struct SessionBootstrapSnapshot: Equatable, Sendable {
+    public let serverInfo: ServerInfo?
     public let me: Me?
     public let chats: ChatList?
     public let bots: [BotSummary]?
@@ -49,12 +50,14 @@ public struct SessionBootstrapSnapshot: Equatable, Sendable {
     public let isOffline: Bool
 
     public init(
+        serverInfo: ServerInfo? = nil,
         me: Me? = nil,
         chats: ChatList? = nil,
         bots: [BotSummary]? = nil,
         models: ModelList? = nil,
         isOffline: Bool = false
     ) {
+        self.serverInfo = serverInfo
         self.me = me
         self.chats = chats
         self.bots = bots
