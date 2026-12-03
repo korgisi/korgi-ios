@@ -144,6 +144,10 @@
 "chat.model.badge_bot" = "БОТ";
 "chat.model.price_free" = "Бесплатно";
 "chat.model.no_results" = "Модели не найдены";
+"chat.bookmark.add" = "В закладки";
+"chat.bookmark.added" = "Добавлено в закладки";
+"chat.bookmark.error.unavailable" = "Это сообщение нельзя добавить в закладки.";
+"chat.bookmark.error.failed" = "Не удалось обновить закладку.";
 
 /* Sidebar & chat management */
 "sidebar.collapse" = "Закрыть меню";
@@ -173,8 +177,23 @@
 "sidebar.error.delete" = "Не удалось удалить чат.";
 "sidebar.error.delete_active_run" = "Остановите активный запуск в этом чате перед удалением.";
 "sidebar.coming_soon.artifacts" = "Просмотр версий страниц и артефактов появится скоро.";
-"sidebar.coming_soon.bookmarks" = "Экран закладок появится скоро.";
 "sidebar.coming_soon.notifications" = "Лента уведомлений появится скоро.";
+
+/* Bookmarks screen */
+"bookmarks.title" = "Закладки";
+"bookmarks.empty.title" = "Закладок пока нет";
+"bookmarks.empty.subtitle" = "Добавляйте ответы ассистента в закладки в любом обычном чате — они останутся здесь, даже если удалить чат.";
+"bookmarks.loading" = "Загрузка закладок";
+"bookmarks.open_source_chat" = "Открыть исходный чат";
+"bookmarks.source_deleted" = "Исходный чат удалён";
+"bookmarks.action.remove" = "Удалить из закладок";
+"bookmarks.action.open_chat" = "Открыть исходный чат";
+"bookmarks.toast.removed" = "Закладка удалена";
+"bookmarks.toast.chat_deleted" = "Исходный чат был удалён";
+"bookmarks.toast.chat_offline" = "Нет подключения. Не удалось открыть исходный чат.";
+"bookmarks.toast.chat_error" = "Не удалось открыть исходный чат.";
+"bookmarks.error.load" = "Не удалось загрузить закладки. Потяните для повтора.";
+"bookmarks.error.remove" = "Не удалось удалить закладку. Попробуйте снова.";
 
 /* Settings bottom drawer */
 "settings.title" = "Настройки";

@@ -6,12 +6,19 @@ import SwiftUI
 /// - iPhone (`compact`): Grok-style full-height sliding drawer opened via navigation bar button
 ///   or left-edge swipe, dimming the active chat and closing on tap-outside or swipe-back.
 /// Also hosts the floating frosted-glass `ModelPickerOverlay` and bottom `SettingsSheetView` drawer.
+private enum HomeDestination: Equatable {
+    case chat
+    case bookmarks
+}
+
 struct AuthenticatedHomeView: View {
     @Bindable var controller: AppSessionController
     let session: ActiveServerSession
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var activeDestination: HomeDestination = .chat
     @State private var activeChatViewModel: ChatViewModel
+    @State private var bookmarksViewModel: BookmarksViewModel
     @State private var isDrawerOpen: Bool = false
     @State private var drawerDragOffset: CGFloat = 0
     @State private var isModelPickerPresented: Bool = false
@@ -22,6 +29,7 @@ struct AuthenticatedHomeView: View {
         self.controller = controller
         self.session = session
         self._activeChatViewModel = State(initialValue: ChatViewModel(controller: controller))
+        self._bookmarksViewModel = State(initialValue: BookmarksViewModel(controller: controller))
     }
 
     var body: some View {
@@ -32,7 +40,7 @@ struct AuthenticatedHomeView: View {
                         sidebarView(showCollapse: false)
                     } detail: {
                         NavigationStack {
-                            chatView(showDrawerButton: false)
+                            detailView(showDrawerButton: false)
                         }
                     }
                 } else {
@@ -66,7 +74,12 @@ struct AuthenticatedHomeView: View {
             SettingsSheetView(controller: controller, session: session)
         }
         .task(id: session.serverURL) {
+            bookmarksViewModel.reset()
             await controller.bootstrapAuthenticatedSession(for: session.serverURL)
+        }
+        .onChange(of: controller.lastBookmarkChangedSignal) { _, signal in
+            guard let signal else { return }
+            Task { await bookmarksViewModel.applyBookmarkChange(signal) }
         }
         .onDisappear {
             controller.stopRealtimeEvents()
@@ -100,7 +113,7 @@ struct AuthenticatedHomeView: View {
 
             ZStack(alignment: .leading) {
                 NavigationStack {
-                    chatView(showDrawerButton: true)
+                    detailView(showDrawerButton: true)
                 }
                 .allowsHitTesting(!isDrawerOpen)
 
@@ -161,18 +174,26 @@ struct AuthenticatedHomeView: View {
         SidebarView(
             controller: controller,
             session: session,
-            selectedChatId: activeChatViewModel.isExistingChat ? activeChatViewModel.chatId : nil,
+            selectedChatId: activeDestination == .chat && activeChatViewModel.isExistingChat ? activeChatViewModel.chatId : nil,
+            isBookmarksSelected: activeDestination == .bookmarks,
             showCollapseButton: showCollapse,
             onCollapse: { setDrawer(open: false) },
             onSelectChat: { chat in
                 selectChat(chat)
             },
             onStartNewChat: { bot in
+                bookmarksViewModel.cancelPendingNavigation()
                 activeChatViewModel.resetForNewChat(bot: bot)
+                activeDestination = .chat
                 setDrawer(open: false)
             },
             onDeletedActiveChat: { _ in
                 activeChatViewModel.resetForNewChat()
+            },
+            onOpenBookmarks: {
+                activeChatViewModel.disconnectStream()
+                activeDestination = .bookmarks
+                setDrawer(open: false)
             },
             onOpenSettings: {
                 setDrawer(open: false)
@@ -180,6 +201,28 @@ struct AuthenticatedHomeView: View {
             },
             onOpenComingSoon: { title, message in
                 comingSoonAlert = (title, message)
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func detailView(showDrawerButton: Bool) -> some View {
+        switch activeDestination {
+        case .chat:
+            chatView(showDrawerButton: showDrawerButton)
+        case .bookmarks:
+            bookmarksView(showDrawerButton: showDrawerButton)
+        }
+    }
+
+    private func bookmarksView(showDrawerButton: Bool) -> some View {
+        BookmarksView(
+            controller: controller,
+            viewModel: bookmarksViewModel,
+            showDrawerButton: showDrawerButton,
+            onOpenDrawer: { setDrawer(open: true) },
+            onOpenSourceChat: { detail in
+                openSourceChat(detail)
             }
         )
     }
@@ -205,6 +248,7 @@ struct AuthenticatedHomeView: View {
     }
 
     private func selectChat(_ chat: ChatListItem) {
+        bookmarksViewModel.cancelPendingNavigation()
         activeChatViewModel.disconnectStream()
         let bot = chat.botId.flatMap { botId in
             controller.cachedBots.first { $0.id == botId }
@@ -217,6 +261,22 @@ struct AuthenticatedHomeView: View {
             isIncognito: chat.isIncognito,
             bot: bot
         )
+        activeDestination = .chat
+        setDrawer(open: false)
+    }
+
+    private func openSourceChat(_ detail: ChatDetail) {
+        bookmarksViewModel.cancelPendingNavigation()
+        activeChatViewModel.disconnectStream()
+        let bot = detail.botId.flatMap { botId in
+            controller.cachedBots.first { $0.id == botId }
+        }
+        activeChatViewModel = ChatViewModel(
+            controller: controller,
+            bot: bot,
+            initialDetail: detail
+        )
+        activeDestination = .chat
         setDrawer(open: false)
     }
 

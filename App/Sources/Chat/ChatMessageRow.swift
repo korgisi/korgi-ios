@@ -7,6 +7,11 @@ struct StoredMessageRow: View {
     let message: ChatMessage
     let transferManager: AttachmentTransferManager
     let attachmentActions: AttachmentActions
+    var isIncognito: Bool = false
+    var showAssistantActions: Bool = false
+    var isOffline: Bool = false
+    var onCopyMessage: ((ChatMessage) -> Void)? = nil
+    var onToggleBookmark: ((ChatMessage) -> Void)? = nil
 
     var body: some View {
         switch message.role {
@@ -112,8 +117,69 @@ struct StoredMessageRow: View {
             if let stopReason = stopReasonFooterText {
                 StopReasonFooterView(reason: stopReason)
             }
+
+            if showAssistantActions && message.role == .assistant {
+                assistantActionBar
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(
+            AssistantMessageContextMenuModifier(
+                enabled: showAssistantActions && message.role == .assistant,
+                canCopy: !combinedText.isEmpty && onCopyMessage != nil,
+                canBookmark: message.canBookmark(inIncognitoChat: isIncognito) && onToggleBookmark != nil && !isOffline,
+                isBookmarked: message.isBookmarked,
+                onCopy: { onCopyMessage?(message) },
+                onToggleBookmark: { onToggleBookmark?(message) }
+            )
+        )
+    }
+
+    @ViewBuilder
+    private var assistantActionBar: some View {
+        let canCopy = !combinedText.isEmpty && onCopyMessage != nil
+        let canBookmark = message.canBookmark(inIncognitoChat: isIncognito) && onToggleBookmark != nil
+
+        if canCopy || canBookmark {
+            HStack(spacing: 14) {
+                if canCopy {
+                    Button {
+                        onCopyMessage?(message)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(KorgiTheme.textMuted)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(NSLocalizedString("chat.code.copy", comment: ""))
+                }
+
+                if canBookmark {
+                    Button {
+                        onToggleBookmark?(message)
+                    } label: {
+                        Image(systemName: message.isBookmarked ? "bookmark.fill" : "bookmark")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(message.isBookmarked ? KorgiTheme.primary : KorgiTheme.textMuted)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isOffline)
+                    .opacity(isOffline ? 0.45 : 1)
+                    .accessibilityLabel(
+                        message.isBookmarked
+                            ? NSLocalizedString("bookmarks.action.remove", comment: "")
+                            : NSLocalizedString("chat.bookmark.add", comment: "")
+                    )
+                }
+
+                Spacer()
+            }
+            .padding(.top, 2)
+        }
     }
 
     // MARK: - Helpers
@@ -383,6 +449,43 @@ enum ChatStopReasonFormatter {
             return NSLocalizedString("chat.stop_reason.doom_loop", comment: "")
         default:
             return nil
+        }
+    }
+}
+
+private struct AssistantMessageContextMenuModifier: ViewModifier {
+    let enabled: Bool
+    let canCopy: Bool
+    let canBookmark: Bool
+    let isBookmarked: Bool
+    let onCopy: () -> Void
+    let onToggleBookmark: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled && (canCopy || canBookmark) {
+            content.contextMenu {
+                if canCopy {
+                    Button(action: onCopy) {
+                        Label(
+                            NSLocalizedString("chat.code.copy", comment: ""),
+                            systemImage: "doc.on.doc"
+                        )
+                    }
+                }
+                if canBookmark {
+                    Button(action: onToggleBookmark) {
+                        Label(
+                            isBookmarked
+                                ? NSLocalizedString("bookmarks.action.remove", comment: "")
+                                : NSLocalizedString("chat.bookmark.add", comment: ""),
+                            systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
+                        )
+                    }
+                }
+            }
+        } else {
+            content
         }
     }
 }

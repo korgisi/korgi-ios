@@ -33,6 +33,7 @@ final class ChatViewModel {
     private(set) var isLoadingChat: Bool = false
     private(set) var isOffline: Bool = false
     private(set) var inlineError: String?
+    private(set) var toast: KorgiToast?
     private(set) var lastFailedPrompt: String?
     private var lastFailedFileParts: [MessagePart] = []
 
@@ -104,8 +105,12 @@ final class ChatViewModel {
     private let controller: AppSessionController
     private var streamTask: Task<Void, Never>?
     private var titlePollTask: Task<Void, Never>?
+    private var toastDismissTask: Task<Void, Never>?
     private var uploadTasks: [String: Task<Void, Never>] = [:]
     private var pendingModelOverride: String?
+    private var pendingBookmarkMessageIds: Set<String> = []
+    private var bookmarkMutationVersion: Int = 0
+    private var chatGeneration: Int = 0
 
     init(
         controller: AppSessionController,
@@ -113,15 +118,29 @@ final class ChatViewModel {
         initialTitle: String? = nil,
         initialModelId: String? = nil,
         isIncognito: Bool = false,
-        bot: BotSummary? = nil
+        bot: BotSummary? = nil,
+        initialDetail: ChatDetail? = nil
     ) {
         self.controller = controller
-        self.chatId = chatId ?? ClientIDGenerator.makeID()
-        self.isExistingChat = chatId != nil
-        self.title = initialTitle ?? Self.newChatPlaceholderTitle
-        self.selectedModelId = initialModelId
-        self.isIncognito = isIncognito
-        self.activeBot = bot
+        if let initialDetail {
+            self.chatId = initialDetail.id
+            self.isExistingChat = true
+            self.title = initialDetail.title
+            self.selectedModelId = initialDetail.modelId
+            self.isIncognito = initialDetail.isIncognito
+            self.activeBot = bot
+            self.storedMessages = initialDetail.messages
+            self.queuedMessages = initialDetail.queuedMessages
+            self.todos = initialDetail.todos
+            self.pendingRequests = initialDetail.pendingRequests
+        } else {
+            self.chatId = chatId ?? ClientIDGenerator.makeID()
+            self.isExistingChat = chatId != nil
+            self.title = initialTitle ?? Self.newChatPlaceholderTitle
+            self.selectedModelId = initialModelId
+            self.isIncognito = isIncognito
+            self.activeBot = bot
+        }
         self.isOffline = controller.isOffline
     }
 
@@ -152,6 +171,7 @@ final class ChatViewModel {
     func resetForNewChat(bot: BotSummary? = nil, isIncognito: Bool = false) {
         disconnectStream()
         titlePollTask?.cancel()
+        toastDismissTask?.cancel()
         cancelAllPendingUploads()
         chatId = ClientIDGenerator.makeID()
         isExistingChat = false
@@ -166,11 +186,106 @@ final class ChatViewModel {
         pendingRequests = []
         activeRunId = nil
         inlineError = nil
+        toast = nil
         lastFailedPrompt = nil
         lastFailedFileParts = []
         composerText = ""
         pendingAttachments = []
         attachmentError = nil
+        pendingBookmarkMessageIds = []
+        bookmarkMutationVersion += 1
+        chatGeneration += 1
+    }
+
+    // MARK: - Message Bookmarking & Toasts
+
+    func toggleBookmark(for message: ChatMessage) async {
+        guard message.canBookmark(inIncognitoChat: isIncognito) else { return }
+        guard !pendingBookmarkMessageIds.contains(message.id) else { return }
+        guard !isOffline else {
+            showToast(NSLocalizedString("offline.banner", comment: ""), systemImage: "wifi.slash")
+            return
+        }
+        guard let index = storedMessages.firstIndex(where: { $0.id == message.id }) else { return }
+
+        let startGeneration = chatGeneration
+        pendingBookmarkMessageIds.insert(message.id)
+        defer {
+            if chatGeneration == startGeneration {
+                pendingBookmarkMessageIds.remove(message.id)
+            }
+        }
+
+        let previousDate = storedMessages[index].bookmarkedAt
+        let isAdding = previousDate == nil
+        bookmarkMutationVersion += 1
+        storedMessages[index] = storedMessages[index].withBookmarkedAt(isAdding ? Date() : nil)
+
+        do {
+            if isAdding {
+                let response = try await controller.addBookmark(
+                    messageId: message.id,
+                    chatId: chatId,
+                    chatTitle: title
+                )
+                guard chatGeneration == startGeneration else { return }
+                bookmarkMutationVersion += 1
+                if let currentIndex = storedMessages.firstIndex(where: { $0.id == message.id }) {
+                    storedMessages[currentIndex] = storedMessages[currentIndex].withBookmarkedAt(response.bookmarkedAt)
+                }
+                showToast(
+                    NSLocalizedString("chat.bookmark.added", comment: ""),
+                    systemImage: "bookmark.fill"
+                )
+            } else {
+                try await controller.removeBookmark(messageId: message.id)
+                guard chatGeneration == startGeneration else { return }
+                bookmarkMutationVersion += 1
+                showToast(
+                    NSLocalizedString("bookmarks.toast.removed", comment: ""),
+                    systemImage: "bookmark.slash"
+                )
+            }
+        } catch let error {
+            guard chatGeneration == startGeneration else { return }
+            bookmarkMutationVersion += 1
+            if let currentIndex = storedMessages.firstIndex(where: { $0.id == message.id }) {
+                storedMessages[currentIndex] = storedMessages[currentIndex].withBookmarkedAt(previousDate)
+            }
+            if error.isOfflineError {
+                isOffline = true
+                showToast(NSLocalizedString("offline.banner", comment: ""), systemImage: "wifi.slash")
+            } else if error.errorCode == .notFound {
+                showToast(
+                    NSLocalizedString("chat.bookmark.error.unavailable", comment: ""),
+                    systemImage: "info.circle"
+                )
+            } else if error.errorCode != .unauthorized && error.errorCode != .appOutdated {
+                showToast(
+                    NSLocalizedString("chat.bookmark.error.failed", comment: ""),
+                    systemImage: "exclamationmark.triangle"
+                )
+            }
+        }
+    }
+
+    func applyBookmarkChange(_ signal: BookmarkChangedSignal) {
+        guard let index = storedMessages.firstIndex(where: { $0.id == signal.messageId }) else { return }
+        bookmarkMutationVersion += 1
+        storedMessages[index] = storedMessages[index].withBookmarkedAt(signal.bookmarkedAt)
+    }
+
+    func showToast(_ message: String, systemImage: String? = nil) {
+        toastDismissTask?.cancel()
+        let next = KorgiToast(message: message, systemImage: systemImage)
+        toast = next
+        toastDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.2))
+            guard let self, !Task.isCancelled else { return }
+            if self.toast?.id == next.id {
+                self.toast = nil
+            }
+        }
     }
 
     // MARK: - Attachments (Immediate Multipart Upload)
@@ -696,31 +811,47 @@ final class ChatViewModel {
     }
 
     private func fetchStoredChat(keepStreamingErrorOnFailure: Bool) async {
-        do {
-            let detail = try await controller.apiClient.getChat(id: chatId)
-            isOffline = false
-            isExistingChat = true
-            title = detail.title
-            isIncognito = detail.isIncognito
-            if pendingModelOverride == nil {
-                selectedModelId = detail.modelId
-            }
-            storedMessages = detail.messages
-            queuedMessages = detail.queuedMessages
-            todos = detail.todos
-            pendingRequests = detail.pendingRequests
-            if !keepStreamingErrorOnFailure {
-                streamingTurn = nil
-            } else if storedMessages.last?.role == .assistant {
-                streamingTurn = nil
-            }
-            if let serverURL = controller.activeSession?.serverURL, !detail.isIncognito {
-                _ = try? await controller.offlineCache.saveChatDetail(detail, for: serverURL)
-            }
-        } catch let error {
-            if error.isOfflineError {
-                isOffline = true
-                await loadFromCacheIfAllowed()
+        for attempt in 0..<2 {
+            let requestedChatId = chatId
+            let startBookmarkVersion = bookmarkMutationVersion
+            do {
+                let detail = try await controller.apiClient.getChat(id: requestedChatId)
+                guard chatId == requestedChatId else { return }
+                if bookmarkMutationVersion != startBookmarkVersion || !pendingBookmarkMessageIds.isEmpty {
+                    // Discard stale fetch so an older snapshot cannot restore removed bookmarks
+                    // or write stale bookmark state into offline cache.
+                    if streamingTurn != nil && attempt == 0 && pendingBookmarkMessageIds.isEmpty {
+                        continue
+                    }
+                    return
+                }
+
+                isOffline = false
+                isExistingChat = true
+                title = detail.title
+                isIncognito = detail.isIncognito
+                if pendingModelOverride == nil {
+                    selectedModelId = detail.modelId
+                }
+                storedMessages = detail.messages
+                queuedMessages = detail.queuedMessages
+                todos = detail.todos
+                pendingRequests = detail.pendingRequests
+                if !keepStreamingErrorOnFailure {
+                    streamingTurn = nil
+                } else if storedMessages.last?.role == .assistant {
+                    streamingTurn = nil
+                }
+                if let serverURL = controller.activeSession?.serverURL, !detail.isIncognito {
+                    _ = try? await controller.offlineCache.saveChatDetail(detail, for: serverURL)
+                }
+                return
+            } catch let error {
+                if error.isOfflineError {
+                    isOffline = true
+                    await loadFromCacheIfAllowed()
+                }
+                return
             }
         }
     }

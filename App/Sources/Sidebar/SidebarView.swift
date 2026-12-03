@@ -15,11 +15,13 @@ struct SidebarView: View {
     @Bindable var controller: AppSessionController
     let session: ActiveServerSession
     let selectedChatId: String?
+    let isBookmarksSelected: Bool
     let showCollapseButton: Bool
     let onCollapse: () -> Void
     let onSelectChat: (ChatListItem) -> Void
     let onStartNewChat: (BotSummary?) -> Void
     let onDeletedActiveChat: (String) -> Void
+    let onOpenBookmarks: () -> Void
     let onOpenSettings: () -> Void
     let onOpenComingSoon: (String, String) -> Void
 
@@ -56,7 +58,7 @@ struct SidebarView: View {
                 quickNavSection
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+                    .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 8, trailing: 12))
 
                 if !controller.cachedBots.isEmpty {
                     botFilterSection
@@ -117,26 +119,6 @@ struct SidebarView: View {
                     }
                 }
             }
-        }
-        .confirmationDialog(
-            NSLocalizedString("sidebar.delete.title", comment: ""),
-            isPresented: Binding(
-                get: { chatToDelete != nil },
-                set: { if !$0 { chatToDelete = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(NSLocalizedString("sidebar.delete.confirm", comment: ""), role: .destructive) {
-                if let chat = chatToDelete {
-                    chatToDelete = nil
-                    performDelete(chat)
-                }
-            }
-            Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {
-                chatToDelete = nil
-            }
-        } message: {
-            Text(NSLocalizedString("sidebar.delete.message", comment: ""))
         }
         .alert(
             NSLocalizedString("sidebar.error.title", comment: ""),
@@ -250,13 +232,11 @@ struct SidebarView: View {
             }
 
             quickNavRow(
-                icon: "bookmark",
-                title: NSLocalizedString("sidebar.nav.bookmarks", comment: "")
+                icon: isBookmarksSelected ? "bookmark.fill" : "bookmark",
+                title: NSLocalizedString("sidebar.nav.bookmarks", comment: ""),
+                isSelected: isBookmarksSelected
             ) {
-                onOpenComingSoon(
-                    NSLocalizedString("sidebar.nav.bookmarks", comment: ""),
-                    NSLocalizedString("sidebar.coming_soon.bookmarks", comment: "")
-                )
+                onOpenBookmarks()
             }
 
             quickNavRow(
@@ -283,17 +263,18 @@ struct SidebarView: View {
         title: String,
         badgeCount: Int = 0,
         badgeStyle: NavBadgeStyle = .accent,
+        isSelected: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(KorgiTheme.textSecondary)
+                    .foregroundStyle(isSelected ? KorgiTheme.primary : KorgiTheme.textSecondary)
                     .frame(width: 22)
 
                 Text(title)
-                    .font(.body.weight(.medium))
+                    .font(.body.weight(isSelected ? .semibold : .medium))
                     .foregroundStyle(KorgiTheme.textPrimary)
 
                 Spacer()
@@ -310,7 +291,12 @@ struct SidebarView: View {
                         )
                 }
             }
+            .padding(.horizontal, 10)
             .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(isSelected ? KorgiTheme.surfaceSubtle : Color.clear)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -435,15 +421,18 @@ struct SidebarView: View {
                             .tint(KorgiTheme.primary)
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
+                            Button {
                                 triggerHaptic(.medium)
-                                chatToDelete = chat
+                                withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                                    chatToDelete = chat
+                                }
                             } label: {
                                 Label(
                                     NSLocalizedString("sidebar.action.delete", comment: ""),
                                     systemImage: "trash"
                                 )
                             }
+                            .tint(.red)
 
                             Button {
                                 triggerHaptic(.light)
@@ -483,7 +472,9 @@ struct SidebarView: View {
 
                             Button(role: .destructive) {
                                 triggerHaptic(.medium)
-                                chatToDelete = chat
+                                withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                                    chatToDelete = chat
+                                }
                             } label: {
                                 Label(
                                     NSLocalizedString("sidebar.action.delete", comment: ""),
@@ -504,75 +495,130 @@ struct SidebarView: View {
 
     private func chatRow(_ chat: ChatListItem) -> some View {
         let isSelected = chat.id == selectedChatId
+        let isConfirmingDelete = chatToDelete?.id == chat.id
         let bot = chat.botId.flatMap { botsById[$0] }
         let resolvedBotName = chat.botName ?? bot?.name
         let resolvedBotAvatar = chat.botAvatar ?? bot?.avatar
 
-        return Button {
-            onSelectChat(chat)
-        } label: {
-            HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        if chat.isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.caption2)
-                                .foregroundStyle(KorgiTheme.primary)
-                        }
-                        Text(chat.title)
-                            .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                            .foregroundStyle(KorgiTheme.textPrimary)
-                            .lineLimit(1)
-                    }
-
-                    HStack(spacing: 8) {
-                        Text(formattedTimestamp(chat.updatedAt))
-                            .font(.caption)
-                            .foregroundStyle(KorgiTheme.textMuted)
-
-                        if let resolvedBotName {
-                            HStack(spacing: 3) {
-                                if let resolvedBotAvatar {
-                                    Text(resolvedBotAvatar).font(.caption2)
-                                }
-                                Text(resolvedBotName)
-                                    .font(.caption2.weight(.medium))
+        return HStack(spacing: 8) {
+            Button {
+                onSelectChat(chat)
+            } label: {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            if chat.isPinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(KorgiTheme.primary)
                             }
-                            .foregroundStyle(KorgiTheme.textSecondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(KorgiTheme.surface.opacity(0.75), in: Capsule())
+                            Text(chat.title)
+                                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(KorgiTheme.textPrimary)
+                                .lineLimit(1)
                         }
 
-                        if let goalStatus = chat.activeGoalStatus, !goalStatus.isEmpty {
-                            Label(goalStatus, systemImage: "target")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(KorgiTheme.primary)
+                        HStack(spacing: 8) {
+                            Text(formattedTimestamp(chat.updatedAt))
+                                .font(.caption)
+                                .foregroundStyle(KorgiTheme.textMuted)
+
+                            if let resolvedBotName {
+                                HStack(spacing: 3) {
+                                    if let resolvedBotAvatar {
+                                        Text(resolvedBotAvatar).font(.caption2)
+                                    }
+                                    Text(resolvedBotName)
+                                        .font(.caption2.weight(.medium))
+                                }
+                                .foregroundStyle(KorgiTheme.textSecondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(KorgiTheme.surface.opacity(0.75), in: Capsule())
+                            }
+
+                            if let goalStatus = chat.activeGoalStatus, !goalStatus.isEmpty {
+                                Label(goalStatus, systemImage: "target")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(KorgiTheme.primary)
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if !isConfirmingDelete {
+                        if chat.waitingRunId != nil {
+                            Image(systemName: "hand.raised.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        } else if chat.unreadNotificationCount > 0 {
+                            Circle()
+                                .fill(KorgiTheme.primary)
+                                .frame(width: 8, height: 8)
                         }
                     }
                 }
-
-                Spacer(minLength: 4)
-
-                if chat.waitingRunId != nil {
-                    Image(systemName: "hand.raised.fill")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                } else if chat.unreadNotificationCount > 0 {
-                    Circle()
-                        .fill(KorgiTheme.primary)
-                        .frame(width: 8, height: 8)
-                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(isSelected || isConfirmingDelete ? KorgiTheme.surfaceSubtle : Color.clear)
+                )
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(isSelected ? KorgiTheme.surfaceSubtle : Color.clear)
-            )
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+
+            if isConfirmingDelete {
+                HStack(spacing: 6) {
+                    Image(systemName: "pencil")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(KorgiTheme.textSecondary, in: Circle())
+
+                    Image(systemName: "trash")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(Color.red, in: Circle())
+                }
+                .accessibilityHidden(true)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
         }
-        .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            Color.clear
+                .frame(width: 40, height: 40)
+                .allowsHitTesting(false)
+                .confirmationDialog(
+                    NSLocalizedString("sidebar.delete.title", comment: ""),
+                    isPresented: Binding(
+                        get: { chatToDelete?.id == chat.id },
+                        set: { isPresented in
+                            if !isPresented, chatToDelete?.id == chat.id {
+                                withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                                    chatToDelete = nil
+                                }
+                            }
+                        }
+                    ),
+                    titleVisibility: .visible
+                ) {
+                    Button(NSLocalizedString("sidebar.delete.confirm", comment: ""), role: .destructive) {
+                        chatToDelete = nil
+                        performDelete(chat)
+                    }
+                    Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {
+                        withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                            chatToDelete = nil
+                        }
+                    }
+                } message: {
+                    Text(NSLocalizedString("sidebar.delete.message", comment: ""))
+                }
+        }
+        .animation(.spring(duration: 0.22, bounce: 0.08), value: isConfirmingDelete)
     }
 
     // MARK: - Grok-Style Floating Bottom Dock (Settings + Search + New Chat)

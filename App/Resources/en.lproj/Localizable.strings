@@ -144,6 +144,10 @@
 "chat.model.badge_bot" = "BOT";
 "chat.model.price_free" = "Free";
 "chat.model.no_results" = "No matching models";
+"chat.bookmark.add" = "Bookmark";
+"chat.bookmark.added" = "Bookmarked";
+"chat.bookmark.error.unavailable" = "This message cannot be bookmarked.";
+"chat.bookmark.error.failed" = "Could not update bookmark.";
 
 /* Sidebar & chat management */
 "sidebar.collapse" = "Close sidebar";
@@ -173,8 +177,23 @@
 "sidebar.error.delete" = "Could not delete chat.";
 "sidebar.error.delete_active_run" = "Stop the active run in this chat before deleting it.";
 "sidebar.coming_soon.artifacts" = "Versioned pages and artifacts preview is coming soon.";
-"sidebar.coming_soon.bookmarks" = "Saved bookmarks view is coming soon.";
 "sidebar.coming_soon.notifications" = "Notifications inbox is coming soon.";
+
+/* Bookmarks screen */
+"bookmarks.title" = "Bookmarks";
+"bookmarks.empty.title" = "No bookmarked messages yet";
+"bookmarks.empty.subtitle" = "Bookmark assistant replies in any regular chat to keep them saved here, even if you delete the chat.";
+"bookmarks.loading" = "Loading bookmarks";
+"bookmarks.open_source_chat" = "Open original chat";
+"bookmarks.source_deleted" = "Original chat deleted";
+"bookmarks.action.remove" = "Remove bookmark";
+"bookmarks.action.open_chat" = "Open original chat";
+"bookmarks.toast.removed" = "Bookmark removed";
+"bookmarks.toast.chat_deleted" = "Original chat was deleted";
+"bookmarks.toast.chat_offline" = "You're offline. Couldn't open the original chat.";
+"bookmarks.toast.chat_error" = "Could not open the original chat.";
+"bookmarks.error.load" = "Could not load bookmarks. Pull to retry.";
+"bookmarks.error.remove" = "Could not remove bookmark. Try again.";
 
 /* Settings bottom drawer */
 "settings.title" = "Settings";

@@ -1,7 +1,7 @@
 import Foundation
 
 /// High-level typed client for Korgi's `/api/v1` REST endpoints.
-public final class KorgiAPIClient: Sendable, FileURLSigningClient {
+public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourceChatLookup {
     public let http: KorgiHTTPClient
 
     public init(http: KorgiHTTPClient) {
@@ -237,7 +237,13 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient {
         try await http.send(APIEndpoint(method: .get, path: "/api/v1/persona"))
     }
 
+    private static let pathSegmentAllowedCharacters: CharacterSet = {
+        var set = CharacterSet.urlPathAllowed
+        set.remove(charactersIn: "/")
+        return set
+    }()
+
     private func escapePath(_ component: String) -> String {
-        component.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? component
+        component.addingPercentEncoding(withAllowedCharacters: Self.pathSegmentAllowedCharacters) ?? component
     }
 }

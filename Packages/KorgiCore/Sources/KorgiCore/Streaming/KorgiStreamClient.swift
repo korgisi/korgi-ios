@@ -354,7 +354,13 @@ public final class KorgiStreamClient: Sendable {
         throw .unexpectedStatusCode(statusCode, bodyText: String(data: data, encoding: .utf8))
     }
 
+    private static let pathSegmentAllowedCharacters: CharacterSet = {
+        var set = CharacterSet.urlPathAllowed
+        set.remove(charactersIn: "/")
+        return set
+    }()
+
     private func escapePath(_ component: String) -> String {
-        component.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? component
+        component.addingPercentEncoding(withAllowedCharacters: Self.pathSegmentAllowedCharacters) ?? component
     }
 }

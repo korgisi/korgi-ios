@@ -22,6 +22,14 @@ struct ChatUpdatedSignal: Equatable {
     let nonce: UUID
 }
 
+struct BookmarkChangedSignal: Equatable {
+    let messageId: String
+    let bookmarkedAt: Date?
+    let chatId: String?
+    let chatTitle: String?
+    let nonce: UUID
+}
+
 @Observable
 @MainActor
 final class AppSessionController {
@@ -38,6 +46,7 @@ final class AppSessionController {
     var isRefreshing: Bool = false
     var pendingDeepLink: KorgiDeepLink?
     var lastChatUpdatedSignal: ChatUpdatedSignal?
+    var lastBookmarkChangedSignal: BookmarkChangedSignal?
 
     let sessionStore: UserDefaultsServerSessionStore
     let credentialStore: CredentialStore
@@ -50,6 +59,7 @@ final class AppSessionController {
     let sessionManager: SessionManager
 
     private var realtimeTask: Task<Void, Never>?
+    private var authSessionGeneration: Int = 0
 
     init(
         sessionStore: UserDefaultsServerSessionStore = UserDefaultsServerSessionStore(
@@ -120,6 +130,7 @@ final class AppSessionController {
                 self.route = newRoute
                 self.activeSession = self.sessionStore.load()
                 if case .login = newRoute {
+                    self.authSessionGeneration += 1
                     self.stopRealtimeEvents()
                     self.me = nil
                     self.isOffline = false
@@ -152,6 +163,7 @@ final class AppSessionController {
             to: serverURL,
             serverInfo: info
         )
+        self.authSessionGeneration += 1
         self.activeSession = sessionStore.load()
         self.route = coordinator.currentRoute
         apply(snapshot)
@@ -315,6 +327,42 @@ final class AppSessionController {
         await reloadFilteredChats()
     }
 
+    // MARK: - Bookmark Actions
+
+    @discardableResult
+    func addBookmark(
+        messageId: String,
+        chatId: String? = nil,
+        chatTitle: String? = nil
+    ) async throws(KorgiAPIError) -> BookmarkResponse {
+        let startSessionGeneration = authSessionGeneration
+        let response = try await apiClient.addBookmark(messageId: messageId)
+        if authSessionGeneration == startSessionGeneration {
+            lastBookmarkChangedSignal = BookmarkChangedSignal(
+                messageId: messageId,
+                bookmarkedAt: response.bookmarkedAt,
+                chatId: chatId,
+                chatTitle: chatTitle,
+                nonce: UUID()
+            )
+        }
+        return response
+    }
+
+    func removeBookmark(messageId: String) async throws(KorgiAPIError) {
+        let startSessionGeneration = authSessionGeneration
+        _ = try await apiClient.removeBookmark(messageId: messageId)
+        if authSessionGeneration == startSessionGeneration {
+            lastBookmarkChangedSignal = BookmarkChangedSignal(
+                messageId: messageId,
+                bookmarkedAt: nil,
+                chatId: nil,
+                chatTitle: nil,
+                nonce: UUID()
+            )
+        }
+    }
+
     // MARK: - Sign Out & Change Server
 
     func signOut() async {
@@ -348,6 +396,7 @@ final class AppSessionController {
     }
 
     private func clearInMemoryUserData(clearServer: Bool) {
+        authSessionGeneration += 1
         me = nil
         cachedChatList = ChatList()
         cachedBots = []
@@ -355,6 +404,7 @@ final class AppSessionController {
         unreadNotificationCount = 0
         activeBotFilter = .all
         isOffline = false
+        lastBookmarkChangedSignal = nil
         if clearServer {
             verifiedServer = nil
             activeSession = nil
