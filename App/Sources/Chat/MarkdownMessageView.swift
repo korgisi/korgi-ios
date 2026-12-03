@@ -132,8 +132,8 @@ private struct CodeBlockView: View {
                 } label: {
                     Label(
                         copied
-                            ? AppLocalization.string("chat.code.copied")
-                            : AppLocalization.string("chat.code.copy"),
+                            ? NSLocalizedString("chat.code.copied", comment: "")
+                            : NSLocalizedString("chat.code.copy", comment: ""),
                         systemImage: copied ? "checkmark" : "doc.on.doc"
                     )
                     .font(.caption.weight(.medium))

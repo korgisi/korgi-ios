@@ -93,10 +93,10 @@ final class BookmarksViewModel {
             if error.isOfflineError {
                 isOffline = true
                 if bookmarks.isEmpty {
-                    errorMessage = AppLocalization.string("offline.banner")
+                    errorMessage = NSLocalizedString("offline.banner", comment: "")
                 }
             } else if error.errorCode != .unauthorized && error.errorCode != .appOutdated {
-                let message = AppLocalization.string("bookmarks.error.load")
+                let message = NSLocalizedString("bookmarks.error.load", comment: "")
                 if bookmarks.isEmpty {
                     errorMessage = message
                 } else {
@@ -129,7 +129,7 @@ final class BookmarksViewModel {
             resolvedChatIdsByMessageId.removeValue(forKey: bookmark.id)
             resolvedChatTitlesByMessageId.removeValue(forKey: bookmark.id)
             showToast(
-                AppLocalization.string("bookmarks.toast.removed"),
+                NSLocalizedString("bookmarks.toast.removed", comment: ""),
                 systemImage: "bookmark.slash"
             )
         } catch let error {
@@ -144,12 +144,12 @@ final class BookmarksViewModel {
             if error.isOfflineError {
                 isOffline = true
                 showToast(
-                    AppLocalization.string("offline.banner"),
+                    NSLocalizedString("offline.banner", comment: ""),
                     systemImage: "wifi.slash"
                 )
             } else if error.errorCode != .unauthorized && error.errorCode != .appOutdated {
                 showToast(
-                    AppLocalization.string("bookmarks.error.remove"),
+                    NSLocalizedString("bookmarks.error.remove", comment: ""),
                     systemImage: "exclamationmark.triangle"
                 )
             }
@@ -173,7 +173,7 @@ final class BookmarksViewModel {
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
             }
             showToast(
-                AppLocalization.string("bookmarks.toast.chat_deleted"),
+                NSLocalizedString("bookmarks.toast.chat_deleted", comment: ""),
                 systemImage: "info.circle"
             )
             return
@@ -226,20 +226,20 @@ final class BookmarksViewModel {
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
             }
             showToast(
-                AppLocalization.string("bookmarks.toast.chat_deleted"),
+                NSLocalizedString("bookmarks.toast.chat_deleted", comment: ""),
                 systemImage: "info.circle"
             )
 
         case .offline:
             isOffline = true
             showToast(
-                AppLocalization.string("bookmarks.toast.chat_offline"),
+                NSLocalizedString("bookmarks.toast.chat_offline", comment: ""),
                 systemImage: "wifi.slash"
             )
 
         case .failed:
             showToast(
-                AppLocalization.string("bookmarks.toast.chat_error"),
+                NSLocalizedString("bookmarks.toast.chat_error", comment: ""),
                 systemImage: "exclamationmark.triangle"
             )
         }

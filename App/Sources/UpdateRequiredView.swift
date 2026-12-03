@@ -12,17 +12,17 @@ struct UpdateRequiredView: View {
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
 
-            Text(AppLocalization.string("update.title"))
+            Text(NSLocalizedString("update.title", comment: ""))
                 .font(.title.bold())
                 .accessibilityAddTraits(.isHeader)
 
-            Text(AppLocalization.string("update.message"))
+            Text(NSLocalizedString("update.message", comment: ""))
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
 
             if let minVersion {
-                Text(String(format: AppLocalization.string("update.min_version"), minVersion))
+                Text(String(format: NSLocalizedString("update.min_version", comment: ""), minVersion))
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
             }

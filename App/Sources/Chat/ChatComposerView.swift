@@ -15,7 +15,7 @@ struct ChatComposerView: View {
 
     private var currentModelShortName: String {
         guard let modelId = viewModel.effectiveModelId else {
-            return AppLocalization.string("chat.model.default")
+            return NSLocalizedString("chat.model.default", comment: "")
         }
         if let option = availableModels?.models.first(where: { $0.id == modelId }) {
             return option.name
@@ -47,8 +47,8 @@ struct ChatComposerView: View {
                     text: $viewModel.composerText,
                     prompt: Text(
                         viewModel.isStreaming
-                            ? AppLocalization.string("chat.composer.placeholder_streaming")
-                            : AppLocalization.string("chat.composer.placeholder")
+                            ? NSLocalizedString("chat.composer.placeholder_streaming", comment: "")
+                            : NSLocalizedString("chat.composer.placeholder", comment: "")
                     )
                     .foregroundStyle(KorgiTheme.textMuted),
                     axis: .vertical
@@ -66,19 +66,19 @@ struct ChatComposerView: View {
                     Menu {
                         Button(action: onPickPhotoLibrary) {
                             Label(
-                                AppLocalization.string("chat.attachments.source.photo_library"),
+                                NSLocalizedString("chat.attachments.source.photo_library", comment: ""),
                                 systemImage: "photo.on.rectangle"
                             )
                         }
                         Button(action: onPickCamera) {
                             Label(
-                                AppLocalization.string("chat.attachments.source.camera"),
+                                NSLocalizedString("chat.attachments.source.camera", comment: ""),
                                 systemImage: "camera"
                             )
                         }
                         Button(action: onPickFiles) {
                             Label(
-                                AppLocalization.string("chat.attachments.source.files"),
+                                NSLocalizedString("chat.attachments.source.files", comment: ""),
                                 systemImage: "folder"
                             )
                         }
@@ -92,7 +92,7 @@ struct ChatComposerView: View {
                             .contentShape(Rectangle())
                     }
                     .disabled(viewModel.isOffline)
-                    .accessibilityLabel(AppLocalization.string("chat.composer.attach"))
+                    .accessibilityLabel(NSLocalizedString("chat.composer.attach", comment: ""))
 
                     Button(action: onTapModelPicker) {
                         HStack(spacing: 6) {
@@ -118,7 +118,7 @@ struct ChatComposerView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.isOffline)
-                    .accessibilityLabel(AppLocalization.string("chat.model.picker_title"))
+                    .accessibilityLabel(NSLocalizedString("chat.model.picker_title", comment: ""))
                     .accessibilityValue(currentModelShortName)
 
                     Spacer()
@@ -140,7 +140,7 @@ struct ChatComposerView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(AppLocalization.string("chat.composer.stop"))
+                        .accessibilityLabel(NSLocalizedString("chat.composer.stop", comment: ""))
                     }
 
                     if !viewModel.isStreaming || hasPendingContent {
@@ -151,7 +151,7 @@ struct ChatComposerView: View {
                                     Task { await viewModel.sendCurrentMessage(mode: .steer) }
                                 } label: {
                                     Label(
-                                        AppLocalization.string("chat.queue_mode.steer"),
+                                        NSLocalizedString("chat.queue_mode.steer", comment: ""),
                                         systemImage: "arrow.triangle.turn.up.right.diamond"
                                     )
                                 }
@@ -159,7 +159,7 @@ struct ChatComposerView: View {
                                     Task { await viewModel.sendCurrentMessage(mode: .queue) }
                                 } label: {
                                     Label(
-                                        AppLocalization.string("chat.queue_mode.queue"),
+                                        NSLocalizedString("chat.queue_mode.queue", comment: ""),
                                         systemImage: "text.append"
                                     )
                                 }
@@ -169,7 +169,7 @@ struct ChatComposerView: View {
                                 Task { await viewModel.sendCurrentMessage(mode: .steer) }
                             }
                             .disabled(sendDisabled)
-                            .accessibilityLabel(AppLocalization.string("chat.composer.send"))
+                            .accessibilityLabel(NSLocalizedString("chat.composer.send", comment: ""))
                             .accessibilityIdentifier("chat.send_button")
                         } else {
                             Button {
@@ -179,7 +179,7 @@ struct ChatComposerView: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(sendDisabled)
-                            .accessibilityLabel(AppLocalization.string("chat.composer.send"))
+                            .accessibilityLabel(NSLocalizedString("chat.composer.send", comment: ""))
                             .accessibilityIdentifier("chat.send_button")
                         }
                     }
@@ -232,8 +232,8 @@ struct ChatComposerView: View {
                 HStack(spacing: 8) {
                     Text(
                         queued.mode == .steer
-                            ? AppLocalization.string("chat.queue_mode.steer_short")
-                            : AppLocalization.string("chat.queue_mode.queue_short")
+                            ? NSLocalizedString("chat.queue_mode.steer_short", comment: "")
+                            : NSLocalizedString("chat.queue_mode.queue_short", comment: "")
                     )
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(KorgiTheme.primary)
@@ -258,7 +258,7 @@ struct ChatComposerView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(AppLocalization.string("chat.queue.cancel"))
+                    .accessibilityLabel(NSLocalizedString("chat.queue.cancel", comment: ""))
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -293,7 +293,7 @@ struct ChatComposerView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(AppLocalization.string("common.close"))
+            .accessibilityLabel(NSLocalizedString("common.close", comment: ""))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -333,7 +333,7 @@ struct ChatComposerView: View {
             let suffix = files.count > 1 ? " +\(files.count - 1)" : ""
             return "📎 \(first.filename)\(suffix)"
         }
-        return AppLocalization.string("chat.queue.queued_item")
+        return NSLocalizedString("chat.queue.queued_item", comment: "")
     }
 }
 
@@ -364,7 +364,7 @@ private struct PendingAttachmentChip: View {
             }
             .buttonStyle(.plain)
             .offset(x: 14, y: -14)
-            .accessibilityLabel(AppLocalization.string("chat.attachments.remove"))
+            .accessibilityLabel(NSLocalizedString("chat.attachments.remove", comment: ""))
         }
         .padding(.trailing, 6)
         .padding(.top, 2)
@@ -414,7 +414,7 @@ private struct PendingAttachmentChip: View {
                             VStack(spacing: 2) {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.caption.weight(.bold))
-                                Text(AppLocalization.string("chat.error.retry"))
+                                Text(NSLocalizedString("chat.error.retry", comment: ""))
                                     .font(.caption2.weight(.semibold))
                             }
                             .foregroundStyle(.white)
@@ -466,7 +466,7 @@ private struct PendingAttachmentChip: View {
                         .tint(KorgiTheme.primary)
                         .frame(width: 88)
                 case .failed:
-                    Button(AppLocalization.string("chat.error.retry"), action: onRetry)
+                    Button(NSLocalizedString("chat.error.retry", comment: ""), action: onRetry)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.red)
                         .buttonStyle(.plain)

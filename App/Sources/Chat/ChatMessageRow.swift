@@ -61,7 +61,7 @@ struct StoredMessageRow: View {
             HStack {
                 Spacer()
                 Label(
-                    String(format: AppLocalization.string("chat.scheduled_trigger"), triggerTitle),
+                    String(format: NSLocalizedString("chat.scheduled_trigger", comment: ""), triggerTitle),
                     systemImage: "clock.badge.checkmark"
                 )
                 .font(.caption.weight(.medium))
@@ -153,7 +153,7 @@ struct StoredMessageRow: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(AppLocalization.string("chat.code.copy"))
+                    .accessibilityLabel(NSLocalizedString("chat.code.copy", comment: ""))
                 }
 
                 if canBookmark {
@@ -171,8 +171,8 @@ struct StoredMessageRow: View {
                     .opacity(isOffline ? 0.45 : 1)
                     .accessibilityLabel(
                         message.isBookmarked
-                            ? AppLocalization.string("bookmarks.action.remove")
-                            : AppLocalization.string("chat.bookmark.add")
+                            ? NSLocalizedString("bookmarks.action.remove", comment: "")
+                            : NSLocalizedString("chat.bookmark.add", comment: "")
                     )
                 }
 
@@ -205,7 +205,7 @@ struct StoredMessageRow: View {
     private var scheduledTriggerTitle: String? {
         for part in message.parts {
             if case .data(let dataPart) = part, dataPart.type == "data-scheduled-trigger" {
-                return dataPart.data["title"]?.stringValue ?? AppLocalization.string("chat.scheduled_trigger_default")
+                return dataPart.data["title"]?.stringValue ?? NSLocalizedString("chat.scheduled_trigger_default", comment: "")
             }
         }
         return nil
@@ -266,7 +266,7 @@ struct StreamingAssistantRow: View {
             if turn.isCompacting {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(AppLocalization.string("chat.compacting"))
+                    Text(NSLocalizedString("chat.compacting", comment: ""))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -290,7 +290,7 @@ struct StreamingAssistantRow: View {
             } else if turn.fileAttachments.isEmpty && !turn.isFinished && turn.errorMessage == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(AppLocalization.string("chat.thinking"))
+                    Text(NSLocalizedString("chat.thinking", comment: ""))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -343,7 +343,7 @@ struct CompactionDividerView: View {
     var body: some View {
         HStack(spacing: 10) {
             Rectangle().fill(Color(.separator)).frame(height: 0.5)
-            Text(AppLocalization.string("chat.compaction_divider"))
+            Text(NSLocalizedString("chat.compaction_divider", comment: ""))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .fixedSize()
@@ -372,8 +372,8 @@ struct CollapsibleReasoningView: View {
                     .font(.caption)
                 Text(
                     isStreaming
-                        ? AppLocalization.string("chat.reasoning.active")
-                        : AppLocalization.string("chat.reasoning.done")
+                        ? NSLocalizedString("chat.reasoning.active", comment: "")
+                        : NSLocalizedString("chat.reasoning.done", comment: "")
                 )
                 .font(.caption.weight(.medium))
             }
@@ -389,8 +389,8 @@ struct CollapsibleReasoningView: View {
         )
         .accessibilityValue(
             isExpanded
-                ? AppLocalization.string("a11y.reasoning.expanded")
-                : AppLocalization.string("a11y.reasoning.collapsed")
+                ? NSLocalizedString("a11y.reasoning.expanded", comment: "")
+                : NSLocalizedString("a11y.reasoning.collapsed", comment: "")
         )
     }
 }
@@ -447,13 +447,13 @@ enum ChatStopReasonFormatter {
     static func localizedFooter(for stopReason: String) -> String? {
         switch stopReason {
         case "max_steps":
-            return AppLocalization.string("chat.stop_reason.max_steps")
+            return NSLocalizedString("chat.stop_reason.max_steps", comment: "")
         case "budget", "max_cost", "max_tokens":
-            return AppLocalization.string("chat.stop_reason.budget")
+            return NSLocalizedString("chat.stop_reason.budget", comment: "")
         case "timeout":
-            return AppLocalization.string("chat.stop_reason.timeout")
+            return NSLocalizedString("chat.stop_reason.timeout", comment: "")
         case "doom_loop":
-            return AppLocalization.string("chat.stop_reason.doom_loop")
+            return NSLocalizedString("chat.stop_reason.doom_loop", comment: "")
         default:
             return nil
         }
@@ -475,7 +475,7 @@ private struct AssistantMessageContextMenuModifier: ViewModifier {
                 if canCopy {
                     Button(action: onCopy) {
                         Label(
-                            AppLocalization.string("chat.code.copy"),
+                            NSLocalizedString("chat.code.copy", comment: ""),
                             systemImage: "doc.on.doc"
                         )
                     }
@@ -484,8 +484,8 @@ private struct AssistantMessageContextMenuModifier: ViewModifier {
                     Button(action: onToggleBookmark) {
                         Label(
                             isBookmarked
-                                ? AppLocalization.string("bookmarks.action.remove")
-                                : AppLocalization.string("chat.bookmark.add"),
+                                ? NSLocalizedString("bookmarks.action.remove", comment: "")
+                                : NSLocalizedString("chat.bookmark.add", comment: ""),
                             systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
                         )
                     }

@@ -30,12 +30,12 @@ struct ServerOnboardingView: View {
                             .padding(.top, 24)
                             .accessibilityHidden(true)
 
-                        Text(AppLocalization.string("onboarding.title"))
+                        Text(NSLocalizedString("onboarding.title", comment: ""))
                             .font(.title2.bold())
                             .multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
 
-                        Text(AppLocalization.string("onboarding.subtitle"))
+                        Text(NSLocalizedString("onboarding.subtitle", comment: ""))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -43,11 +43,11 @@ struct ServerOnboardingView: View {
                     .frame(maxWidth: .infinity)
 
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(AppLocalization.string("onboarding.url_label"))
+                        Text(NSLocalizedString("onboarding.url_label", comment: ""))
                             .font(.subheadline.weight(.medium))
 
                         TextField(
-                            AppLocalization.string("onboarding.url_placeholder"),
+                            NSLocalizedString("onboarding.url_placeholder", comment: ""),
                             text: $urlText
                         )
                         .accessibilityIdentifier("onboarding.url_field")
@@ -74,7 +74,7 @@ struct ServerOnboardingView: View {
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.secondary)
                         } else {
-                            Text(AppLocalization.string("onboarding.url_hint"))
+                            Text(NSLocalizedString("onboarding.url_hint", comment: ""))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -98,8 +98,8 @@ struct ServerOnboardingView: View {
                             }
                             Text(
                                 isVerifying
-                                    ? AppLocalization.string("onboarding.verifying")
-                                    : AppLocalization.string("onboarding.continue")
+                                    ? NSLocalizedString("onboarding.verifying", comment: "")
+                                    : NSLocalizedString("onboarding.continue", comment: "")
                             )
                             .fontWeight(.semibold)
                         }
@@ -116,7 +116,7 @@ struct ServerOnboardingView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(KorgiSunbeamBackground())
-            .navigationTitle(AppLocalization.string("app.name"))
+            .navigationTitle(NSLocalizedString("app.name", comment: ""))
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 isURLFieldFocused = true
@@ -164,26 +164,26 @@ struct ServerOnboardingView: View {
     private func errorMessage(for error: ServerConnectionError) -> String {
         switch error {
         case .invalidURL:
-            return AppLocalization.string("onboarding.error.invalid_url")
+            return NSLocalizedString("onboarding.error.invalid_url", comment: "")
         case .httpsRequired:
-            return AppLocalization.string("onboarding.error.https_required")
+            return NSLocalizedString("onboarding.error.https_required", comment: "")
         case .unreachable:
-            return AppLocalization.string("onboarding.error.unreachable")
+            return NSLocalizedString("onboarding.error.unreachable", comment: "")
         case .tlsFailure:
-            return AppLocalization.string("onboarding.error.tls")
+            return NSLocalizedString("onboarding.error.tls", comment: "")
         case .notAKorgiServer:
-            return AppLocalization.string("onboarding.error.not_korgi")
+            return NSLocalizedString("onboarding.error.not_korgi", comment: "")
         case .appOutdated(let minVersion):
             if let minVersion, !minVersion.isEmpty {
                 return String(
-                    format: AppLocalization.string("onboarding.error.app_outdated_version"),
+                    format: NSLocalizedString("onboarding.error.app_outdated_version", comment: ""),
                     minVersion
                 )
             }
-            return AppLocalization.string("onboarding.error.app_outdated")
+            return NSLocalizedString("onboarding.error.app_outdated", comment: "")
         case .serverError(let code):
             return String(
-                format: AppLocalization.string("onboarding.error.generic"),
+                format: NSLocalizedString("onboarding.error.generic", comment: ""),
                 code.rawValue
             )
         }

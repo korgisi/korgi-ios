@@ -9,7 +9,6 @@
 /* Begin PBXBuildFile section */
 		09F13EA94E6F7A4EFC0003CC /* KorgiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 97F4AB6C740D265FD9C6A9B6 /* KorgiCore */; };
 		1629FC4FBE44F98C0C1D4223 /* BookmarksViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1793C5D4292F87CB235262A1 /* BookmarksViewModel.swift */; };
-		192C70EFD841D8B9CCCB9A7F /* AppLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88D2F06545FE874029B9EA9D /* AppLocalization.swift */; };
 		1F4764E4448FCA7286F2C34D /* ChatScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD8EE19A07F4CF342649B8BE /* ChatScreenView.swift */; };
 		29316FB05936AFE90BC513C8 /* SettingsSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DF14F3742535210E40115C9 /* SettingsSheetView.swift */; };
 		2EB6B8A4A92901BD297E47B3 /* KorgiSmokeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6A4624DB083BE3C817B55DB /* KorgiSmokeUITests.swift */; };
@@ -107,7 +106,6 @@
 		73452AD077C6AD5FCBC287A9 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		7CF2F4793F57290BA3EE8AB9 /* KorgiUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KorgiUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7EE674A7E962CD0439E61580 /* UpdateRequiredView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateRequiredView.swift; sourceTree = "<group>"; };
-		88D2F06545FE874029B9EA9D /* AppLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLocalization.swift; sourceTree = "<group>"; };
 		8D538328D4FF3EF6B1D4DFD7 /* OfflineBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineBannerView.swift; sourceTree = "<group>"; };
 		94AC6824A7C642FF7A5A4E91 /* ChatViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatViewModel.swift; sourceTree = "<group>"; };
 		971AE4832B607E819DC302D5 /* KorgiCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KorgiCore; path = Packages/KorgiCore; sourceTree = SOURCE_ROOT; };
@@ -294,7 +292,6 @@
 		A22EC1CB0785F9EE091CEB91 /* Theme */ = {
 			isa = PBXGroup;
 			children = (
-				88D2F06545FE874029B9EA9D /* AppLocalization.swift */,
 				C46571BBE7D1CCF145615E7B /* KorgiTheme.swift */,
 			);
 			path = Theme;
@@ -502,7 +499,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				192C70EFD841D8B9CCCB9A7F /* AppLocalization.swift in Sources */,
 				CF668FEAB23D13403B4C3104 /* AppSessionController.swift in Sources */,
 				C0E47D59A190B2ED5E40D898 /* AttachmentPickers.swift in Sources */,
 				98D7AA51003E625C102DBB04 /* AttachmentPreprocessor.swift in Sources */,

@@ -58,7 +58,7 @@ struct BookmarksView: View {
                         ProgressView()
                             .controlSize(.small)
                             .tint(KorgiTheme.primary)
-                        Text(AppLocalization.string("chat.attachments.preparing"))
+                        Text(NSLocalizedString("chat.attachments.preparing", comment: ""))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(KorgiTheme.textPrimary)
                     }
@@ -77,7 +77,7 @@ struct BookmarksView: View {
             .padding(.horizontal, 16)
             .animation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0.12), value: viewModel.toast)
         }
-        .navigationTitle(AppLocalization.string("bookmarks.title"))
+        .navigationTitle(NSLocalizedString("bookmarks.title", comment: ""))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if showDrawerButton {
@@ -86,7 +86,7 @@ struct BookmarksView: View {
                         Image(systemName: "line.3.horizontal")
                             .foregroundStyle(KorgiTheme.textPrimary)
                     }
-                    .accessibilityLabel(AppLocalization.string("chat.nav.drawer"))
+                    .accessibilityLabel(NSLocalizedString("chat.nav.drawer", comment: ""))
                 }
             }
         }
@@ -113,13 +113,13 @@ struct BookmarksView: View {
             }
         }
         .alert(
-            AppLocalization.string("chat.attachments.error.title"),
+            NSLocalizedString("chat.attachments.error.title", comment: ""),
             isPresented: Binding(
                 get: { fileActionError != nil },
                 set: { if !$0 { fileActionError = nil } }
             )
         ) {
-            Button(AppLocalization.string("common.ok"), role: .cancel) {
+            Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {
                 fileActionError = nil
             }
         } message: {
@@ -158,7 +158,7 @@ struct BookmarksView: View {
                         Task { await viewModel.removeBookmark(bookmark) }
                     } label: {
                         Label(
-                            AppLocalization.string("bookmarks.action.remove"),
+                            NSLocalizedString("bookmarks.action.remove", comment: ""),
                             systemImage: "bookmark.slash"
                         )
                     }
@@ -174,7 +174,7 @@ struct BookmarksView: View {
                         }
                     } label: {
                         Label(
-                            AppLocalization.string("bookmarks.action.open_chat"),
+                            NSLocalizedString("bookmarks.action.open_chat", comment: ""),
                             systemImage: "arrow.up.right.square"
                         )
                     }
@@ -185,12 +185,12 @@ struct BookmarksView: View {
                             UIPasteboard.general.string = copyText
                             triggerHaptic(.light)
                             viewModel.showToast(
-                                AppLocalization.string("chat.code.copied"),
+                                NSLocalizedString("chat.code.copied", comment: ""),
                                 systemImage: "checkmark"
                             )
                         } label: {
                             Label(
-                                AppLocalization.string("chat.code.copy"),
+                                NSLocalizedString("chat.code.copy", comment: ""),
                                 systemImage: "doc.on.doc"
                             )
                         }
@@ -203,7 +203,7 @@ struct BookmarksView: View {
                         Task { await viewModel.removeBookmark(bookmark) }
                     } label: {
                         Label(
-                            AppLocalization.string("bookmarks.action.remove"),
+                            NSLocalizedString("bookmarks.action.remove", comment: ""),
                             systemImage: "bookmark.slash"
                         )
                     }
@@ -233,13 +233,13 @@ struct BookmarksView: View {
                     .background(KorgiTheme.primarySoft, in: Circle())
                     .accessibilityHidden(true)
 
-                Text(AppLocalization.string("bookmarks.empty.title"))
+                Text(NSLocalizedString("bookmarks.empty.title", comment: ""))
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(KorgiTheme.textPrimary)
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
 
-                Text(AppLocalization.string("bookmarks.empty.subtitle"))
+                Text(NSLocalizedString("bookmarks.empty.subtitle", comment: ""))
                     .font(.subheadline)
                     .foregroundStyle(KorgiTheme.textSecondary)
                     .multilineTextAlignment(.center)
@@ -273,7 +273,7 @@ struct BookmarksView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 300)
 
-                Button(AppLocalization.string("chat.error.retry")) {
+                Button(NSLocalizedString("chat.error.retry", comment: "")) {
                     Task { await viewModel.refresh(showSkeletonIfEmpty: true) }
                 }
                 .buttonStyle(.borderedProminent)
@@ -358,9 +358,9 @@ private struct BookmarkCardView: View {
             return sourceChatTitle
         }
         if isSourceChatDeleted {
-            return AppLocalization.string("bookmarks.source_deleted")
+            return NSLocalizedString("bookmarks.source_deleted", comment: "")
         }
-        return AppLocalization.string("bookmarks.open_source_chat")
+        return NSLocalizedString("bookmarks.open_source_chat", comment: "")
     }
 
     private var shortModelName: String? {
@@ -498,7 +498,7 @@ private struct BookmarksSkeletonList: View {
                 }
             }
         }
-        .accessibilityLabel(AppLocalization.string("bookmarks.loading"))
+        .accessibilityLabel(NSLocalizedString("bookmarks.loading", comment: ""))
     }
 
     private func skeletonPill(width: CGFloat, height: CGFloat) -> some View {

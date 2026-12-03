@@ -229,14 +229,14 @@ enum AttachmentPreprocessor {
     static func localizedMessage(for error: AttachmentValidationError) -> String {
         switch error {
         case .emptyFile(let filename):
-            return String(format: AppLocalization.string("chat.attachments.error.empty"), filename)
+            return String(format: NSLocalizedString("chat.attachments.error.empty", comment: ""), filename)
         case .exceedsSizeLimit(let filename, _, let maxBytes):
             let maxMB = max(1, maxBytes / (1024 * 1024))
-            return String(format: AppLocalization.string("chat.attachments.error.too_large"), filename, maxMB)
+            return String(format: NSLocalizedString("chat.attachments.error.too_large", comment: ""), filename, maxMB)
         case .unsupportedMimeType(let filename, let mimeType):
-            return String(format: AppLocalization.string("chat.attachments.error.unsupported_type"), filename, mimeType)
+            return String(format: NSLocalizedString("chat.attachments.error.unsupported_type", comment: ""), filename, mimeType)
         case .tooManyFiles(let maxCount):
-            return String(format: AppLocalization.string("chat.attachments.error.too_many"), maxCount)
+            return String(format: NSLocalizedString("chat.attachments.error.too_many", comment: ""), maxCount)
         }
     }
 

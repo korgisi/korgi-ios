@@ -1,5 +1,6 @@
 import KorgiCore
 import SwiftUI
+import UIKit
 
 enum KorgiAppearanceMode: String, CaseIterable, Identifiable {
     case system
@@ -18,9 +19,9 @@ enum KorgiAppearanceMode: String, CaseIterable, Identifiable {
 
     var localizedTitle: String {
         switch self {
-        case .system: AppLocalization.string("settings.appearance.system")
-        case .light: AppLocalization.string("settings.appearance.light")
-        case .dark: AppLocalization.string("settings.appearance.dark")
+        case .system: NSLocalizedString("settings.appearance.system", comment: "")
+        case .light: NSLocalizedString("settings.appearance.light", comment: "")
+        case .dark: NSLocalizedString("settings.appearance.dark", comment: "")
         }
     }
 }
@@ -31,9 +32,9 @@ struct SettingsSheetView: View {
     let session: ActiveServerSession
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @AppStorage("korgi.appearance") private var appearanceRaw: String = KorgiAppearanceMode.system.rawValue
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
-    @AppStorage(AppLocalization.storageKey) private var languageRaw: String = KorgiLanguageOverride.system.rawValue
     @State private var searchQuery: String = ""
     @State private var showComingSoonTitle: String?
 
@@ -43,6 +44,11 @@ struct SettingsSheetView: View {
 
     private var displayUsername: String {
         controller.me?.username ?? session.username ?? "admin"
+    }
+
+    private var currentLanguageLabel: String {
+        let code = Locale.current.language.languageCode?.identifier.lowercased() ?? "en"
+        return code == "ru" ? "Русский" : "English"
     }
 
     private func matchesSearch(_ text: String) -> Bool {
@@ -55,7 +61,7 @@ struct SettingsSheetView: View {
         VStack(spacing: 0) {
             // Top bar: floating circular X on left, centered "Settings" title
             ZStack {
-                Text(AppLocalization.string("settings.title"))
+                Text(NSLocalizedString("settings.title", comment: ""))
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(KorgiTheme.textPrimary)
                     .accessibilityAddTraits(.isHeader)
@@ -74,7 +80,7 @@ struct SettingsSheetView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(AppLocalization.string("common.close"))
+                    .accessibilityLabel(NSLocalizedString("common.close", comment: ""))
 
                     Spacer()
                 }
@@ -90,17 +96,17 @@ struct SettingsSheetView: View {
                     }
 
                     // App section
-                    let showAppearance = matchesSearch(AppLocalization.string("settings.row.appearance"))
-                    let showHaptics = matchesSearch(AppLocalization.string("settings.row.haptics"))
-                    let showNotifications = matchesSearch(AppLocalization.string("settings.row.notifications"))
-                    let showLanguage = matchesSearch(AppLocalization.string("settings.row.language"))
+                    let showAppearance = matchesSearch(NSLocalizedString("settings.row.appearance", comment: ""))
+                    let showHaptics = matchesSearch(NSLocalizedString("settings.row.haptics", comment: ""))
+                    let showNotifications = matchesSearch(NSLocalizedString("settings.row.notifications", comment: ""))
+                    let showLanguage = matchesSearch(NSLocalizedString("settings.row.language", comment: ""))
 
                     if showAppearance || showHaptics || showNotifications || showLanguage {
-                        sectionBlock(title: AppLocalization.string("settings.section.app")) {
+                        sectionBlock(title: NSLocalizedString("settings.section.app", comment: "")) {
                             if showAppearance {
                                 HStack(spacing: 14) {
                                     rowIcon("circle.lefthalf.filled")
-                                    Text(AppLocalization.string("settings.row.appearance"))
+                                    Text(NSLocalizedString("settings.row.appearance", comment: ""))
                                         .font(.body)
                                         .foregroundStyle(KorgiTheme.textPrimary)
                                     Spacer()
@@ -121,7 +127,7 @@ struct SettingsSheetView: View {
                                 HStack(spacing: 14) {
                                     rowIcon("iphone.radiowaves.left.and.right")
                                     Toggle(isOn: $hapticsEnabled) {
-                                        Text(AppLocalization.string("settings.row.haptics"))
+                                        Text(NSLocalizedString("settings.row.haptics", comment: ""))
                                             .font(.body)
                                             .foregroundStyle(KorgiTheme.textPrimary)
                                     }
@@ -135,49 +141,41 @@ struct SettingsSheetView: View {
                             if showNotifications {
                                 settingsNavRow(
                                     icon: "bell",
-                                    title: AppLocalization.string("settings.row.notifications")
+                                    title: NSLocalizedString("settings.row.notifications", comment: "")
                                 ) {
-                                    showComingSoonTitle = AppLocalization.string("settings.row.notifications")
+                                    showComingSoonTitle = NSLocalizedString("settings.row.notifications", comment: "")
                                 }
                                 if showLanguage { cardDivider }
                             }
 
                             if showLanguage {
-                                HStack(spacing: 14) {
-                                    rowIcon("globe")
-                                    Text(AppLocalization.string("settings.row.language"))
-                                        .font(.body)
-                                        .foregroundStyle(KorgiTheme.textPrimary)
-                                    Spacer()
-                                    Picker("", selection: $languageRaw) {
-                                        ForEach(KorgiLanguageOverride.allCases) { option in
-                                            Text(option.localizedTitle).tag(option.rawValue)
-                                        }
+                                settingsNavRow(
+                                    icon: "globe",
+                                    title: NSLocalizedString("settings.row.language", comment: ""),
+                                    trailingText: currentLanguageLabel
+                                ) {
+                                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                                        openURL(url)
                                     }
-                                    .pickerStyle(.menu)
-                                    .tint(KorgiTheme.textSecondary)
-                                    .accessibilityLabel(AppLocalization.string("settings.row.language"))
                                 }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
                             }
                         }
                     }
 
                     // Korgi Workspace section
-                    let showModels = matchesSearch(AppLocalization.string("settings.row.models"))
-                    let showMCP = matchesSearch(AppLocalization.string("settings.row.mcp"))
-                    let showUsage = matchesSearch(AppLocalization.string("settings.row.usage"))
+                    let showModels = matchesSearch(NSLocalizedString("settings.row.models", comment: ""))
+                    let showMCP = matchesSearch(NSLocalizedString("settings.row.mcp", comment: ""))
+                    let showUsage = matchesSearch(NSLocalizedString("settings.row.usage", comment: ""))
 
                     if showModels || showMCP || showUsage {
-                        sectionBlock(title: AppLocalization.string("app.name")) {
+                        sectionBlock(title: NSLocalizedString("app.name", comment: "")) {
                             if showModels {
                                 settingsNavRow(
                                     icon: "cpu",
-                                    title: AppLocalization.string("settings.row.models"),
+                                    title: NSLocalizedString("settings.row.models", comment: ""),
                                     trailingText: controller.models?.defaultModel.split(separator: "/").last.map(String.init)
                                 ) {
-                                    showComingSoonTitle = AppLocalization.string("settings.row.models")
+                                    showComingSoonTitle = NSLocalizedString("settings.row.models", comment: "")
                                 }
                                 if showMCP || showUsage { cardDivider }
                             }
@@ -185,9 +183,9 @@ struct SettingsSheetView: View {
                             if showMCP {
                                 settingsNavRow(
                                     icon: "puzzlepiece.extension",
-                                    title: AppLocalization.string("settings.row.mcp")
+                                    title: NSLocalizedString("settings.row.mcp", comment: "")
                                 ) {
-                                    showComingSoonTitle = AppLocalization.string("settings.row.mcp")
+                                    showComingSoonTitle = NSLocalizedString("settings.row.mcp", comment: "")
                                 }
                                 if showUsage { cardDivider }
                             }
@@ -195,20 +193,20 @@ struct SettingsSheetView: View {
                             if showUsage {
                                 settingsNavRow(
                                     icon: "chart.bar",
-                                    title: AppLocalization.string("settings.row.usage")
+                                    title: NSLocalizedString("settings.row.usage", comment: "")
                                 ) {
-                                    showComingSoonTitle = AppLocalization.string("settings.row.usage")
+                                    showComingSoonTitle = NSLocalizedString("settings.row.usage", comment: "")
                                 }
                             }
                         }
                     }
 
                     // Account & Server section
-                    let showSignOut = matchesSearch(AppLocalization.string("home.action.sign_out"))
-                    let showChangeServer = matchesSearch(AppLocalization.string("home.action.change_server"))
+                    let showSignOut = matchesSearch(NSLocalizedString("home.action.sign_out", comment: ""))
+                    let showChangeServer = matchesSearch(NSLocalizedString("home.action.change_server", comment: ""))
 
                     if showSignOut || showChangeServer {
-                        sectionBlock(title: AppLocalization.string("settings.section.server")) {
+                        sectionBlock(title: NSLocalizedString("settings.section.server", comment: "")) {
                             if showSignOut {
                                 Button {
                                     dismiss()
@@ -220,7 +218,7 @@ struct SettingsSheetView: View {
                                             .foregroundStyle(.red)
                                             .frame(width: 24)
                                             .accessibilityHidden(true)
-                                        Text(AppLocalization.string("home.action.sign_out"))
+                                        Text(NSLocalizedString("home.action.sign_out", comment: ""))
                                             .font(.body)
                                             .foregroundStyle(.red)
                                         Spacer()
@@ -245,7 +243,7 @@ struct SettingsSheetView: View {
                                             .foregroundStyle(.red)
                                             .frame(width: 24)
                                             .accessibilityHidden(true)
-                                        Text(AppLocalization.string("home.action.change_server"))
+                                        Text(NSLocalizedString("home.action.change_server", comment: ""))
                                             .font(.body)
                                             .foregroundStyle(.red)
                                         Spacer()
@@ -277,11 +275,11 @@ struct SettingsSheetView: View {
                 set: { if !$0 { showComingSoonTitle = nil } }
             )
         ) {
-            Button(AppLocalization.string("common.ok"), role: .cancel) {
+            Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {
                 showComingSoonTitle = nil
             }
         } message: {
-            Text(AppLocalization.string("settings.coming_soon"))
+            Text(NSLocalizedString("settings.coming_soon", comment: ""))
         }
     }
 
@@ -394,7 +392,7 @@ struct SettingsSheetView: View {
             TextField(
                 "",
                 text: $searchQuery,
-                prompt: Text(AppLocalization.string("settings.search.placeholder"))
+                prompt: Text(NSLocalizedString("settings.search.placeholder", comment: ""))
                     .foregroundStyle(KorgiTheme.textMuted)
             )
             .font(.subheadline)
@@ -413,7 +411,7 @@ struct SettingsSheetView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(AppLocalization.string("a11y.clear_search"))
+                .accessibilityLabel(NSLocalizedString("a11y.clear_search", comment: ""))
             }
         }
         .padding(.horizontal, 16)

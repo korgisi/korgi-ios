@@ -2,7 +2,6 @@ import Foundation
 import KorgiCore
 import KorgiPersistence
 import Testing
-@testable import Korgi
 
 @Suite("Korgi iOS App Target Configuration Tests")
 struct KorgiAppTests {
@@ -23,25 +22,17 @@ struct KorgiAppTests {
         }
     }
 
-    @Test("Localizable.xcstrings provides complete en and ru translations and honors in-app override")
-    func localizationOverridesAndStrings() throws {
-        let suiteName = "si.korgi.app.tests.localization.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+    @Test("Localizable.xcstrings compiles en and ru bundles with matching translations")
+    func compiledLocalizationBundles() throws {
+        let enPath = try #require(Bundle.main.path(forResource: "en", ofType: "lproj"))
+        let ruPath = try #require(Bundle.main.path(forResource: "ru", ofType: "lproj"))
+        let enBundle = try #require(Bundle(path: enPath))
+        let ruBundle = try #require(Bundle(path: ruPath))
 
-        #expect(AppLocalization.effectiveAcceptLanguage(defaults: defaults, systemLocale: Locale(identifier: "ru_RU")) == "ru")
-        #expect(AppLocalization.effectiveAcceptLanguage(defaults: defaults, systemLocale: Locale(identifier: "en_US")) == "en")
-
-        defaults.set(KorgiLanguageOverride.ru.rawValue, forKey: AppLocalization.storageKey)
-        #expect(AppLocalization.effectiveAcceptLanguage(defaults: defaults, systemLocale: Locale(identifier: "en_US")) == "ru")
-
-        defaults.set(KorgiLanguageOverride.en.rawValue, forKey: AppLocalization.storageKey)
-        #expect(AppLocalization.effectiveAcceptLanguage(defaults: defaults, systemLocale: Locale(identifier: "ru_RU")) == "en")
-
-        #expect(AppLocalization.string("settings.title", override: .en) == "Settings")
-        #expect(AppLocalization.string("settings.title", override: .ru) == "Настройки")
-        #expect(AppLocalization.string("chat.empty.start_chat", override: .en) == "Start chat")
-        #expect(AppLocalization.string("chat.empty.start_chat", override: .ru) == "Начать чат")
+        #expect(enBundle.localizedString(forKey: "settings.title", value: nil, table: nil) == "Settings")
+        #expect(ruBundle.localizedString(forKey: "settings.title", value: nil, table: nil) == "Настройки")
+        #expect(enBundle.localizedString(forKey: "chat.empty.start_chat", value: nil, table: nil) == "Start chat")
+        #expect(ruBundle.localizedString(forKey: "chat.empty.start_chat", value: nil, table: nil) == "Начать чат")
     }
 
     @Test("SwiftData offline cache initializes on iOS")

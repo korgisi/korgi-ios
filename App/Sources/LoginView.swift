@@ -54,20 +54,20 @@ struct LoginView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(AppLocalization.string("login.title"))
+                        Text(NSLocalizedString("login.title", comment: ""))
                             .font(.title2.bold())
                             .accessibilityAddTraits(.isHeader)
-                        Text(AppLocalization.string("login.subtitle"))
+                        Text(NSLocalizedString("login.subtitle", comment: ""))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
 
                     VStack(alignment: .leading, spacing: 14) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(AppLocalization.string("login.username_label"))
+                            Text(NSLocalizedString("login.username_label", comment: ""))
                                 .font(.subheadline.weight(.medium))
                             TextField(
-                                AppLocalization.string("login.username_placeholder"),
+                                NSLocalizedString("login.username_placeholder", comment: ""),
                                 text: $username
                             )
                             .accessibilityIdentifier("login.username_field")
@@ -85,10 +85,10 @@ struct LoginView: View {
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(AppLocalization.string("login.password_label"))
+                            Text(NSLocalizedString("login.password_label", comment: ""))
                                 .font(.subheadline.weight(.medium))
                             SecureField(
-                                AppLocalization.string("login.password_placeholder"),
+                                NSLocalizedString("login.password_placeholder", comment: ""),
                                 text: $password
                             )
                             .accessibilityIdentifier("login.password_field")
@@ -122,8 +122,8 @@ struct LoginView: View {
                             }
                             Text(
                                 isSubmitting
-                                    ? AppLocalization.string("login.signing_in")
-                                    : AppLocalization.string("login.submit")
+                                    ? NSLocalizedString("login.signing_in", comment: "")
+                                    : NSLocalizedString("login.submit", comment: "")
                             )
                             .fontWeight(.semibold)
                         }
@@ -140,7 +140,7 @@ struct LoginView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(KorgiSunbeamBackground())
-            .navigationTitle(AppLocalization.string("app.name"))
+            .navigationTitle(NSLocalizedString("app.name", comment: ""))
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 focusedField = .username
@@ -177,7 +177,7 @@ struct LoginView: View {
 
             Spacer()
 
-            Button(AppLocalization.string("login.change_server")) {
+            Button(NSLocalizedString("login.change_server", comment: "")) {
                 Task {
                     cooldownTask?.cancel()
                     await controller.changeServer()
@@ -193,9 +193,9 @@ struct LoginView: View {
     private var reasonBannerText: String? {
         switch reason {
         case .sessionExpired:
-            return AppLocalization.string("login.session_expired")
+            return NSLocalizedString("login.session_expired", comment: "")
         case .signedOut:
-            return AppLocalization.string("login.signed_out")
+            return NSLocalizedString("login.signed_out", comment: "")
         case nil:
             return nil
         }
@@ -254,35 +254,35 @@ struct LoginView: View {
     private func errorMessage(for error: LoginError) -> String {
         switch error {
         case .emptyCredentials:
-            return AppLocalization.string("login.error.empty")
+            return NSLocalizedString("login.error.empty", comment: "")
         case .invalidCredentials:
-            return AppLocalization.string("login.error.invalid_credentials")
+            return NSLocalizedString("login.error.invalid_credentials", comment: "")
         case .rateLimited(let retryAfter):
             let seconds = cooldownRemaining > 0 ? cooldownRemaining : (retryAfter ?? 0)
             if seconds > 0 {
                 return String(
-                    format: AppLocalization.string("login.error.rate_limited_seconds"),
+                    format: NSLocalizedString("login.error.rate_limited_seconds", comment: ""),
                     seconds
                 )
             }
-            return AppLocalization.string("login.error.rate_limited")
+            return NSLocalizedString("login.error.rate_limited", comment: "")
         case .appOutdated(let minVersion):
             if let minVersion, !minVersion.isEmpty {
                 return String(
-                    format: AppLocalization.string("onboarding.error.app_outdated_version"),
+                    format: NSLocalizedString("onboarding.error.app_outdated_version", comment: ""),
                     minVersion
                 )
             }
-            return AppLocalization.string("onboarding.error.app_outdated")
+            return NSLocalizedString("onboarding.error.app_outdated", comment: "")
         case .unreachable:
-            return AppLocalization.string("login.error.unreachable")
+            return NSLocalizedString("login.error.unreachable", comment: "")
         case .tlsFailure:
-            return AppLocalization.string("login.error.tls")
+            return NSLocalizedString("login.error.tls", comment: "")
         case .keychainFailure:
-            return AppLocalization.string("login.error.keychain")
+            return NSLocalizedString("login.error.keychain", comment: "")
         case .serverError(let code):
             return String(
-                format: AppLocalization.string("login.error.generic"),
+                format: NSLocalizedString("login.error.generic", comment: ""),
                 code.rawValue
             )
         }

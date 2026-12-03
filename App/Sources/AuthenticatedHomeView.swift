@@ -92,7 +92,7 @@ struct AuthenticatedHomeView: View {
                 set: { if !$0 { comingSoonAlert = nil } }
             )
         ) {
-            Button(AppLocalization.string("common.ok"), role: .cancel) {
+            Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {
                 comingSoonAlert = nil
             }
         } message: {
@@ -236,8 +236,8 @@ struct AuthenticatedHomeView: View {
             onOpenDrawer: { setDrawer(open: true) },
             onCreateBotTapped: {
                 comingSoonAlert = (
-                    AppLocalization.string("chat.bots.coming_soon_title"),
-                    AppLocalization.string("chat.bots.coming_soon_message")
+                    NSLocalizedString("chat.bots.coming_soon_title", comment: ""),
+                    NSLocalizedString("chat.bots.coming_soon_message", comment: "")
                 )
             },
             onTapModelPicker: {

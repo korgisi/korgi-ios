@@ -91,9 +91,7 @@ final class AppSessionController {
             session: .shared,
             sessionStore: sessionStore,
             credentialStore: credentialStore,
-            environment: ClientEnvironment(
-                acceptLanguageProvider: { AppLocalization.effectiveAcceptLanguage() }
-            ),
+            environment: ClientEnvironment(),
             statusHandler: coordinator
         )
         let apiClient = KorgiAPIClient(http: httpClient)

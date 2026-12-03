@@ -58,8 +58,8 @@ struct ModelPickerOverlay: View {
                                 title: shortModelName(defaultModelId),
                                 subtitle: defaultModelId,
                                 badge: isBotDefault
-                                    ? AppLocalization.string("chat.model.badge_bot")
-                                    : AppLocalization.string("chat.model.badge_default"),
+                                    ? NSLocalizedString("chat.model.badge_bot", comment: "")
+                                    : NSLocalizedString("chat.model.badge_default", comment: ""),
                                 isSelected: activeId == defaultModelId
                             )
                         }
@@ -71,15 +71,15 @@ struct ModelPickerOverlay: View {
                                 subtitle: capabilitySubtitle(for: model),
                                 badge: model.id == defaultModelId
                                     ? (isBotDefault
-                                        ? AppLocalization.string("chat.model.badge_bot")
-                                        : AppLocalization.string("chat.model.badge_default"))
+                                        ? NSLocalizedString("chat.model.badge_bot", comment: "")
+                                        : NSLocalizedString("chat.model.badge_default", comment: ""))
                                     : nil,
                                 isSelected: activeId == model.id
                             )
                         }
 
                         if displayedModels.isEmpty && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text(AppLocalization.string("chat.model.no_results"))
+                            Text(NSLocalizedString("chat.model.no_results", comment: ""))
                                 .font(.footnote)
                                 .foregroundStyle(KorgiTheme.textMuted)
                                 .frame(maxWidth: .infinity)
@@ -130,7 +130,7 @@ struct ModelPickerOverlay: View {
             TextField(
                 "",
                 text: $query,
-                prompt: Text(AppLocalization.string("chat.model.search"))
+                prompt: Text(NSLocalizedString("chat.model.search", comment: ""))
                     .foregroundStyle(KorgiTheme.textMuted)
             )
             .font(.subheadline)
@@ -150,7 +150,7 @@ struct ModelPickerOverlay: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(AppLocalization.string("a11y.clear_search"))
+                .accessibilityLabel(NSLocalizedString("a11y.clear_search", comment: ""))
             }
         }
         .padding(.horizontal, 12)
@@ -279,13 +279,13 @@ struct ModelPickerOverlay: View {
         }
         if let ctx = model.contextLength, ctx > 0 {
             let label = ctx >= 1000
-                ? String(format: AppLocalization.string("chat.model.ctx_k"), ctx / 1000)
-                : String(format: AppLocalization.string("chat.model.ctx"), ctx)
+                ? String(format: NSLocalizedString("chat.model.ctx_k", comment: ""), ctx / 1000)
+                : String(format: NSLocalizedString("chat.model.ctx", comment: ""), ctx)
             parts.append(label)
         }
-        if model.capabilities.reasoning { parts.append(AppLocalization.string("chat.model.cap.reasoning")) }
-        if model.capabilities.tools { parts.append(AppLocalization.string("chat.model.cap.tools")) }
-        if model.capabilities.images { parts.append(AppLocalization.string("chat.model.cap.vision")) }
+        if model.capabilities.reasoning { parts.append(NSLocalizedString("chat.model.cap.reasoning", comment: "")) }
+        if model.capabilities.tools { parts.append(NSLocalizedString("chat.model.cap.tools", comment: "")) }
+        if model.capabilities.images { parts.append(NSLocalizedString("chat.model.cap.vision", comment: "")) }
         return parts.isEmpty ? model.id : parts.joined(separator: " · ")
     }
 
@@ -294,7 +294,7 @@ struct ModelPickerOverlay: View {
             return nil
         }
         if prompt == 0 && completion == 0 {
-            return AppLocalization.string("chat.model.price_free")
+            return NSLocalizedString("chat.model.price_free", comment: "")
         }
         return "\(formatUSD(prompt))/\(formatUSD(completion))"
     }

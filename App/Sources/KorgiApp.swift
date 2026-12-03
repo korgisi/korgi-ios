@@ -5,7 +5,6 @@ import SwiftUI
 struct KorgiApp: App {
     @State private var sessionController: AppSessionController
     @AppStorage("korgi.appearance") private var appearanceRaw: String = KorgiAppearanceMode.system.rawValue
-    @AppStorage(AppLocalization.storageKey) private var languageRaw: String = KorgiLanguageOverride.system.rawValue
 
     init() {
         if ProcessInfo.processInfo.arguments.contains("-uiTestCleanState") {
@@ -25,15 +24,10 @@ struct KorgiApp: App {
         (KorgiAppearanceMode(rawValue: appearanceRaw) ?? .system).colorScheme
     }
 
-    private var appLanguage: KorgiLanguageOverride {
-        KorgiLanguageOverride(rawValue: languageRaw) ?? .system
-    }
-
     var body: some Scene {
         WindowGroup {
             RootView(controller: sessionController)
                 .preferredColorScheme(colorScheme)
-                .environment(\.locale, appLanguage.locale)
                 .onOpenURL { url in
                     sessionController.handleIncomingURL(url)
                 }

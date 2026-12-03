@@ -45,10 +45,10 @@ struct ChatScreenView: View {
 
     private var suggestionChips: [String] {
         [
-            AppLocalization.string("chat.suggestion.1"),
-            AppLocalization.string("chat.suggestion.2"),
-            AppLocalization.string("chat.suggestion.3"),
-            AppLocalization.string("chat.suggestion.4"),
+            NSLocalizedString("chat.suggestion.1", comment: ""),
+            NSLocalizedString("chat.suggestion.2", comment: ""),
+            NSLocalizedString("chat.suggestion.3", comment: ""),
+            NSLocalizedString("chat.suggestion.4", comment: ""),
         ]
     }
 
@@ -85,7 +85,7 @@ struct ChatScreenView: View {
                     if UIImagePickerController.isSourceTypeAvailable(.camera) {
                         activeAttachmentSheet = .camera
                     } else {
-                        viewModel.attachmentError = AppLocalization.string("chat.attachments.error.camera_unavailable")
+                        viewModel.attachmentError = NSLocalizedString("chat.attachments.error.camera_unavailable", comment: "")
                     }
                 },
                 onPickFiles: {
@@ -101,7 +101,7 @@ struct ChatScreenView: View {
                         ProgressView()
                             .controlSize(.small)
                             .tint(KorgiTheme.primary)
-                        Text(AppLocalization.string("chat.attachments.preparing"))
+                        Text(NSLocalizedString("chat.attachments.preparing", comment: ""))
                             .font(.caption.weight(.medium))
                             .foregroundStyle(KorgiTheme.textPrimary)
                     }
@@ -129,7 +129,7 @@ struct ChatScreenView: View {
                         Image(systemName: "line.3.horizontal")
                             .foregroundStyle(KorgiTheme.textPrimary)
                     }
-                    .accessibilityLabel(AppLocalization.string("chat.nav.drawer"))
+                    .accessibilityLabel(NSLocalizedString("chat.nav.drawer", comment: ""))
                     .accessibilityIdentifier("chat.drawer_button")
                 }
             }
@@ -143,7 +143,7 @@ struct ChatScreenView: View {
                     Image(systemName: "square.and.pencil")
                         .foregroundStyle(KorgiTheme.textPrimary)
                 }
-                .accessibilityLabel(AppLocalization.string("chat.nav.new_chat"))
+                .accessibilityLabel(NSLocalizedString("chat.nav.new_chat", comment: ""))
             }
         }
         .task(id: viewModel.chatId) {
@@ -247,13 +247,13 @@ struct ChatScreenView: View {
             }
         }
         .alert(
-            AppLocalization.string("chat.attachments.error.title"),
+            NSLocalizedString("chat.attachments.error.title", comment: ""),
             isPresented: Binding(
                 get: { fileActionError != nil },
                 set: { if !$0 { fileActionError = nil } }
             )
         ) {
-            Button(AppLocalization.string("common.ok"), role: .cancel) {
+            Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {
                 fileActionError = nil
             }
         } message: {
@@ -317,18 +317,18 @@ struct ChatScreenView: View {
                     .fontWeight(viewModel.isIncognito ? .bold : .regular)
                     .foregroundStyle(viewModel.isIncognito ? KorgiTheme.incognito : KorgiTheme.textPrimary)
             }
-            .accessibilityLabel(AppLocalization.string("chat.incognito.toggle"))
+            .accessibilityLabel(NSLocalizedString("chat.incognito.toggle", comment: ""))
             .accessibilityValue(
                 viewModel.isIncognito
-                    ? AppLocalization.string("a11y.incognito.on")
-                    : AppLocalization.string("a11y.incognito.off")
+                    ? NSLocalizedString("a11y.incognito.on", comment: "")
+                    : NSLocalizedString("a11y.incognito.off", comment: "")
             )
             .accessibilityAddTraits(viewModel.isIncognito ? .isSelected : [])
         } else if viewModel.isIncognito {
             Image(systemName: "eyeglasses")
                 .fontWeight(.bold)
                 .foregroundStyle(KorgiTheme.incognito)
-                .accessibilityLabel(AppLocalization.string("chat.incognito.active"))
+                .accessibilityLabel(NSLocalizedString("chat.incognito.active", comment: ""))
         }
     }
 
@@ -336,7 +336,7 @@ struct ChatScreenView: View {
         HStack(spacing: 6) {
             Image(systemName: "eyeglasses")
                 .font(.caption)
-            Text(AppLocalization.string("chat.incognito.banner"))
+            Text(NSLocalizedString("chat.incognito.banner", comment: ""))
                 .font(.caption.weight(.medium))
             Spacer()
         }
@@ -389,14 +389,14 @@ struct ChatScreenView: View {
                                 .frame(height: 76)
                                 .accessibilityHidden(true)
                         }
-                        Text(AppLocalization.string("chat.empty.greeting"))
+                        Text(NSLocalizedString("chat.empty.greeting", comment: ""))
                             .font(.title.bold())
                             .foregroundStyle(KorgiTheme.textPrimary)
                             .accessibilityAddTraits(.isHeader)
                         Text(
                             viewModel.isIncognito
-                                ? AppLocalization.string("chat.incognito.banner")
-                                : AppLocalization.string("chat.empty.subtitle")
+                                ? NSLocalizedString("chat.incognito.banner", comment: "")
+                                : NSLocalizedString("chat.empty.subtitle", comment: "")
                         )
                         .font(.subheadline)
                         .foregroundStyle(KorgiTheme.textSecondary)
@@ -409,7 +409,7 @@ struct ChatScreenView: View {
                             viewModel.composerText = ""
                         } label: {
                             Label(
-                                AppLocalization.string("chat.empty.start_chat"),
+                                NSLocalizedString("chat.empty.start_chat", comment: ""),
                                 systemImage: "square.and.pencil"
                             )
                             .font(.subheadline.weight(.semibold))
@@ -419,7 +419,7 @@ struct ChatScreenView: View {
 
                         Button(action: onCreateBotTapped) {
                             Label(
-                                AppLocalization.string("chat.empty.create_bot"),
+                                NSLocalizedString("chat.empty.create_bot", comment: ""),
                                 systemImage: "sparkles"
                             )
                             .font(.subheadline.weight(.semibold))
@@ -490,7 +490,7 @@ struct ChatScreenView: View {
                                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                     }
                                     viewModel.showToast(
-                                        AppLocalization.string("chat.code.copied"),
+                                        NSLocalizedString("chat.code.copied", comment: ""),
                                         systemImage: "checkmark"
                                     )
                                 },
@@ -564,7 +564,7 @@ struct ChatScreenView: View {
                     .buttonStyle(.plain)
                     .padding(.trailing, 14)
                     .padding(.bottom, 10)
-                    .accessibilityLabel(AppLocalization.string("chat.scroll_to_latest"))
+                    .accessibilityLabel(NSLocalizedString("chat.scroll_to_latest", comment: ""))
                 }
             }
         }
@@ -586,7 +586,7 @@ struct ChatScreenView: View {
         HStack(spacing: 10) {
             Image(systemName: "hand.raised.fill")
                 .foregroundStyle(.orange)
-            Text(AppLocalization.string("chat.waiting_input"))
+            Text(NSLocalizedString("chat.waiting_input", comment: ""))
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(KorgiTheme.textPrimary)
             Spacer()
@@ -599,11 +599,11 @@ struct ChatScreenView: View {
         HStack(spacing: 12) {
             Image(systemName: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90")
                 .foregroundStyle(.orange)
-            Text(AppLocalization.string("chat.interrupted.message"))
+            Text(NSLocalizedString("chat.interrupted.message", comment: ""))
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(KorgiTheme.textPrimary)
             Spacer()
-            Button(AppLocalization.string("chat.interrupted.resume")) {
+            Button(NSLocalizedString("chat.interrupted.resume", comment: "")) {
                 Task { await viewModel.resumeInterruptedRun() }
             }
             .buttonStyle(.borderedProminent)
@@ -625,7 +625,7 @@ struct ChatScreenView: View {
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(KorgiTheme.textPrimary)
                 if viewModel.lastFailedPrompt != nil {
-                    Button(AppLocalization.string("chat.error.retry")) {
+                    Button(NSLocalizedString("chat.error.retry", comment: "")) {
                         Task { await viewModel.retryLastPrompt() }
                     }
                     .buttonStyle(.bordered)
