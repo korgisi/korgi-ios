@@ -13,6 +13,7 @@ struct ModelPickerOverlay: View {
     let onSelect: (String) -> Void
     let onDismiss: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var query: String = ""
     @State private var displayedModels: [ModelOption] = []
     @State private var indexedModels: [(model: ModelOption, searchBlob: String)] = []
@@ -107,7 +108,7 @@ struct ModelPickerOverlay: View {
             .padding(.bottom, 86)
             .frame(maxWidth: 420)
         }
-        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
         .onAppear {
             buildIndexAndInitialList()
         }
@@ -145,8 +146,11 @@ struct ModelPickerOverlay: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.subheadline)
                         .foregroundStyle(KorgiTheme.textMuted)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(NSLocalizedString("a11y.clear_search", comment: ""))
             }
         }
         .padding(.horizontal, 12)
@@ -233,7 +237,7 @@ struct ModelPickerOverlay: View {
 
                         if let badge {
                             Text(badge)
-                                .font(.system(size: 10, weight: .bold))
+                                .font(.caption2.weight(.bold))
                                 .foregroundStyle(KorgiTheme.primary)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
@@ -264,6 +268,8 @@ struct ModelPickerOverlay: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func capabilitySubtitle(for model: ModelOption) -> String {
@@ -272,12 +278,14 @@ struct ModelPickerOverlay: View {
             parts.append(price)
         }
         if let ctx = model.contextLength, ctx > 0 {
-            let k = ctx >= 1000 ? "\(ctx / 1000)k ctx" : "\(ctx) ctx"
-            parts.append(k)
+            let label = ctx >= 1000
+                ? String(format: NSLocalizedString("chat.model.ctx_k", comment: ""), ctx / 1000)
+                : String(format: NSLocalizedString("chat.model.ctx", comment: ""), ctx)
+            parts.append(label)
         }
-        if model.capabilities.reasoning { parts.append("Reasoning") }
-        if model.capabilities.tools { parts.append("Tools") }
-        if model.capabilities.images { parts.append("Vision") }
+        if model.capabilities.reasoning { parts.append(NSLocalizedString("chat.model.cap.reasoning", comment: "")) }
+        if model.capabilities.tools { parts.append(NSLocalizedString("chat.model.cap.tools", comment: "")) }
+        if model.capabilities.images { parts.append(NSLocalizedString("chat.model.cap.vision", comment: "")) }
         return parts.isEmpty ? model.id : parts.joined(separator: " · ")
     }
 

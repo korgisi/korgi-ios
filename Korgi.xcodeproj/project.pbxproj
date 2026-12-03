@@ -11,6 +11,7 @@
 		1629FC4FBE44F98C0C1D4223 /* BookmarksViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1793C5D4292F87CB235262A1 /* BookmarksViewModel.swift */; };
 		1F4764E4448FCA7286F2C34D /* ChatScreenView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD8EE19A07F4CF342649B8BE /* ChatScreenView.swift */; };
 		29316FB05936AFE90BC513C8 /* SettingsSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DF14F3742535210E40115C9 /* SettingsSheetView.swift */; };
+		2EB6B8A4A92901BD297E47B3 /* KorgiSmokeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6A4624DB083BE3C817B55DB /* KorgiSmokeUITests.swift */; };
 		3216A7C1ACE3249F662BF1BF /* InlineErrorBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEA1F7FFCD614DCB14C41CC7 /* InlineErrorBanner.swift */; };
 		35602CDBFEC92F646E2285F3 /* BookmarksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18A712EA591E69D438EF8385 /* BookmarksView.swift */; };
 		40FD8C9AA8066D4BA1432DB9 /* UpdateRequiredView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EE674A7E962CD0439E61580 /* UpdateRequiredView.swift */; };
@@ -21,7 +22,6 @@
 		640D4F1916531C5CB90BAC5A /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B617F81851BCD289FCFD8334 /* NotificationService.swift */; };
 		84A1AEA8CDF1D04DF1338BFE /* AuthenticatedHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 462545F8D6F9DA6B85E60245 /* AuthenticatedHomeView.swift */; };
 		856ECAD8D7B536ABDE3731AF /* ServerOnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36C1FB35C50B24DE1806654E /* ServerOnboardingView.swift */; };
-		8CBC4C00AB7D2B7214269733 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = C432EC8F2395EEF2097D9A1C /* Localizable.strings */; };
 		8D9D412778C684C4775BE80E /* KorgiAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F58E89DFA607B5341AD66B77 /* KorgiAppTests.swift */; };
 		8EC45F5C554626FBC96B61F9 /* PendingAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 563388F78C7EE04D32C9D6DF /* PendingAttachment.swift */; };
 		9004157885888685968C5085 /* KorgiCore in Frameworks */ = {isa = PBXBuildFile; productRef = 3561AAEBF5D2F8BCCF7FA65E /* KorgiCore */; };
@@ -29,6 +29,7 @@
 		9FBD319E4B50DF02C93B7252 /* ChatMessageRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99DC601C53B62A99FCC58F63 /* ChatMessageRow.swift */; };
 		9FE35799B7BBAB745E4EFFC8 /* ChatComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BAA9FDD8D7246E171BE0ED1 /* ChatComposerView.swift */; };
 		AFFBC07A24AE3C7A56EFFB29 /* KorgiNotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		BB212902951E7FBD199CCA73 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 27FE8901773C4C5C67A724C8 /* Localizable.xcstrings */; };
 		BCA6D1FA31CEF3F631E82C7A /* KorgiToastBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC93E5C7773FE7EED8C04A16 /* KorgiToastBanner.swift */; };
 		C0E47D59A190B2ED5E40D898 /* AttachmentPickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B3BCD1E916FC6679BFF0651 /* AttachmentPickers.swift */; };
 		CC61F5E6DA360C28D77BB258 /* AttachmentTransferManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5883E06F69B12B5BE26522CF /* AttachmentTransferManager.swift */; };
@@ -46,6 +47,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		05300683495E80899A142FDD /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 80B6CBA8EBE71BA971771540 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 598B015FB31ABF40B675B417;
+			remoteInfo = Korgi;
+		};
 		582F25B48E77288A41258D8F /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 80B6CBA8EBE71BA971771540 /* Project object */;
@@ -81,9 +89,9 @@
 		1793C5D4292F87CB235262A1 /* BookmarksViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarksViewModel.swift; sourceTree = "<group>"; };
 		18A712EA591E69D438EF8385 /* BookmarksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarksView.swift; sourceTree = "<group>"; };
 		19067D958BAA96CFE0CEB177 /* ModelPickerOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPickerOverlay.swift; sourceTree = "<group>"; };
-		1BA8739C52E361F63FA6BED4 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
 		1DF14F3742535210E40115C9 /* SettingsSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheetView.swift; sourceTree = "<group>"; };
 		276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KorgiNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		27FE8901773C4C5C67A724C8 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		2ABDE477067627E71FA2952E /* Korgi.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Korgi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		311BE8379D8441AE87C3D830 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
 		31DCD3D30A36AE8F39314B27 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
@@ -96,6 +104,7 @@
 		563388F78C7EE04D32C9D6DF /* PendingAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingAttachment.swift; sourceTree = "<group>"; };
 		5883E06F69B12B5BE26522CF /* AttachmentTransferManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentTransferManager.swift; sourceTree = "<group>"; };
 		73452AD077C6AD5FCBC287A9 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		7CF2F4793F57290BA3EE8AB9 /* KorgiUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KorgiUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7EE674A7E962CD0439E61580 /* UpdateRequiredView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateRequiredView.swift; sourceTree = "<group>"; };
 		8D538328D4FF3EF6B1D4DFD7 /* OfflineBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineBannerView.swift; sourceTree = "<group>"; };
 		94AC6824A7C642FF7A5A4E91 /* ChatViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatViewModel.swift; sourceTree = "<group>"; };
@@ -110,11 +119,11 @@
 		C64596D69986DAF5815EF94A /* KorgiTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KorgiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		CE98A2F9270E6A5E8055569B /* MarkdownMessageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownMessageView.swift; sourceTree = "<group>"; };
 		CEA1F7FFCD614DCB14C41CC7 /* InlineErrorBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineErrorBanner.swift; sourceTree = "<group>"; };
-		D66225DF094E74C1542CA60F /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		DD8EE19A07F4CF342649B8BE /* ChatScreenView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatScreenView.swift; sourceTree = "<group>"; };
 		ED65F3A780722F36E8C6AAF2 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		F0EAB18878848668ED2986B1 /* KorgiApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KorgiApp.swift; sourceTree = "<group>"; };
 		F58E89DFA607B5341AD66B77 /* KorgiAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KorgiAppTests.swift; sourceTree = "<group>"; };
+		F6A4624DB083BE3C817B55DB /* KorgiSmokeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KorgiSmokeUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -157,8 +166,17 @@
 				F8DE58696D5EAF4E133EB071 /* Resources */,
 				887EFC71E59EA46F97E67847 /* Sources */,
 				561FD0FD37D133EBBE01429C /* Tests */,
+				11DAF25E41D1521C36E9380A /* UITests */,
 				341C77A3473880FEB3B60345 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		11DAF25E41D1521C36E9380A /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				F6A4624DB083BE3C817B55DB /* KorgiSmokeUITests.swift */,
+			);
+			path = UITests;
 			sourceTree = "<group>";
 		};
 		153AE0444632E373275AC6EE /* Settings */ = {
@@ -198,6 +216,7 @@
 				2ABDE477067627E71FA2952E /* Korgi.app */,
 				276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */,
 				C64596D69986DAF5815EF94A /* KorgiTests.xctest */,
+				7CF2F4793F57290BA3EE8AB9 /* KorgiUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -298,7 +317,7 @@
 		F8DE58696D5EAF4E133EB071 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
-				C432EC8F2395EEF2097D9A1C /* Localizable.strings */,
+				27FE8901773C4C5C67A724C8 /* Localizable.xcstrings */,
 			);
 			name = Resources;
 			path = App/Resources;
@@ -349,6 +368,24 @@
 			productReference = 2ABDE477067627E71FA2952E /* Korgi.app */;
 			productType = "com.apple.product-type.application";
 		};
+		65FA74931F03B6453386D888 /* KorgiUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4C5FEBF6A5453EF7D028BF1D /* Build configuration list for PBXNativeTarget "KorgiUITests" */;
+			buildPhases = (
+				5D5B80F6662DB47C74BF9052 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				30AEBDF76E287067231664D8 /* PBXTargetDependency */,
+			);
+			name = KorgiUITests;
+			packageProductDependencies = (
+			);
+			productName = KorgiUITests;
+			productReference = 7CF2F4793F57290BA3EE8AB9 /* KorgiUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		8094ED52E44AB84A26D72ABF /* KorgiTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 31F280D65B6BCCDFE5835EBD /* Build configuration list for PBXNativeTarget "KorgiTests" */;
@@ -385,6 +422,10 @@
 					598B015FB31ABF40B675B417 = {
 						ProvisioningStyle = Automatic;
 					};
+					65FA74931F03B6453386D888 = {
+						ProvisioningStyle = Automatic;
+						TestTargetID = 598B015FB31ABF40B675B417;
+					};
 					8094ED52E44AB84A26D72ABF = {
 						ProvisioningStyle = Automatic;
 					};
@@ -412,6 +453,7 @@
 				598B015FB31ABF40B675B417 /* Korgi */,
 				058EFA54D1ADAFB744E05F79 /* KorgiNotificationService */,
 				8094ED52E44AB84A26D72ABF /* KorgiTests */,
+				65FA74931F03B6453386D888 /* KorgiUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -422,13 +464,21 @@
 			buildActionMask = 2147483647;
 			files = (
 				DD888853E3C0608B7C46DC68 /* Assets.xcassets in Resources */,
-				8CBC4C00AB7D2B7214269733 /* Localizable.strings in Resources */,
+				BB212902951E7FBD199CCA73 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		5D5B80F6662DB47C74BF9052 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2EB6B8A4A92901BD297E47B3 /* KorgiSmokeUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8254EEA3AB4F153BA7183700 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -481,6 +531,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		30AEBDF76E287067231664D8 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 598B015FB31ABF40B675B417 /* Korgi */;
+			targetProxy = 05300683495E80899A142FDD /* PBXContainerItemProxy */;
+		};
 		393CD2D01123594DBC4F819A /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 598B015FB31ABF40B675B417 /* Korgi */;
@@ -492,18 +547,6 @@
 			targetProxy = FE2B7B09D9E3923020CDAC52 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
-
-/* Begin PBXVariantGroup section */
-		C432EC8F2395EEF2097D9A1C /* Localizable.strings */ = {
-			isa = PBXVariantGroup;
-			children = (
-				D66225DF094E74C1542CA60F /* en */,
-				1BA8739C52E361F63FA6BED4 /* ru */,
-			);
-			name = Localizable.strings;
-			sourceTree = "<group>";
-		};
-/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		1F1AB72CF2A8B1266BF074EE /* Debug */ = {
@@ -539,6 +582,40 @@
 				SDKROOT = iphoneos;
 			};
 			name = Release;
+		};
+		3DA5395A6D41E9EFFFA5745B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = si.korgi.app.uitests;
+				SDKROOT = iphoneos;
+				TEST_TARGET_NAME = Korgi;
+			};
+			name = Release;
+		};
+		457DBA7579A4E6BFDC861AC5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = si.korgi.app.uitests;
+				SDKROOT = iphoneos;
+				TEST_TARGET_NAME = Korgi;
+			};
+			name = Debug;
 		};
 		730EC2AB5D903C7B60B5BF34 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -735,6 +812,15 @@
 			buildConfigurations = (
 				1F1AB72CF2A8B1266BF074EE /* Debug */,
 				3505CA6774231C88172F8AF1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		4C5FEBF6A5453EF7D028BF1D /* Build configuration list for PBXNativeTarget "KorgiUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				457DBA7579A4E6BFDC861AC5 /* Debug */,
+				3DA5395A6D41E9EFFFA5745B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

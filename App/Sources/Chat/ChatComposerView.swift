@@ -58,6 +58,7 @@ struct ChatComposerView: View {
                 .foregroundStyle(KorgiTheme.textPrimary)
                 .tint(KorgiTheme.primary)
                 .disabled(viewModel.isOffline)
+                .accessibilityIdentifier("chat.composer_field")
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
 
@@ -87,6 +88,8 @@ struct ChatComposerView: View {
                             .foregroundStyle(KorgiTheme.textPrimary)
                             .frame(width: 30, height: 30)
                             .background(KorgiTheme.surfaceSubtle.opacity(0.85), in: Circle())
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .disabled(viewModel.isOffline)
                     .accessibilityLabel(NSLocalizedString("chat.composer.attach", comment: ""))
@@ -98,19 +101,25 @@ struct ChatComposerView: View {
                                 .resizable()
                                 .scaledToFit()
                                 .frame(width: 15, height: 11)
+                                .accessibilityHidden(true)
                             Text(currentModelShortName)
                                 .font(.caption.weight(.medium))
                                 .lineLimit(1)
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
                         }
                         .foregroundStyle(KorgiTheme.textPrimary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(KorgiTheme.surfaceSubtle.opacity(0.85), in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.isOffline)
+                    .accessibilityLabel(NSLocalizedString("chat.model.picker_title", comment: ""))
+                    .accessibilityValue(currentModelShortName)
 
                     Spacer()
 
@@ -127,6 +136,8 @@ struct ChatComposerView: View {
                                     Circle()
                                         .stroke(KorgiTheme.border, lineWidth: 0.75)
                                 )
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(NSLocalizedString("chat.composer.stop", comment: ""))
@@ -159,6 +170,7 @@ struct ChatComposerView: View {
                             }
                             .disabled(sendDisabled)
                             .accessibilityLabel(NSLocalizedString("chat.composer.send", comment: ""))
+                            .accessibilityIdentifier("chat.send_button")
                         } else {
                             Button {
                                 Task { await viewModel.sendCurrentMessage() }
@@ -168,11 +180,12 @@ struct ChatComposerView: View {
                             .buttonStyle(.plain)
                             .disabled(sendDisabled)
                             .accessibilityLabel(NSLocalizedString("chat.composer.send", comment: ""))
+                            .accessibilityIdentifier("chat.send_button")
                         }
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.bottom, 10)
+                .padding(.bottom, 4)
             }
             .background {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -209,6 +222,8 @@ struct ChatComposerView: View {
                     : KorgiTheme.primary,
                 in: Circle()
             )
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
     }
 
     private var queuedMessagesStrip: some View {
@@ -239,6 +254,8 @@ struct ChatComposerView: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.subheadline)
                             .foregroundStyle(KorgiTheme.textSecondary)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(NSLocalizedString("chat.queue.cancel", comment: ""))
@@ -272,7 +289,8 @@ struct ChatComposerView: View {
                 Image(systemName: "xmark")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(KorgiTheme.textSecondary)
-                    .padding(4)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(NSLocalizedString("common.close", comment: ""))
@@ -336,14 +354,16 @@ private struct PendingAttachmentChip: View {
 
             Button(action: onRemove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.caption2.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(width: 20, height: 20)
                     .background(Color.black.opacity(0.72), in: Circle())
                     .overlay(Circle().stroke(Color.white.opacity(0.85), lineWidth: 1))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .offset(x: 6, y: -6)
+            .offset(x: 14, y: -14)
             .accessibilityLabel(NSLocalizedString("chat.attachments.remove", comment: ""))
         }
         .padding(.trailing, 6)
@@ -382,7 +402,7 @@ private struct PendingAttachmentChip: View {
                             .scaleEffect(0.8)
                     }
                     Text("\(Int((progress * 100).rounded()))%")
-                        .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                        .font(.caption2.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.white)
                 }
 
@@ -395,7 +415,7 @@ private struct PendingAttachmentChip: View {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.caption.weight(.bold))
                                 Text(NSLocalizedString("chat.error.retry", comment: ""))
-                                    .font(.system(size: 9, weight: .semibold))
+                                    .font(.caption2.weight(.semibold))
                             }
                             .foregroundStyle(.white)
                         }

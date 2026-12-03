@@ -70,6 +70,20 @@ targets:
       - package: KorgiCore
       - package: KorgiPersistence
 
+  KorgiUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: si.korgi.app.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Korgi
+        CODE_SIGN_STYLE: Automatic
+    dependencies:
+      - target: Korgi
+
 schemes:
   Korgi:
     build:
@@ -77,12 +91,14 @@ schemes:
         Korgi: all
         KorgiNotificationService: all
         KorgiTests: [test]
+        KorgiUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
         - KorgiTests
+        - KorgiUITests
     profile:
       config: Release
     analyze:

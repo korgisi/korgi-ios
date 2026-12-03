@@ -141,7 +141,7 @@ struct StoredMessageRow: View {
         let canBookmark = message.canBookmark(inIncognitoChat: isIncognito) && onToggleBookmark != nil
 
         if canCopy || canBookmark {
-            HStack(spacing: 14) {
+            HStack(spacing: 4) {
                 if canCopy {
                     Button {
                         onCopyMessage?(message)
@@ -149,7 +149,7 @@ struct StoredMessageRow: View {
                         Image(systemName: "doc.on.doc")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(KorgiTheme.textMuted)
-                            .frame(width: 28, height: 28)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -163,7 +163,7 @@ struct StoredMessageRow: View {
                         Image(systemName: message.isBookmarked ? "bookmark.fill" : "bookmark")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(message.isBookmarked ? KorgiTheme.primary : KorgiTheme.textMuted)
-                            .frame(width: 28, height: 28)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -178,7 +178,7 @@ struct StoredMessageRow: View {
 
                 Spacer()
             }
-            .padding(.top, 2)
+            .padding(.top, -6)
         }
     }
 
@@ -335,6 +335,7 @@ struct BotAttributionHeader: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -386,6 +387,11 @@ struct CollapsibleReasoningView: View {
             RoundedRectangle(cornerRadius: 10)
                 .stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.6)
         )
+        .accessibilityValue(
+            isExpanded
+                ? NSLocalizedString("a11y.reasoning.expanded", comment: "")
+                : NSLocalizedString("a11y.reasoning.collapsed", comment: "")
+        )
     }
 }
 
@@ -433,6 +439,7 @@ struct StopReasonFooterView: View {
         }
         .foregroundStyle(.orange)
         .padding(.top, 2)
+        .accessibilityElement(children: .combine)
     }
 }
 

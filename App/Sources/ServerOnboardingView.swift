@@ -8,6 +8,7 @@ struct ServerOnboardingView: View {
     @State private var isVerifying: Bool = false
     @State private var connectionError: ServerConnectionError?
     @FocusState private var isURLFieldFocused: Bool
+    @ScaledMetric(relativeTo: .largeTitle) private var heroIconSize: CGFloat = 48
 
     private var trimmedInput: String {
         urlText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -24,13 +25,15 @@ struct ServerOnboardingView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     VStack(spacing: 12) {
                         Image(systemName: "server.rack")
-                            .font(.system(size: 48))
+                            .font(.system(size: heroIconSize))
                             .foregroundStyle(.tint)
                             .padding(.top, 24)
+                            .accessibilityHidden(true)
 
                         Text(NSLocalizedString("onboarding.title", comment: ""))
                             .font(.title2.bold())
                             .multilineTextAlignment(.center)
+                            .accessibilityAddTraits(.isHeader)
 
                         Text(NSLocalizedString("onboarding.subtitle", comment: ""))
                             .font(.subheadline)
@@ -47,6 +50,7 @@ struct ServerOnboardingView: View {
                             NSLocalizedString("onboarding.url_placeholder", comment: ""),
                             text: $urlText
                         )
+                        .accessibilityIdentifier("onboarding.url_field")
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
@@ -105,6 +109,7 @@ struct ServerOnboardingView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .disabled(trimmedInput.isEmpty || isVerifying)
+                    .accessibilityIdentifier("onboarding.continue_button")
                 }
                 .padding(24)
                 .frame(maxWidth: 480)

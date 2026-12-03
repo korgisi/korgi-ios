@@ -56,6 +56,7 @@ struct LoginView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(NSLocalizedString("login.title", comment: ""))
                             .font(.title2.bold())
+                            .accessibilityAddTraits(.isHeader)
                         Text(NSLocalizedString("login.subtitle", comment: ""))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -69,6 +70,7 @@ struct LoginView: View {
                                 NSLocalizedString("login.username_placeholder", comment: ""),
                                 text: $username
                             )
+                            .accessibilityIdentifier("login.username_field")
                             .textContentType(.username)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled(true)
@@ -89,6 +91,7 @@ struct LoginView: View {
                                 NSLocalizedString("login.password_placeholder", comment: ""),
                                 text: $password
                             )
+                            .accessibilityIdentifier("login.password_field")
                             .textContentType(.password)
                             .submitLabel(.go)
                             .focused($focusedField, equals: .password)
@@ -130,6 +133,7 @@ struct LoginView: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .disabled(!canSubmit)
+                    .accessibilityIdentifier("login.submit_button")
                 }
                 .padding(24)
                 .frame(maxWidth: 480)
@@ -152,6 +156,7 @@ struct LoginView: View {
             Image(systemName: "checkmark.shield.fill")
                 .font(.title3)
                 .foregroundStyle(.green)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
