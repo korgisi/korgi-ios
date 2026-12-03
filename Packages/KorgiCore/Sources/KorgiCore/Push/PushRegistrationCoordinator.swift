@@ -3,10 +3,11 @@ import Foundation
 import os
 
 /// Non-secret metadata tracking when the current server's push relay token expires and
-/// which APNs token / environment / serverId it was bound to.
+/// which relay endpoint / APNs token / environment / serverId it was bound to.
 ///
 /// Secrets (`relayToken`, `encryptionKey`, raw APNs token) are NEVER stored here.
 public struct PushRegistrationMetadata: Equatable, Hashable, Sendable, Codable {
+    public let relayEndpoint: String?
     public let serverId: String
     public let deviceTokenHash: String
     public let environment: DeviceEnvironment
@@ -14,12 +15,14 @@ public struct PushRegistrationMetadata: Equatable, Hashable, Sendable, Codable {
     public let lastRegisteredAt: Date
 
     public init(
+        relayEndpoint: String? = nil,
         serverId: String,
         deviceTokenHash: String,
         environment: DeviceEnvironment,
         expiresAt: Date,
         lastRegisteredAt: Date
     ) {
+        self.relayEndpoint = relayEndpoint
         self.serverId = serverId
         self.deviceTokenHash = deviceTokenHash
         self.environment = environment
@@ -104,8 +107,15 @@ public final class InMemoryPushRegistrationMetadataStore: PushRegistrationMetada
 }
 
 public protocol DeviceRegistrationAPI: Sendable {
-    func registerDevice(_ request: RegisterDeviceRequest) async throws(KorgiAPIError) -> Device
-    func unregisterDevice(token: String) async throws(KorgiAPIError) -> OkResponse
+    func registerDevice(
+        _ request: RegisterDeviceRequest,
+        at serverURL: ServerURL?
+    ) async throws(KorgiAPIError) -> Device
+
+    func unregisterDevice(
+        token: String,
+        at serverURL: ServerURL?
+    ) async throws(KorgiAPIError) -> OkResponse
 }
 
 extension KorgiAPIClient: DeviceRegistrationAPI {}
@@ -116,6 +126,7 @@ public enum PushRegistrationOutcome: Equatable, Sendable {
 }
 
 public enum PushRegistrationCoordinatorError: Error, Equatable, Sendable {
+    case cancelled
     case relayFailed(PushRelayError)
     case serverFailed(KorgiAPIError)
     case keychainFailure
@@ -179,19 +190,23 @@ public final class PushRegistrationCoordinator: Sendable {
 
     public func needsRelayRefresh(
         for serverURL: ServerURL,
+        relayEndpoint: String,
         deviceTokenHex: String,
         environment: DeviceEnvironment,
         serverId: String
     ) -> Bool {
         guard let existingRelayToken = try? credentialStore.pushRelayToken(for: serverURL),
               !existingRelayToken.isEmpty,
-              let meta = metadataStore.load(for: serverURL)
+              let meta = metadataStore.load(for: serverURL),
+              let storedRelayEndpoint = meta.relayEndpoint,
+              !storedRelayEndpoint.isEmpty
         else {
             return true
         }
         let normalizedServerId = serverId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let tokenHash = PushRegistrationMetadata.hashDeviceToken(deviceTokenHex)
-        if meta.serverId != normalizedServerId ||
+        if storedRelayEndpoint != relayEndpoint ||
+            meta.serverId != normalizedServerId ||
             meta.deviceTokenHash != tokenHash ||
             meta.environment != environment
         {
@@ -207,13 +222,21 @@ public final class PushRegistrationCoordinator: Sendable {
         pushConfig: PushConfig?,
         deviceTokenHex: String,
         environment: DeviceEnvironment,
-        locale: String = DeviceLocaleFormatter.bcp47Identifier()
+        locale: String = DeviceLocaleFormatter.bcp47Identifier(),
+        shouldCommit: @Sendable () -> Bool = { true }
     ) async throws(PushRegistrationCoordinatorError) -> PushRegistrationOutcome {
         guard let config = Self.isPushSupported(
             pushFeatureEnabled: pushFeatureEnabled,
             pushConfig: pushConfig
         ) else {
             return .skippedPushDisabled
+        }
+
+        let normalizedRelayEndpoint: String
+        do {
+            normalizedRelayEndpoint = try PushRelayClient.registerEndpointURL(from: config.relayUrl).absoluteString
+        } catch let error {
+            throw .relayFailed(error)
         }
 
         let normalizedServerId = config.serverId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -225,10 +248,14 @@ public final class PushRegistrationCoordinator: Sendable {
 
         if needsRelayRefresh(
             for: serverURL,
+            relayEndpoint: normalizedRelayEndpoint,
             deviceTokenHex: deviceTokenHex,
             environment: environment,
             serverId: normalizedServerId
         ) {
+            if Task.isCancelled || !shouldCommit() {
+                throw .cancelled
+            }
             let relayResponse: PushRelayRegisterResponse
             do {
                 relayResponse = try await relayClient.register(
@@ -241,12 +268,6 @@ public final class PushRegistrationCoordinator: Sendable {
                 )
             } catch let error {
                 throw .relayFailed(error)
-            }
-
-            do {
-                try credentialStore.savePushRelayToken(relayResponse.relayToken, for: serverURL)
-            } catch {
-                throw .keychainFailure
             }
 
             relayToken = relayResponse.relayToken
@@ -263,12 +284,34 @@ public final class PushRegistrationCoordinator: Sendable {
             refreshedRelayToken = false
         }
 
-        let encryptionKeyBase64: String
-        do {
-            let keyData = try credentialStore.loadOrGeneratePushEncryptionKey(for: serverURL)
-            encryptionKeyBase64 = keyData.base64EncodedString()
-        } catch {
-            throw .keychainFailure
+        if Task.isCancelled || !shouldCommit() {
+            throw .cancelled
+        }
+
+        // Never transmit a 32-byte AES preview key over plain HTTP (local network LAN servers).
+        // Over HTTPS, prepare the key in memory and persist only after the server accepts the device
+        // registration so cancelled/stale attempts cannot write secrets after logout.
+        let pendingNewEncryptionKey: Data?
+        let encryptionKeyBase64: String?
+        if serverURL.scheme.lowercased() == "https" {
+            let existingKey: Data?
+            do {
+                existingKey = try credentialStore.pushEncryptionKey(for: serverURL)
+            } catch {
+                throw .keychainFailure
+            }
+            if let existingKey {
+                pendingNewEncryptionKey = nil
+                encryptionKeyBase64 = existingKey.base64EncodedString()
+            } else {
+                let symmetricKey = SymmetricKey(size: .bits256)
+                let generated = symmetricKey.withUnsafeBytes { Data($0) }
+                pendingNewEncryptionKey = generated
+                encryptionKeyBase64 = generated.base64EncodedString()
+            }
+        } else {
+            pendingNewEncryptionKey = nil
+            encryptionKeyBase64 = nil
         }
 
         let device: Device
@@ -280,14 +323,33 @@ public final class PushRegistrationCoordinator: Sendable {
                     environment: environment,
                     locale: locale,
                     encryptionKey: encryptionKeyBase64
-                )
+                ),
+                at: serverURL
             )
         } catch let error {
             throw .serverFailed(error)
         }
 
+        if Task.isCancelled || !shouldCommit() {
+            throw .cancelled
+        }
+
+        // Commit new Keychain secrets & metadata only after POST /api/v1/devices succeeds
+        // so a failed device POST never leaves a mismatched (relayToken, metadata) pair.
+        do {
+            if refreshedRelayToken {
+                try credentialStore.savePushRelayToken(relayToken, for: serverURL)
+            }
+            if let pendingNewEncryptionKey {
+                try credentialStore.savePushEncryptionKey(pendingNewEncryptionKey, for: serverURL)
+            }
+        } catch {
+            throw .keychainFailure
+        }
+
         metadataStore.save(
             PushRegistrationMetadata(
+                relayEndpoint: normalizedRelayEndpoint,
                 serverId: normalizedServerId,
                 deviceTokenHash: tokenHash,
                 environment: environment,

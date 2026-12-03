@@ -3,6 +3,7 @@ import Foundation
 import KorgiCore
 import KorgiPersistence
 import Observation
+import os
 import SwiftUI
 import UIKit
 
@@ -104,9 +105,19 @@ final class AppSessionController {
     private var realtimeTask: Task<Void, Never>?
     private var bannerDismissTask: Task<Void, Never>?
     private var pushRegisterTask: Task<Void, Never>?
-    private var authSessionGeneration: Int = 0
-    private var currentScenePhase: ScenePhase = .active
+    private let authGenerationLock = OSAllocatedUnfairLock<Int>(initialState: 0)
+    private var authSessionGeneration: Int = 0 {
+        didSet {
+            let current = authSessionGeneration
+            authGenerationLock.withLock { $0 = current }
+        }
+    }
+    private var notificationMutationVersion: Int = 0
+    private var chatListReloadSequence: Int = 0
+    private var recentlyPresentedInAppNotifications: [String: Date] = [:]
+    private var currentScenePhase: ScenePhase?
     private var wasBackgrounded: Bool = false
+    private var isSigningOut: Bool = false
     private var hasRequestedPushPermissionThisSession: Bool = false
     private var latestAPNsDeviceTokenHex: String?
 
@@ -187,14 +198,16 @@ final class AppSessionController {
                 self.activeSession = self.sessionStore.load()
                 if case .login = newRoute {
                     self.authSessionGeneration += 1
+                    self.chatListReloadSequence += 1
+                    self.notificationMutationVersion += 1
                     self.stopRealtimeEvents()
-                    self.pushRegisterTask?.cancel()
-                    self.pushRegisterTask = nil
+                    await self.quiescePushRegistration()
                     self.me = nil
                     self.isOffline = false
                     self.notifications = []
                     self.unreadNotificationCount = 0
                     self.inAppNotificationBanner = nil
+                    self.recentlyPresentedInAppNotifications = [:]
                     self.liveRunStatusByChatId = [:]
                     self.liveGoalStatusByChatId = [:]
                     self.isPushRegisteredOnServer = false
@@ -219,10 +232,11 @@ final class AppSessionController {
                 if self.activeChatId == payload.chatId {
                     return true
                 }
-                // Avoid double banner when SSE is already connected and displays our in-app banner
-                // for stored follow-up notifications.
-                if self.isRealtimeConnected,
-                   payload.kind == .scheduledFollowUpCompleted || payload.kind == .scheduledFollowUpFailed
+                // Suppress a follow-up system banner only when a matching in-app banner
+                // was actually presented for that notification.
+                if payload.kind == .scheduledFollowUpCompleted || payload.kind == .scheduledFollowUpFailed,
+                   let notificationId = payload.notificationId,
+                   self.hasPresentedInAppNotification(id: notificationId)
                 {
                     return true
                 }
@@ -269,7 +283,7 @@ final class AppSessionController {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     await self.refreshAuthenticatedSession(for: session.serverURL)
-                    await self.refreshNotifications()
+                    _ = await self.refreshNotifications()
                     await self.ensurePushRegistered(
                         for: session.serverURL,
                         requestPermissionIfNeeded: false
@@ -304,7 +318,10 @@ final class AppSessionController {
             to: serverURL,
             serverInfo: info
         )
+        self.isSigningOut = false
         self.authSessionGeneration += 1
+        self.chatListReloadSequence += 1
+        self.notificationMutationVersion += 1
         self.hasRequestedPushPermissionThisSession = false
         self.activeSession = sessionStore.load()
         self.route = coordinator.currentRoute
@@ -313,12 +330,17 @@ final class AppSessionController {
 
     // MARK: - Launch, Refresh & Realtime Events
 
-    func bootstrapAuthenticatedSession(for serverURL: ServerURL) async {
+    func bootstrapAuthenticatedSession(for serverURL: ServerURL, scenePhase: ScenePhase) async {
+        currentScenePhase = scenePhase
+        if scenePhase == .background {
+            wasBackgrounded = true
+        }
+
         let cached = await sessionManager.loadCachedBootstrap(for: serverURL)
         cachedChatList = cached.chats
         cachedBots = cached.bots
         await refreshAuthenticatedSession(for: serverURL)
-        await refreshNotifications()
+        _ = await refreshNotifications()
         if currentScenePhase == .active {
             startRealtimeEvents(for: serverURL)
         }
@@ -327,10 +349,12 @@ final class AppSessionController {
 
     func refreshAuthenticatedSession(for serverURL: ServerURL) async {
         guard !isRefreshing else { return }
+        let generation = authSessionGeneration
         isRefreshing = true
         defer { isRefreshing = false }
 
         let snapshot = await sessionManager.refreshSession(for: serverURL, fallbackMe: me)
+        guard authSessionGeneration == generation else { return }
         activeSession = sessionStore.load()
         apply(snapshot)
         if activeBotFilter != .all {
@@ -345,19 +369,39 @@ final class AppSessionController {
 
     func reloadFilteredChats() async {
         guard let serverURL = activeSession?.serverURL else { return }
+        let generation = authSessionGeneration
+        chatListReloadSequence += 1
+        let expectedSequence = chatListReloadSequence
+        let filter = activeBotFilter
+
         do {
-            let list = try await apiClient.listChats(botId: activeBotFilter.queryParam)
+            let list = try await apiClient.listChats(botId: filter.queryParam)
+            guard authSessionGeneration == generation,
+                  chatListReloadSequence == expectedSequence
+            else {
+                return
+            }
             isOffline = false
             cachedChatList = list
             reconcileLiveStatuses(against: list)
-            if activeBotFilter == .all {
+            if filter == .all {
                 try? await offlineCache.saveChatList(list, for: serverURL)
             }
         } catch let error {
+            guard authSessionGeneration == generation,
+                  chatListReloadSequence == expectedSequence
+            else {
+                return
+            }
             if error.isOfflineError {
                 isOffline = true
                 if let cached = try? await offlineCache.loadChatList(for: serverURL) {
-                    switch activeBotFilter {
+                    guard authSessionGeneration == generation,
+                          chatListReloadSequence == expectedSequence
+                    else {
+                        return
+                    }
+                    switch filter {
                     case .all:
                         cachedChatList = cached
                     case .regularOnly:
@@ -372,7 +416,9 @@ final class AppSessionController {
 
     func refreshBots() async {
         guard let serverURL = activeSession?.serverURL else { return }
+        let generation = authSessionGeneration
         if let bots = try? await apiClient.listBots() {
+            guard authSessionGeneration == generation else { return }
             cachedBots = bots
             try? await offlineCache.saveBots(bots, for: serverURL)
         }
@@ -380,42 +426,94 @@ final class AppSessionController {
 
     // MARK: - Notifications
 
-    func refreshNotifications() async {
+    /// Fetches `GET /api/v1/notifications` and returns `true` on success.
+    /// Preserves local mutations (realtime arrivals or read updates) that occur while the GET is pending.
+    @discardableResult
+    func refreshNotifications() async -> Bool {
         let generation = authSessionGeneration
         isLoadingNotifications = true
         notificationsError = nil
         defer { isLoadingNotifications = false }
 
-        do {
-            let fetched = try await apiClient.listNotifications()
-            guard authSessionGeneration == generation else { return }
-            isOffline = false
-            applyNotifications(NotificationListOrder.sorted(fetched))
-        } catch let error {
-            guard authSessionGeneration == generation else { return }
-            if error.isOfflineError {
-                isOffline = true
-                if notifications.isEmpty {
-                    notificationsError = NSLocalizedString("offline.banner", comment: "")
+        for attempt in 0..<2 {
+            let startMutationVersion = notificationMutationVersion
+            let snapshotBeforeFetch = notifications
+            do {
+                let fetched = try await apiClient.listNotifications()
+                guard authSessionGeneration == generation else { return false }
+                isOffline = false
+
+                if notificationMutationVersion == startMutationVersion {
+                    applyNotifications(NotificationListOrder.sorted(fetched))
+                    return true
                 }
-            } else if error.errorCode != .unauthorized && error.errorCode != .appOutdated {
-                notificationsError = NSLocalizedString("notifications.error.load", comment: "")
+
+                // A local realtime insert or read action occurred while GET was in flight.
+                // Retry once to get a clean server snapshot; if still overlapping, reconcile.
+                if attempt == 0 {
+                    continue
+                }
+                let reconciled = reconcileFetchedNotifications(
+                    fetched,
+                    againstBeforeFetch: snapshotBeforeFetch,
+                    currentLocal: notifications
+                )
+                applyNotifications(reconciled)
+                return true
+            } catch let error {
+                guard authSessionGeneration == generation else { return false }
+                if error.isOfflineError {
+                    isOffline = true
+                    if notifications.isEmpty {
+                        notificationsError = NSLocalizedString("offline.banner", comment: "")
+                    }
+                } else if error.errorCode != .unauthorized && error.errorCode != .appOutdated {
+                    notificationsError = NSLocalizedString("notifications.error.load", comment: "")
+                }
+                return false
             }
         }
+        return false
     }
 
     func refreshUnreadNotifications() async {
-        await refreshNotifications()
+        _ = await refreshNotifications()
+    }
+
+    private func reconcileFetchedNotifications(
+        _ fetched: [NotificationDTO],
+        againstBeforeFetch before: [NotificationDTO],
+        currentLocal: [NotificationDTO]
+    ) -> [NotificationDTO] {
+        let beforeById = Dictionary(uniqueKeysWithValues: before.map { ($0.id, $0) })
+        let currentById = Dictionary(uniqueKeysWithValues: currentLocal.map { ($0.id, $0) })
+        let fetchedIds = Set(fetched.map(\.id))
+
+        // Preserve local read states applied while GET was in flight.
+        var merged: [NotificationDTO] = fetched.map { item in
+            if let local = currentById[item.id], !local.isUnread, item.isUnread {
+                return local
+            }
+            return item
+        }
+
+        // Preserve newly arrived realtime notifications not present in the older GET snapshot.
+        for local in currentLocal where !fetchedIds.contains(local.id) && beforeById[local.id] == nil {
+            merged.append(local)
+        }
+
+        return NotificationListOrder.sorted(merged)
     }
 
     func markNotificationRead(_ notification: NotificationDTO) async {
         guard notification.isUnread else { return }
         let generation = authSessionGeneration
+        notificationMutationVersion += 1
         applyNotifications(
             NotificationListOrder.markingRead(ids: [notification.id], in: notifications)
         )
         updateChatUnreadCountLocally(chatId: notification.chatId)
-        SystemPushManager.clearDeliveredNotifications(forChatId: notification.chatId)
+        SystemPushManager.clearDeliveredNotification(notificationId: notification.id)
 
         do {
             _ = try await apiClient.markNotificationsRead(ids: [notification.id])
@@ -424,7 +522,7 @@ final class AppSessionController {
         } catch {
             // Re-sync from server on failure so local unread state stays truthful.
             if authSessionGeneration == generation {
-                await refreshNotifications()
+                _ = await refreshNotifications()
             }
         }
     }
@@ -439,8 +537,9 @@ final class AppSessionController {
 
         // If the chat list reports unread notifications we haven't loaded yet, fetch them first.
         let chatReportsUnread = (cachedChatList.allItems.first(where: { $0.id == chatId })?.unreadNotificationCount ?? 0) > 0
+        var fetchSucceeded = true
         if unreadIds.isEmpty && chatReportsUnread {
-            await refreshNotifications()
+            fetchSucceeded = await refreshNotifications()
             guard authSessionGeneration == generation else { return }
             unreadIds = notifications
                 .filter { $0.chatId == chatId && $0.isUnread }
@@ -448,7 +547,8 @@ final class AppSessionController {
         }
 
         guard !unreadIds.isEmpty else {
-            if chatReportsUnread {
+            // Only clear the chat's unread count when the inbox fetch succeeded and confirmed 0 unread.
+            if chatReportsUnread && fetchSucceeded {
                 cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
                     item.updating(unreadNotificationCount: 0)
                 }
@@ -457,6 +557,7 @@ final class AppSessionController {
         }
 
         let idSet = Set(unreadIds)
+        notificationMutationVersion += 1
         applyNotifications(NotificationListOrder.markingRead(ids: idSet, in: notifications))
         cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
             item.updating(unreadNotificationCount: 0)
@@ -464,6 +565,7 @@ final class AppSessionController {
 
         var hadFailure = false
         for batch in NotificationBatcher.chunkIds(unreadIds) {
+            guard authSessionGeneration == generation else { return }
             do {
                 _ = try await apiClient.markNotificationsRead(ids: batch)
             } catch {
@@ -473,7 +575,7 @@ final class AppSessionController {
 
         guard authSessionGeneration == generation else { return }
         if hadFailure {
-            await refreshNotifications()
+            _ = await refreshNotifications()
         }
         await reloadFilteredChats()
     }
@@ -487,11 +589,13 @@ final class AppSessionController {
         isMarkingAllNotificationsRead = true
         defer { isMarkingAllNotificationsRead = false }
 
+        notificationMutationVersion += 1
         applyNotifications(NotificationListOrder.markingRead(ids: Set(unreadIds), in: notifications))
         SystemPushManager.clearAllDeliveredNotifications()
 
         var hadFailure = false
         for batch in NotificationBatcher.chunkIds(unreadIds) {
+            guard authSessionGeneration == generation else { return }
             do {
                 _ = try await apiClient.markNotificationsRead(ids: batch)
             } catch {
@@ -501,7 +605,7 @@ final class AppSessionController {
 
         guard authSessionGeneration == generation else { return }
         if hadFailure {
-            await refreshNotifications()
+            _ = await refreshNotifications()
         }
         await reloadFilteredChats()
     }
@@ -512,9 +616,25 @@ final class AppSessionController {
         inAppNotificationBanner = nil
     }
 
+    private func hasPresentedInAppNotification(id: String) -> Bool {
+        if inAppNotificationBanner?.id == id {
+            return true
+        }
+        pruneRecentlyPresentedInAppNotifications()
+        return recentlyPresentedInAppNotifications[id] != nil
+    }
+
+    private func pruneRecentlyPresentedInAppNotifications(now: Date = Date()) {
+        let cutoff = now.addingTimeInterval(-30)
+        recentlyPresentedInAppNotifications = recentlyPresentedInAppNotifications.filter { $0.value >= cutoff }
+    }
+
     private func showInAppNotificationBanner(_ notification: NotificationDTO) {
         let bannersEnabled = UserDefaults.standard.object(forKey: "korgi.inAppNotifications") as? Bool ?? true
         guard bannersEnabled else { return }
+
+        pruneRecentlyPresentedInAppNotifications()
+        recentlyPresentedInAppNotifications[notification.id] = Date()
 
         bannerDismissTask?.cancel()
         inAppNotificationBanner = notification
@@ -556,15 +676,16 @@ final class AppSessionController {
     }
 
     func requestPushPermissionAndRegister() async {
-        guard let serverURL = activeSession?.serverURL else { return }
+        guard !isSigningOut, let serverURL = activeSession?.serverURL else { return }
         hasRequestedPushPermissionThisSession = true
         pushPermissionState = await SystemPushManager.requestAuthorizationAndRegister()
         if pushPermissionState.canReceivePushes, let tokenHex = latestAPNsDeviceTokenHex {
-            await registerDeviceWithPushRelay(serverURL: serverURL, deviceTokenHex: tokenHex)
+            await schedulePushRegistration(for: serverURL, deviceTokenHex: tokenHex)
         }
     }
 
     func ensurePushRegistered(for serverURL: ServerURL, requestPermissionIfNeeded: Bool) async {
+        guard !isSigningOut, activeSession?.serverURL == serverURL else { return }
         guard PushRegistrationCoordinator.isPushSupported(
             pushFeatureEnabled: activeSession?.pushFeatureEnabled,
             pushConfig: activeSession?.pushConfig
@@ -580,46 +701,72 @@ final class AppSessionController {
             pushPermissionState = await SystemPushManager.registerIfAlreadyAuthorized()
         }
 
+        guard !isSigningOut, activeSession?.serverURL == serverURL else { return }
         if pushPermissionState.canReceivePushes, let tokenHex = latestAPNsDeviceTokenHex {
-            await registerDeviceWithPushRelay(serverURL: serverURL, deviceTokenHex: tokenHex)
+            await schedulePushRegistration(for: serverURL, deviceTokenHex: tokenHex)
         }
     }
 
     private func handleAPNsDeviceToken(_ tokenHex: String) {
         latestAPNsDeviceTokenHex = tokenHex
-        guard case .authenticated(let session) = route else { return }
-        pushRegisterTask?.cancel()
-        pushRegisterTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.registerDeviceWithPushRelay(
-                serverURL: session.serverURL,
+        guard !isSigningOut, case .authenticated(let session) = route else { return }
+        Task { @MainActor [weak self] in
+            await self?.schedulePushRegistration(
+                for: session.serverURL,
                 deviceTokenHex: tokenHex
             )
         }
     }
 
-    private func registerDeviceWithPushRelay(serverURL: ServerURL, deviceTokenHex: String) async {
+    /// Single login-scoped owner for all push registration attempts so logout can cancel
+    /// and quiesce any in-flight relay/device registration before clearing Keychain secrets.
+    private func schedulePushRegistration(for serverURL: ServerURL, deviceTokenHex: String) async {
+        guard !isSigningOut, activeSession?.serverURL == serverURL else { return }
         let generation = authSessionGeneration
-        guard activeSession?.serverURL == serverURL else { return }
+        let pushFeatureEnabled = activeSession?.pushFeatureEnabled
+        let pushConfig = activeSession?.pushConfig
+        let generationLock = authGenerationLock
 
-        let outcome = try? await pushCoordinator.registerIfSupported(
-            serverURL: serverURL,
-            pushFeatureEnabled: activeSession?.pushFeatureEnabled,
-            pushConfig: activeSession?.pushConfig,
-            deviceTokenHex: deviceTokenHex,
-            environment: AppConstants.resolvedAPSEnvironment(),
-            locale: DeviceLocaleFormatter.bcp47Identifier()
-        )
-        guard authSessionGeneration == generation else { return }
+        pushRegisterTask?.cancel()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = try? await self.pushCoordinator.registerIfSupported(
+                serverURL: serverURL,
+                pushFeatureEnabled: pushFeatureEnabled,
+                pushConfig: pushConfig,
+                deviceTokenHex: deviceTokenHex,
+                environment: AppConstants.resolvedAPSEnvironment(),
+                locale: DeviceLocaleFormatter.bcp47Identifier(),
+                shouldCommit: {
+                    generationLock.withLock { $0 == generation }
+                }
+            )
+            guard !Task.isCancelled,
+                  !self.isSigningOut,
+                  self.authSessionGeneration == generation,
+                  self.activeSession?.serverURL == serverURL
+            else {
+                return
+            }
 
-        switch outcome {
-        case .registered:
-            isPushRegisteredOnServer = true
-        case .skippedPushDisabled, .none:
-            if outcome == .skippedPushDisabled {
-                isPushRegisteredOnServer = false
+            switch outcome {
+            case .registered:
+                self.isPushRegisteredOnServer = true
+            case .skippedPushDisabled:
+                self.isPushRegisteredOnServer = false
+            case .none:
+                break
             }
         }
+        pushRegisterTask = task
+        await task.value
+    }
+
+    private func quiescePushRegistration() async {
+        let existing = pushRegisterTask
+        pushRegisterTask = nil
+        existing?.cancel()
+        await existing?.value
     }
 
     // MARK: - Realtime SSE Channel (`GET /api/v1/events`)
@@ -690,7 +837,7 @@ final class AppSessionController {
         else { return }
 
         await refreshAuthenticatedSession(for: serverURL)
-        await refreshNotifications()
+        _ = await refreshNotifications()
         guard authSessionGeneration == expectedGeneration else { return }
         lastRealtimeReconnectSignal = UUID()
     }
@@ -718,6 +865,7 @@ final class AppSessionController {
 
         case .goalUpdated(let chatId, let goalId, let status):
             if let chatId {
+                chatListReloadSequence += 1
                 let normalizedStatus = status?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let signal = RealtimeGoalUpdatedSignal(
                     chatId: chatId,
@@ -739,8 +887,10 @@ final class AppSessionController {
 
         case .notificationCreated(let notification):
             if let notification {
+                let alreadyReadLocally = notifications.first(where: { $0.id == notification.id }).map { !$0.isUnread } ?? false
+                notificationMutationVersion += 1
                 applyNotifications(NotificationListOrder.inserting(notification, into: notifications))
-                if notification.isUnread {
+                if notification.isUnread && !alreadyReadLocally {
                     if activeChatId == notification.chatId {
                         await markNotificationRead(notification)
                     } else {
@@ -749,11 +899,12 @@ final class AppSessionController {
                     }
                 }
             } else {
-                await refreshNotifications()
+                _ = await refreshNotifications()
             }
             await reloadFilteredChats()
 
         case .runStatus(let runId, let chatId, let status, let stopReason):
+            chatListReloadSequence += 1
             let signal = RealtimeRunStatusSignal(
                 runId: runId,
                 chatId: chatId,
@@ -887,9 +1038,12 @@ final class AppSessionController {
 
     func signOut() async {
         let serverURL = activeSession?.serverURL
+        isSigningOut = true
+        authSessionGeneration += 1
+        chatListReloadSequence += 1
+        notificationMutationVersion += 1
         stopRealtimeEvents()
-        pushRegisterTask?.cancel()
-        pushRegisterTask = nil
+        await quiescePushRegistration()
         dismissInAppNotificationBanner()
         await attachmentTransferManager.clearAll()
         await sessionManager.signOut(clearServerURL: false)
@@ -899,13 +1053,17 @@ final class AppSessionController {
         SystemPushManager.clearAllDeliveredNotifications()
         SystemPushManager.updateBadgeCount(0)
         clearInMemoryUserData(clearServer: false)
+        isSigningOut = false
     }
 
     func changeServer() async {
         let serverURL = activeSession?.serverURL
+        isSigningOut = true
+        authSessionGeneration += 1
+        chatListReloadSequence += 1
+        notificationMutationVersion += 1
         stopRealtimeEvents()
-        pushRegisterTask?.cancel()
-        pushRegisterTask = nil
+        await quiescePushRegistration()
         dismissInAppNotificationBanner()
         await attachmentTransferManager.clearAll()
         await sessionManager.changeServer()
@@ -915,6 +1073,7 @@ final class AppSessionController {
         SystemPushManager.clearAllDeliveredNotifications()
         SystemPushManager.updateBadgeCount(0)
         clearInMemoryUserData(clearServer: true)
+        isSigningOut = false
     }
 
     private func apply(_ snapshot: SessionBootstrapSnapshot) {
@@ -922,6 +1081,7 @@ final class AppSessionController {
             self.me = me
         }
         if let chats = snapshot.chats {
+            chatListReloadSequence += 1
             self.cachedChatList = chats
             reconcileLiveStatuses(against: chats)
         }
@@ -936,6 +1096,8 @@ final class AppSessionController {
 
     private func clearInMemoryUserData(clearServer: Bool) {
         authSessionGeneration += 1
+        chatListReloadSequence += 1
+        notificationMutationVersion += 1
         hasRequestedPushPermissionThisSession = false
         me = nil
         cachedChatList = ChatList()
@@ -945,6 +1107,7 @@ final class AppSessionController {
         unreadNotificationCount = 0
         notificationsError = nil
         inAppNotificationBanner = nil
+        recentlyPresentedInAppNotifications = [:]
         isPushRegisteredOnServer = false
         liveRunStatusByChatId = [:]
         liveGoalStatusByChatId = [:]

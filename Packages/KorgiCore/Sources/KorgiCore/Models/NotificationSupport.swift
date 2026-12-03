@@ -42,12 +42,20 @@ public enum NotificationListOrder {
     }
 
     /// Inserts or replaces a realtime `notification.created` item and keeps unread-first, newest-first order.
+    /// If the stored notification with the same ID is already read, preserves its read state against
+    /// a stale unread creation payload.
     public static func inserting(
         _ notification: NotificationDTO,
         into existing: [NotificationDTO]
     ) -> [NotificationDTO] {
+        let stored = existing.first { $0.id == notification.id }
+        let incoming = if let stored, !stored.isUnread, notification.isUnread {
+            stored
+        } else {
+            notification
+        }
         var filtered = existing.filter { $0.id != notification.id }
-        filtered.insert(notification, at: 0)
+        filtered.insert(incoming, at: 0)
         return sorted(filtered)
     }
 

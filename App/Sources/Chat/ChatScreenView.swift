@@ -578,6 +578,11 @@ struct ChatScreenView: View {
                         performPendingScrollIfReady(proxy: proxy)
                     }
                 }
+                .onChange(of: viewModel.isLoadingChat) { _, loading in
+                    if !loading && viewModel.pendingScrollTarget != nil {
+                        performPendingScrollIfReady(proxy: proxy)
+                    }
+                }
                 .onChange(of: viewModel.pendingScrollTarget) { _, target in
                     if target != nil {
                         performPendingScrollIfReady(proxy: proxy)

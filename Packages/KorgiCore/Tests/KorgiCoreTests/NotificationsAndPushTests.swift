@@ -8,7 +8,7 @@ struct NotificationsAndPushTests {
 
     // MARK: - Notification Sorting, Insertion & Batching
 
-    @Test("NotificationListOrder places unread first then newest createdAt, and realtime insertion deduplicates")
+    @Test("NotificationListOrder places unread first then newest createdAt, deduplicates, and preserves read state")
     func notificationOrderingAndInsertion() {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         let readNewest = NotificationDTO(
@@ -64,17 +64,26 @@ struct NotificationsAndPushTests {
         #expect(afterInsert.first?.id == "n-realtime")
         #expect(afterInsert.count == 5)
 
-        let afterRead = NotificationListOrder.markingRead(ids: ["n-realtime"], in: afterInsert, at: t0.addingTimeInterval(600))
+        let afterRead = NotificationListOrder.markingRead(
+            ids: ["n-realtime"],
+            in: afterInsert,
+            at: t0.addingTimeInterval(600)
+        )
         #expect(afterRead.first?.id == "n-unread-new")
         #expect(afterRead.first(where: { $0.id == "n-realtime" })?.isUnread == false)
+
+        // A stale unread creation event for an already-read ID must not revert it back to unread.
+        let afterStaleReplay = NotificationListOrder.inserting(realtimeArrival, into: afterRead)
+        #expect(afterStaleReplay.first?.id == "n-unread-new")
+        #expect(afterStaleReplay.first(where: { $0.id == "n-realtime" })?.isUnread == false)
     }
 
     @Test("NotificationBatcher splits IDs into deduplicated chunks of at most 200")
-    func notificationBatching() {
+    func notificationBatching() throws {
         let ids = (0..<450).map { "notif-\($0)" } + ["notif-0", "", "notif-10"]
         let batches = NotificationBatcher.chunkIds(ids)
 
-        #expect(batches.count == 3)
+        try #require(batches.count == 3)
         #expect(batches[0].count == 200)
         #expect(batches[1].count == 200)
         #expect(batches[2].count == 50)
@@ -202,7 +211,7 @@ struct NotificationsAndPushTests {
         #expect(try credentials.pushEncryptionKey(for: serverURL) == nil)
     }
 
-    @Test("PushRegistrationCoordinator binds relayToken + 32-byte Keychain key, reuses valid token, and refreshes before expiresAt")
+    @Test("PushRegistrationCoordinator binds relayToken + 32-byte Keychain key, reuses valid token, and refreshes on relayUrl change or before expiresAt")
     func pushCoordinatorFullLifecycleAndExpiryRefresh() async throws {
         let serverURL = try ServerURL(rawValue: "https://korgi.example.test")
         let serverId = String(repeating: "c", count: 64)
@@ -219,6 +228,10 @@ struct NotificationsAndPushTests {
             PushRelayRegisterResponse(
                 relayToken: "relay-token-refreshed-000000000000000000",
                 expiresAt: baseNow.addingTimeInterval(60 * 24 * 3600)
+            ),
+            PushRelayRegisterResponse(
+                relayToken: "relay-token-new-relay-000000000000000000",
+                expiresAt: baseNow.addingTimeInterval(90 * 24 * 3600)
             ),
         ]
         let fakeAPI = FakeDeviceRegistrationAPI()
@@ -250,21 +263,25 @@ struct NotificationsAndPushTests {
         }
         #expect(firstRefreshed == true)
         #expect(fakeRelay.callCount == 1)
-        #expect(fakeAPI.registeredRequests.count == 1)
+
+        let requestsAfterFirst = fakeAPI.registeredRequests
+        try #require(requestsAfterFirst.count == 1)
 
         let storedKey = try #require(try credentials.pushEncryptionKey(for: serverURL))
         #expect(storedKey.count == 32)
         #expect(try credentials.pushRelayToken(for: serverURL) == "relay-token-first-0000000000000000000000")
 
-        let firstDeviceReq = fakeAPI.registeredRequests[0]
+        let firstDeviceReq = requestsAfterFirst[0]
         #expect(firstDeviceReq.token == "relay-token-first-0000000000000000000000")
         #expect(firstDeviceReq.platform == "ios")
         #expect(firstDeviceReq.environment == .sandbox)
         #expect(firstDeviceReq.locale == "en-US")
         #expect(firstDeviceReq.encryptionKey == storedKey.base64EncodedString())
+        #expect(fakeAPI.registeredServerURLs.first == serverURL)
 
         // Verify metadata never stores raw device token, relay token, or encryption key.
         let meta = try #require(metaStore.load(for: serverURL))
+        #expect(meta.relayEndpoint == "https://push.example.test/register")
         #expect(meta.deviceTokenHash != deviceTokenHex)
         #expect(meta.deviceTokenHash == PushRegistrationMetadata.hashDeviceToken(deviceTokenHex))
 
@@ -285,10 +302,11 @@ struct NotificationsAndPushTests {
         }
         #expect(secondRefreshed == false)
         #expect(fakeRelay.callCount == 1)
-        #expect(fakeAPI.registeredRequests.count == 2)
-        #expect(fakeAPI.registeredRequests[1].token == "relay-token-first-0000000000000000000000")
-        #expect(fakeAPI.registeredRequests[1].encryptionKey == storedKey.base64EncodedString())
-        #expect(fakeAPI.registeredRequests[1].locale == "ru-RU")
+        let requestsAfterSecond = fakeAPI.registeredRequests
+        try #require(requestsAfterSecond.count == 2)
+        #expect(requestsAfterSecond[1].token == "relay-token-first-0000000000000000000000")
+        #expect(requestsAfterSecond[1].encryptionKey == storedKey.base64EncodedString())
+        #expect(requestsAfterSecond[1].locale == "ru-RU")
 
         // 3. 25 days later (within 7-day lead window before expiry): refreshes relayToken from relay!
         clock.withLock { $0 = baseNow.addingTimeInterval(25 * 24 * 3600) }
@@ -306,9 +324,136 @@ struct NotificationsAndPushTests {
         }
         #expect(thirdRefreshed == true)
         #expect(fakeRelay.callCount == 2)
+        let requestsAfterThird = fakeAPI.registeredRequests
+        try #require(requestsAfterThird.count == 3)
         #expect(try credentials.pushRelayToken(for: serverURL) == "relay-token-refreshed-000000000000000000")
-        #expect(fakeAPI.registeredRequests[2].token == "relay-token-refreshed-000000000000000000")
-        #expect(fakeAPI.registeredRequests[2].encryptionKey == storedKey.base64EncodedString())
+        #expect(requestsAfterThird[2].token == "relay-token-refreshed-000000000000000000")
+        #expect(requestsAfterThird[2].encryptionKey == storedKey.base64EncodedString())
+
+        // 4. Changing relayUrl with same serverId/deviceToken/environment forces a fresh relay token!
+        let alternateRelayConfig = PushConfig(relayUrl: "https://push-eu.example.test", serverId: serverId)
+        let fourth = try await coordinator.registerIfSupported(
+            serverURL: serverURL,
+            pushFeatureEnabled: true,
+            pushConfig: alternateRelayConfig,
+            deviceTokenHex: deviceTokenHex,
+            environment: .sandbox,
+            locale: "ru-RU"
+        )
+        guard case .registered(_, let fourthRefreshed, _) = fourth else {
+            Issue.record("Expected registered outcome")
+            return
+        }
+        #expect(fourthRefreshed == true)
+        #expect(fakeRelay.callCount == 3)
+        let requestsAfterFourth = fakeAPI.registeredRequests
+        try #require(requestsAfterFourth.count == 4)
+        #expect(requestsAfterFourth[3].token == "relay-token-new-relay-000000000000000000")
+        #expect(metaStore.load(for: serverURL)?.relayEndpoint == "https://push-eu.example.test/register")
+    }
+
+    @Test("PushRegistrationCoordinator keeps prior Keychain token and metadata intact when device POST fails")
+    func pushCoordinatorDoesNotReplaceTokenBeforeDevicePostSucceeds() async throws {
+        let serverURL = try ServerURL(rawValue: "https://korgi.example.test")
+        let serverIdA = String(repeating: "a", count: 64)
+        let serverIdB = String(repeating: "b", count: 64)
+        let deviceTokenHex = String(repeating: "7", count: 64)
+        let baseNow = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let fakeRelay = FakePushRelayClient()
+        fakeRelay.nextResponses = [
+            PushRelayRegisterResponse(
+                relayToken: "relay-token-for-server-A-00000000000000",
+                expiresAt: baseNow.addingTimeInterval(30 * 24 * 3600)
+            ),
+            PushRelayRegisterResponse(
+                relayToken: "relay-token-for-server-B-00000000000000",
+                expiresAt: baseNow.addingTimeInterval(30 * 24 * 3600)
+            ),
+        ]
+        let fakeAPI = FakeDeviceRegistrationAPI()
+        let credentials = CredentialStore(keychain: InMemoryKeychainStore())
+        let metaStore = InMemoryPushRegistrationMetadataStore()
+        let coordinator = PushRegistrationCoordinator(
+            relayClient: fakeRelay,
+            deviceAPI: fakeAPI,
+            credentialStore: credentials,
+            metadataStore: metaStore,
+            now: { baseNow }
+        )
+
+        // First registration succeeds for serverId A
+        _ = try await coordinator.registerIfSupported(
+            serverURL: serverURL,
+            pushFeatureEnabled: true,
+            pushConfig: PushConfig(relayUrl: "https://push.example.test", serverId: serverIdA),
+            deviceTokenHex: deviceTokenHex,
+            environment: .sandbox
+        )
+        #expect(try credentials.pushRelayToken(for: serverURL) == "relay-token-for-server-A-00000000000000")
+
+        // ServerId switches to B, relay succeeds, but POST /api/v1/devices fails
+        fakeAPI.nextError = .transport(.timedOut, description: "timeout")
+        await #expect(throws: PushRegistrationCoordinatorError.serverFailed(.transport(.timedOut, description: "timeout"))) {
+            _ = try await coordinator.registerIfSupported(
+                serverURL: serverURL,
+                pushFeatureEnabled: true,
+                pushConfig: PushConfig(relayUrl: "https://push.example.test", serverId: serverIdB),
+                deviceTokenHex: deviceTokenHex,
+                environment: .sandbox
+            )
+        }
+
+        // Accepted Keychain token & metadata for A must still match (never paired B's token with A's metadata)
+        #expect(try credentials.pushRelayToken(for: serverURL) == "relay-token-for-server-A-00000000000000")
+        #expect(metaStore.load(for: serverURL)?.serverId == serverIdA)
+    }
+
+    @Test("PushRegistrationCoordinator omits encryptionKey over plain HTTP local servers and honors shouldCommit guard")
+    func pushCoordinatorOmitsEncryptionKeyOverHTTPAndHonorsShouldCommit() async throws {
+        let localHTTP = try ServerURL(rawValue: "http://192.168.1.42:8000")
+        let serverId = String(repeating: "d", count: 64)
+        let deviceTokenHex = String(repeating: "5", count: 64)
+        let fakeRelay = FakePushRelayClient()
+        let fakeAPI = FakeDeviceRegistrationAPI()
+        let credentials = CredentialStore(keychain: InMemoryKeychainStore())
+        let metaStore = InMemoryPushRegistrationMetadataStore()
+
+        let coordinator = PushRegistrationCoordinator(
+            relayClient: fakeRelay,
+            deviceAPI: fakeAPI,
+            credentialStore: credentials,
+            metadataStore: metaStore
+        )
+
+        _ = try await coordinator.registerIfSupported(
+            serverURL: localHTTP,
+            pushFeatureEnabled: true,
+            pushConfig: PushConfig(relayUrl: "https://push.example.test", serverId: serverId),
+            deviceTokenHex: deviceTokenHex,
+            environment: .sandbox
+        )
+
+        let recorded = fakeAPI.registeredRequests
+        try #require(recorded.count == 1)
+        #expect(recorded[0].encryptionKey == nil)
+        #expect(try credentials.pushEncryptionKey(for: localHTTP) == nil)
+
+        // When shouldCommit returns false (e.g. concurrent sign-out), no credentials are persisted
+        let httpsServer = try ServerURL(rawValue: "https://logout-race.example.test")
+        await #expect(throws: PushRegistrationCoordinatorError.cancelled) {
+            _ = try await coordinator.registerIfSupported(
+                serverURL: httpsServer,
+                pushFeatureEnabled: true,
+                pushConfig: PushConfig(relayUrl: "https://push.example.test", serverId: serverId),
+                deviceTokenHex: deviceTokenHex,
+                environment: .sandbox,
+                shouldCommit: { false }
+            )
+        }
+        #expect(try credentials.pushRelayToken(for: httpsServer) == nil)
+        #expect(try credentials.pushEncryptionKey(for: httpsServer) == nil)
+        #expect(metaStore.load(for: httpsServer) == nil)
     }
 
     // MARK: - Python encrypt_push_content AES-256-GCM Vectors & NSE Content Processor
@@ -517,14 +662,39 @@ private final class FakePushRelayClient: PushRelayClientProtocol, @unchecked Sen
 private final class FakeDeviceRegistrationAPI: DeviceRegistrationAPI, @unchecked Sendable {
     private let lock = OSAllocatedUnfairLock()
     private var _registered: [RegisterDeviceRequest] = []
+    private var _registeredServerURLs: [ServerURL?] = []
     private var _unregistered: [String] = []
+    private var _nextError: KorgiAPIError?
 
     var registeredRequests: [RegisterDeviceRequest] {
         lock.withLock { _registered }
     }
 
-    func registerDevice(_ request: RegisterDeviceRequest) async throws(KorgiAPIError) -> Device {
-        lock.withLock { _registered.append(request) }
+    var registeredServerURLs: [ServerURL?] {
+        lock.withLock { _registeredServerURLs }
+    }
+
+    var nextError: KorgiAPIError? {
+        get { lock.withLock { _nextError } }
+        set { lock.withLock { _nextError = newValue } }
+    }
+
+    func registerDevice(
+        _ request: RegisterDeviceRequest,
+        at serverURL: ServerURL?
+    ) async throws(KorgiAPIError) -> Device {
+        let errorToThrow: KorgiAPIError? = lock.withLock {
+            let err = _nextError
+            _nextError = nil
+            return err
+        }
+        if let errorToThrow {
+            throw errorToThrow
+        }
+        lock.withLock {
+            _registered.append(request)
+            _registeredServerURLs.append(serverURL)
+        }
         return Device(
             id: "dev-1",
             platform: request.platform,
@@ -536,7 +706,10 @@ private final class FakeDeviceRegistrationAPI: DeviceRegistrationAPI, @unchecked
         )
     }
 
-    func unregisterDevice(token: String) async throws(KorgiAPIError) -> OkResponse {
+    func unregisterDevice(
+        token: String,
+        at serverURL: ServerURL?
+    ) async throws(KorgiAPIError) -> OkResponse {
         lock.withLock { _unregistered.append(token) }
         return OkResponse(ok: true)
     }

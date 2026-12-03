@@ -18,7 +18,7 @@ struct KorgiApp: App {
                 .onOpenURL { url in
                     sessionController.handleIncomingURL(url)
                 }
-                .onChange(of: scenePhase) { _, newPhase in
+                .onChange(of: scenePhase, initial: true) { _, newPhase in
                     sessionController.handleScenePhaseChange(newPhase)
                 }
         }

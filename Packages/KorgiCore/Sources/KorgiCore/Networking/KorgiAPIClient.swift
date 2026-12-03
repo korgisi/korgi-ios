@@ -209,17 +209,25 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
         )
     }
 
-    public func registerDevice(_ request: RegisterDeviceRequest) async throws(KorgiAPIError) -> Device {
+    public func registerDevice(
+        _ request: RegisterDeviceRequest,
+        at serverURL: ServerURL? = nil
+    ) async throws(KorgiAPIError) -> Device {
         try await http.send(
             APIEndpoint(method: .post, path: "/api/v1/devices"),
-            body: request
+            body: request,
+            serverURL: serverURL
         )
     }
 
-    public func unregisterDevice(token: String) async throws(KorgiAPIError) -> OkResponse {
+    public func unregisterDevice(
+        token: String,
+        at serverURL: ServerURL? = nil
+    ) async throws(KorgiAPIError) -> OkResponse {
         try await http.send(
             APIEndpoint(method: .delete, path: "/api/v1/devices"),
-            body: UnregisterDeviceRequest(token: token)
+            body: UnregisterDeviceRequest(token: token),
+            serverURL: serverURL
         )
     }
 

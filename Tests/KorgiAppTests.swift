@@ -16,6 +16,7 @@ struct KorgiAppTests {
             let schemes = urlTypes.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
             #expect(schemes.contains(AppConstants.urlScheme))
         }
+        #expect((bundle.object(forInfoDictionaryKey: "KorgiAPSEnvironment") as? String) != nil)
         #expect(AppConstants.resolvedAPSEnvironment(bundle: bundle) == .sandbox)
     }
 

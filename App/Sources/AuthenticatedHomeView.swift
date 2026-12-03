@@ -17,6 +17,7 @@ struct AuthenticatedHomeView: View {
     let session: ActiveServerSession
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
     @State private var activeDestination: HomeDestination = .chat
     @State private var activeChatViewModel: ChatViewModel
     @State private var bookmarksViewModel: BookmarksViewModel
@@ -106,7 +107,7 @@ struct AuthenticatedHomeView: View {
         .task(id: session.serverURL) {
             bookmarksViewModel.reset()
             syncActiveChatId()
-            await controller.bootstrapAuthenticatedSession(for: session.serverURL)
+            await controller.bootstrapAuthenticatedSession(for: session.serverURL, scenePhase: scenePhase)
             consumePendingPushIfPresent()
         }
         .onChange(of: controller.pendingPushRoute) { _, _ in

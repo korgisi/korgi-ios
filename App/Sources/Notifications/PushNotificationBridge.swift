@@ -197,9 +197,25 @@ enum SystemPushManager {
         }
     }
 
+    static func clearDeliveredNotification(notificationId: String) {
+        UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
+            let matchingIds = delivered.compactMap { notification -> String? in
+                if notification.request.identifier == notificationId {
+                    return notification.request.identifier
+                }
+                if (notification.request.content.userInfo["notificationId"] as? String) == notificationId {
+                    return notification.request.identifier
+                }
+                return nil
+            }
+            if !matchingIds.isEmpty {
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: matchingIds)
+            }
+        }
+    }
+
     static func clearDeliveredNotifications(forChatId chatId: String) {
-        let center = UNUserNotificationCenter.current()
-        center.getDeliveredNotifications { delivered in
+        UNUserNotificationCenter.current().getDeliveredNotifications { delivered in
             let matchingIds = delivered.compactMap { notification -> String? in
                 let content = notification.request.content
                 if content.threadIdentifier == chatId {
@@ -211,7 +227,7 @@ enum SystemPushManager {
                 return nil
             }
             if !matchingIds.isEmpty {
-                center.removeDeliveredNotifications(withIdentifiers: matchingIds)
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: matchingIds)
             }
         }
     }

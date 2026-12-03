@@ -122,6 +122,7 @@ final class ChatViewModel {
     private var pendingModelOverride: String?
     private var pendingBookmarkMessageIds: Set<String> = []
     private var bookmarkMutationVersion: Int = 0
+    private var streamAttachGeneration: Int = 0
     private var chatGeneration: Int = 0
 
     init(
@@ -227,6 +228,7 @@ final class ChatViewModel {
         attachmentError = nil
         pendingBookmarkMessageIds = []
         bookmarkMutationVersion += 1
+        streamAttachGeneration += 1
         chatGeneration += 1
     }
 
@@ -309,11 +311,14 @@ final class ChatViewModel {
                 return
             }
         }
-        if let item = controller.cachedChatList.allItems.first(where: { $0.id == chatId }),
-           let status = item.activeGoalStatus,
-           !status.isEmpty
-        {
-            activeGoalStatus = status
+        if let item = controller.cachedChatList.allItems.first(where: { $0.id == chatId }) {
+            let trimmed = item.activeGoalStatus?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let trimmed, !trimmed.isEmpty {
+                activeGoalStatus = trimmed
+            } else {
+                activeGoalStatus = nil
+                activeGoalId = nil
+            }
         }
     }
 
@@ -662,6 +667,7 @@ final class ChatViewModel {
         isStreaming = true
 
         streamTask?.cancel()
+        streamAttachGeneration += 1
         streamTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
@@ -743,6 +749,7 @@ final class ChatViewModel {
         isStreaming = true
 
         streamTask?.cancel()
+        streamAttachGeneration += 1
         streamTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
@@ -912,11 +919,12 @@ final class ChatViewModel {
     private func attachIfActiveRun() async {
         // Probe GET /api/v1/chats/{id}/stream to attach if a run is active on the server
         streamTask?.cancel()
+        streamAttachGeneration += 1
         streamTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let connection = try await self.controller.streamClient.attachStream(chatId: self.chatId)
-                guard let attachedRunId = connection.metadata.effectiveRunId else {
+                guard !Task.isCancelled, let attachedRunId = connection.metadata.effectiveRunId else {
                     // Empty [DONE] stream: no active run
                     return
                 }
@@ -940,6 +948,7 @@ final class ChatViewModel {
         for attempt in 0..<2 {
             let requestedChatId = chatId
             let startBookmarkVersion = bookmarkMutationVersion
+            let startStreamGeneration = streamAttachGeneration
             do {
                 let detail = try await controller.apiClient.getChat(id: requestedChatId)
                 guard chatId == requestedChatId else { return }
@@ -964,10 +973,13 @@ final class ChatViewModel {
                 queuedMessages = detail.queuedMessages
                 todos = detail.todos
                 pendingRequests = detail.pendingRequests
-                if !keepStreamingErrorOnFailure {
-                    streamingTurn = nil
-                } else if storedMessages.last?.role == .assistant {
-                    streamingTurn = nil
+                let canClearStreamingTurn = streamAttachGeneration == startStreamGeneration && !isStreaming
+                if canClearStreamingTurn {
+                    if !keepStreamingErrorOnFailure {
+                        streamingTurn = nil
+                    } else if storedMessages.last?.role == .assistant {
+                        streamingTurn = nil
+                    }
                 }
                 if let serverURL = controller.activeSession?.serverURL, !detail.isIncognito {
                     _ = try? await controller.offlineCache.saveChatDetail(detail, for: serverURL)
