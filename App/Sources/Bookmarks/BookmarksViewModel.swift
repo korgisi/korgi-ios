@@ -20,6 +20,8 @@ final class BookmarksViewModel {
     private var resolvedChatIdsByMessageId: [String: String] = [:]
     private var resolvedChatTitlesByMessageId: [String: String] = [:]
     private var deletedSourceChatMessageIds: Set<String> = []
+    private var pendingRemovalMessageIds: Set<String> = []
+    private var confirmedRemovedWhilePending: Set<String> = []
     private var mutationVersion: Int = 0
     private var refreshVersion: Int = 0
     private var resetVersion: Int = 0
@@ -64,6 +66,7 @@ final class BookmarksViewModel {
             }
 
             let sorted = BookmarkListOrder.sortedNewestFirst(fetched)
+                .filter { !pendingRemovalMessageIds.contains($0.id) }
             isOffline = false
 
             let currentIds = Set(sorted.map(\.id))
@@ -104,8 +107,18 @@ final class BookmarksViewModel {
     }
 
     func removeBookmark(_ bookmark: ChatMessage) async {
+        guard !pendingRemovalMessageIds.contains(bookmark.id) else { return }
         guard let index = bookmarks.firstIndex(where: { $0.id == bookmark.id }) else { return }
         let startResetVersion = resetVersion
+        pendingRemovalMessageIds.insert(bookmark.id)
+        confirmedRemovedWhilePending.remove(bookmark.id)
+        defer {
+            if resetVersion == startResetVersion {
+                pendingRemovalMessageIds.remove(bookmark.id)
+                confirmedRemovedWhilePending.remove(bookmark.id)
+            }
+        }
+
         mutationVersion += 1
         bookmarks.remove(at: index)
 
@@ -121,10 +134,12 @@ final class BookmarksViewModel {
             )
         } catch let error {
             guard resetVersion == startResetVersion else { return }
-            mutationVersion += 1
-            // Restore immediately if the server failed to delete.
-            if !bookmarks.contains(where: { $0.id == bookmark.id }) {
-                bookmarks = BookmarkListOrder.sortedNewestFirst(bookmarks + [bookmark])
+            // Skip restoring if another path confirmed removal of this ID while DELETE was pending.
+            if !confirmedRemovedWhilePending.contains(bookmark.id) {
+                mutationVersion += 1
+                if !bookmarks.contains(where: { $0.id == bookmark.id }) {
+                    bookmarks = BookmarkListOrder.sortedNewestFirst(bookmarks + [bookmark])
+                }
             }
             if error.isOfflineError {
                 isOffline = true
@@ -253,6 +268,9 @@ final class BookmarksViewModel {
     func applyBookmarkChange(_ signal: BookmarkChangedSignal) async {
         mutationVersion += 1
         if signal.bookmarkedAt == nil {
+            if pendingRemovalMessageIds.contains(signal.messageId) {
+                confirmedRemovedWhilePending.insert(signal.messageId)
+            }
             bookmarks.removeAll { $0.id == signal.messageId }
             deletedSourceChatMessageIds.remove(signal.messageId)
             resolvedChatIdsByMessageId.removeValue(forKey: signal.messageId)
@@ -304,6 +322,8 @@ final class BookmarksViewModel {
         resolvedChatIdsByMessageId = [:]
         resolvedChatTitlesByMessageId = [:]
         deletedSourceChatMessageIds = []
+        pendingRemovalMessageIds = []
+        confirmedRemovedWhilePending = []
     }
 
     // MARK: - Source Chat Metadata Resolution

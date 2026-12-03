@@ -59,6 +59,7 @@ final class AppSessionController {
     let sessionManager: SessionManager
 
     private var realtimeTask: Task<Void, Never>?
+    private var authSessionGeneration: Int = 0
 
     init(
         sessionStore: UserDefaultsServerSessionStore = UserDefaultsServerSessionStore(
@@ -129,6 +130,7 @@ final class AppSessionController {
                 self.route = newRoute
                 self.activeSession = self.sessionStore.load()
                 if case .login = newRoute {
+                    self.authSessionGeneration += 1
                     self.stopRealtimeEvents()
                     self.me = nil
                     self.isOffline = false
@@ -161,6 +163,7 @@ final class AppSessionController {
             to: serverURL,
             serverInfo: info
         )
+        self.authSessionGeneration += 1
         self.activeSession = sessionStore.load()
         self.route = coordinator.currentRoute
         apply(snapshot)
@@ -332,9 +335,9 @@ final class AppSessionController {
         chatId: String? = nil,
         chatTitle: String? = nil
     ) async throws(KorgiAPIError) -> BookmarkResponse {
-        let originatingServer = activeSession?.serverURL
+        let startSessionGeneration = authSessionGeneration
         let response = try await apiClient.addBookmark(messageId: messageId)
-        if originatingServer != nil && activeSession?.serverURL == originatingServer {
+        if authSessionGeneration == startSessionGeneration {
             lastBookmarkChangedSignal = BookmarkChangedSignal(
                 messageId: messageId,
                 bookmarkedAt: response.bookmarkedAt,
@@ -347,9 +350,9 @@ final class AppSessionController {
     }
 
     func removeBookmark(messageId: String) async throws(KorgiAPIError) {
-        let originatingServer = activeSession?.serverURL
+        let startSessionGeneration = authSessionGeneration
         _ = try await apiClient.removeBookmark(messageId: messageId)
-        if originatingServer != nil && activeSession?.serverURL == originatingServer {
+        if authSessionGeneration == startSessionGeneration {
             lastBookmarkChangedSignal = BookmarkChangedSignal(
                 messageId: messageId,
                 bookmarkedAt: nil,
@@ -393,6 +396,7 @@ final class AppSessionController {
     }
 
     private func clearInMemoryUserData(clearServer: Bool) {
+        authSessionGeneration += 1
         me = nil
         cachedChatList = ChatList()
         cachedBots = []

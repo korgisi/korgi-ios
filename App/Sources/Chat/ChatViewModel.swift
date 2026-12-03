@@ -270,8 +270,8 @@ final class ChatViewModel {
     }
 
     func applyBookmarkChange(_ signal: BookmarkChangedSignal) {
-        bookmarkMutationVersion += 1
         guard let index = storedMessages.firstIndex(where: { $0.id == signal.messageId }) else { return }
+        bookmarkMutationVersion += 1
         storedMessages[index] = storedMessages[index].withBookmarkedAt(signal.bookmarkedAt)
     }
 
