@@ -22,6 +22,7 @@ final class BookmarksViewModel {
     private var deletedSourceChatMessageIds: Set<String> = []
     private var mutationVersion: Int = 0
     private var refreshVersion: Int = 0
+    private var resetVersion: Int = 0
     private var navigationGeneration: Int = 0
     private var toastDismissTask: Task<Void, Never>?
     private let controller: AppSessionController
@@ -104,11 +105,13 @@ final class BookmarksViewModel {
 
     func removeBookmark(_ bookmark: ChatMessage) async {
         guard let index = bookmarks.firstIndex(where: { $0.id == bookmark.id }) else { return }
+        let startResetVersion = resetVersion
         mutationVersion += 1
         bookmarks.remove(at: index)
 
         do {
             try await controller.removeBookmark(messageId: bookmark.id)
+            guard resetVersion == startResetVersion else { return }
             deletedSourceChatMessageIds.remove(bookmark.id)
             resolvedChatIdsByMessageId.removeValue(forKey: bookmark.id)
             resolvedChatTitlesByMessageId.removeValue(forKey: bookmark.id)
@@ -117,6 +120,7 @@ final class BookmarksViewModel {
                 systemImage: "bookmark.slash"
             )
         } catch let error {
+            guard resetVersion == startResetVersion else { return }
             mutationVersion += 1
             // Restore immediately if the server failed to delete.
             if !bookmarks.contains(where: { $0.id == bookmark.id }) {
@@ -265,6 +269,9 @@ final class BookmarksViewModel {
                 await refresh(showSkeletonIfEmpty: false)
             }
         }
+        if !hasLoadedOnce && isLoading {
+            await refresh(showSkeletonIfEmpty: true)
+        }
     }
 
     func showToast(_ message: String, systemImage: String? = nil) {
@@ -283,6 +290,7 @@ final class BookmarksViewModel {
     func reset() {
         toastDismissTask?.cancel()
         toastDismissTask = nil
+        resetVersion += 1
         refreshVersion += 1
         mutationVersion += 1
         navigationGeneration += 1
@@ -389,6 +397,10 @@ final class BookmarksViewModel {
 
             var results: [MetadataResolutionOutcome] = []
             for await outcome in group {
+                guard refreshVersion == expectedRefreshVersion else {
+                    group.cancelAll()
+                    break
+                }
                 results.append(outcome)
                 if nextIndex < pending.count {
                     enqueue(pending[nextIndex])

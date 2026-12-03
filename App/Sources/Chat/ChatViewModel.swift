@@ -110,6 +110,7 @@ final class ChatViewModel {
     private var pendingModelOverride: String?
     private var pendingBookmarkMessageIds: Set<String> = []
     private var bookmarkMutationVersion: Int = 0
+    private var chatGeneration: Int = 0
 
     init(
         controller: AppSessionController,
@@ -193,6 +194,7 @@ final class ChatViewModel {
         attachmentError = nil
         pendingBookmarkMessageIds = []
         bookmarkMutationVersion += 1
+        chatGeneration += 1
     }
 
     // MARK: - Message Bookmarking & Toasts
@@ -206,8 +208,13 @@ final class ChatViewModel {
         }
         guard let index = storedMessages.firstIndex(where: { $0.id == message.id }) else { return }
 
+        let startGeneration = chatGeneration
         pendingBookmarkMessageIds.insert(message.id)
-        defer { pendingBookmarkMessageIds.remove(message.id) }
+        defer {
+            if chatGeneration == startGeneration {
+                pendingBookmarkMessageIds.remove(message.id)
+            }
+        }
 
         let previousDate = storedMessages[index].bookmarkedAt
         let isAdding = previousDate == nil
@@ -221,6 +228,7 @@ final class ChatViewModel {
                     chatId: chatId,
                     chatTitle: title
                 )
+                guard chatGeneration == startGeneration else { return }
                 bookmarkMutationVersion += 1
                 if let currentIndex = storedMessages.firstIndex(where: { $0.id == message.id }) {
                     storedMessages[currentIndex] = storedMessages[currentIndex].withBookmarkedAt(response.bookmarkedAt)
@@ -231,6 +239,7 @@ final class ChatViewModel {
                 )
             } else {
                 try await controller.removeBookmark(messageId: message.id)
+                guard chatGeneration == startGeneration else { return }
                 bookmarkMutationVersion += 1
                 showToast(
                     NSLocalizedString("bookmarks.toast.removed", comment: ""),
@@ -238,6 +247,7 @@ final class ChatViewModel {
                 )
             }
         } catch let error {
+            guard chatGeneration == startGeneration else { return }
             bookmarkMutationVersion += 1
             if let currentIndex = storedMessages.firstIndex(where: { $0.id == message.id }) {
                 storedMessages[currentIndex] = storedMessages[currentIndex].withBookmarkedAt(previousDate)
