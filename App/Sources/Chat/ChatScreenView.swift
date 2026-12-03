@@ -36,6 +36,12 @@ struct ChatScreenView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var incognitoHeroSize: CGFloat = 42
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var isNearBottom: Bool = true
+    @State private var isContentOverflowing: Bool = false
+    @State private var shouldAutoFollowStream: Bool = true
+    @State private var isUserScrolling: Bool = false
+    @State private var initialScrolledChatId: String?
+    @State private var fallbackViewportHeight: CGFloat = 0
+    @State private var fallbackContentHeight: CGFloat = 0
     @State private var didEnterBackground: Bool = false
     @State private var isPhotosPickerPresented = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
@@ -568,19 +574,73 @@ struct ChatScreenView: View {
                         Color.clear
                             .frame(height: 12)
                             .id(bottomAnchorID)
-                            .onAppear { isNearBottom = true }
-                            .onDisappear { isNearBottom = false }
+                            .modifier(
+                                LegacyBottomAnchorModifier(
+                                    onAppear: {
+                                        isNearBottom = true
+                                        shouldAutoFollowStream = true
+                                    },
+                                    onDisappear: {
+                                        guard isContentOverflowing else { return }
+                                        isNearBottom = false
+                                        if !viewModel.isStreaming {
+                                            shouldAutoFollowStream = false
+                                        }
+                                    }
+                                )
+                            )
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
+                    .modifier(
+                        LegacyHeightReaderModifier { height in
+                            fallbackContentHeight = height
+                            updateFallbackOverflowState(proxy: proxy)
+                        }
+                    )
                 }
-                .defaultScrollAnchor(.bottom)
+                .id(viewModel.chatId)
                 .scrollDismissesKeyboard(.interactively)
+                .modifier(
+                    ChatScrollObserverModifier(
+                        onMetricsChange: { oldMetrics, newMetrics in
+                            handleScrollMetricsChange(old: oldMetrics, new: newMetrics, proxy: proxy)
+                        },
+                        onUserScrollingChange: { scrolling in
+                            isUserScrolling = scrolling
+                            if scrolling && !isNearBottom {
+                                shouldAutoFollowStream = false
+                            }
+                        },
+                        onLegacyViewportHeightChange: { height in
+                            fallbackViewportHeight = height
+                            updateFallbackOverflowState(proxy: proxy)
+                        }
+                    )
+                )
+                .onChange(of: viewModel.chatId) { _, _ in
+                    initialScrolledChatId = nil
+                    isContentOverflowing = false
+                    isNearBottom = true
+                    shouldAutoFollowStream = true
+                    isUserScrolling = false
+                    fallbackContentHeight = 0
+                }
+                .onChange(of: viewModel.isStreaming) { wasStreaming, isStreaming in
+                    if !wasStreaming && isStreaming {
+                        shouldAutoFollowStream = true
+                        if isContentOverflowing {
+                            scrollToBottom(proxy: proxy, animated: true)
+                        }
+                    }
+                }
                 .onChange(of: viewModel.storedMessages.count) { _, _ in
                     if viewModel.pendingScrollTarget != nil {
                         performPendingScrollIfReady(proxy: proxy)
-                    } else if isNearBottom {
-                        scrollToBottom(proxy: proxy, animated: true)
+                    } else if shouldAutoFollowStream && isContentOverflowing {
+                        let alreadyInitialized = initialScrolledChatId == viewModel.chatId
+                        initialScrolledChatId = viewModel.chatId
+                        scrollToBottom(proxy: proxy, animated: alreadyInitialized)
                     }
                 }
                 .onChange(of: viewModel.pendingRequests.count) { _, _ in
@@ -604,8 +664,10 @@ struct ChatScreenView: View {
                     }
                 }
                 .onChange(of: viewModel.streamingTurn?.combinedText.count) { _, _ in
-                    if isNearBottom {
-                        scrollToBottom(proxy: proxy, animated: false)
+                    if #unavailable(iOS 18.0) {
+                        if shouldAutoFollowStream && isContentOverflowing {
+                            scrollToBottom(proxy: proxy, animated: false)
+                        }
                     }
                 }
                 .onAppear {
@@ -614,8 +676,9 @@ struct ChatScreenView: View {
                     }
                 }
 
-                if !isNearBottom {
+                if isContentOverflowing && !isNearBottom {
                     Button {
+                        shouldAutoFollowStream = true
                         scrollToBottom(proxy: proxy, animated: true)
                     } label: {
                         Image(systemName: "arrow.down")
@@ -637,7 +700,75 @@ struct ChatScreenView: View {
         }
     }
 
+    private func handleScrollMetricsChange(
+        old: ChatScrollMetrics,
+        new: ChatScrollMetrics,
+        proxy: ScrollViewProxy
+    ) {
+        isContentOverflowing = new.isOverflowing
+        isNearBottom = new.isNearBottom
+
+        if new.isNearBottom {
+            shouldAutoFollowStream = true
+        } else if isUserScrolling || (!viewModel.isStreaming && old.isNearBottom) {
+            shouldAutoFollowStream = false
+        }
+
+        if viewModel.pendingScrollTarget != nil {
+            performPendingScrollIfReady(proxy: proxy)
+            return
+        }
+
+        if initialScrolledChatId != viewModel.chatId,
+           new.isOverflowing,
+           !viewModel.storedMessages.isEmpty
+        {
+            initialScrolledChatId = viewModel.chatId
+            shouldAutoFollowStream = true
+            scrollToBottom(proxy: proxy, animated: false)
+            return
+        }
+
+        let contentGrew = new.roundedContentHeight != old.roundedContentHeight
+        let overflowChanged = new.isOverflowing != old.isOverflowing
+        let bottomInsetIncreased = new.roundedBottomInset > old.roundedBottomInset
+
+        if shouldAutoFollowStream,
+           !isUserScrolling,
+           new.needsBottomSnap,
+           contentGrew || overflowChanged || bottomInsetIncreased
+        {
+            scrollToBottom(proxy: proxy, animated: false)
+        }
+    }
+
+    private func updateFallbackOverflowState(proxy: ScrollViewProxy) {
+        let overflowing = fallbackViewportHeight > 0 && fallbackContentHeight > fallbackViewportHeight + 1
+        let wasOverflowing = isContentOverflowing
+        isContentOverflowing = overflowing
+
+        if !overflowing {
+            isNearBottom = true
+            shouldAutoFollowStream = true
+            return
+        }
+
+        if viewModel.pendingScrollTarget != nil {
+            performPendingScrollIfReady(proxy: proxy)
+            return
+        }
+
+        if initialScrolledChatId != viewModel.chatId, !viewModel.storedMessages.isEmpty {
+            initialScrolledChatId = viewModel.chatId
+            shouldAutoFollowStream = true
+            scrollToBottom(proxy: proxy, animated: false)
+        } else if !wasOverflowing && shouldAutoFollowStream {
+            scrollToBottom(proxy: proxy, animated: false)
+        }
+    }
+
     private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
+        guard isContentOverflowing else { return }
         if animated && !reduceMotion {
             withAnimation(.easeOut(duration: 0.2)) {
                 proxy.scrollTo(bottomAnchorID, anchor: .bottom)
@@ -656,6 +787,8 @@ struct ChatScreenView: View {
         switch target {
         case .goalBanner:
             _ = viewModel.consumePendingScrollTarget()
+            initialScrolledChatId = viewModel.chatId
+            shouldAutoFollowStream = false
             withAnimation(.easeOut(duration: 0.25)) {
                 proxy.scrollTo(goalBannerAnchorID, anchor: .top)
             }
@@ -663,13 +796,18 @@ struct ChatScreenView: View {
             let activeRequests = viewModel.pendingRequests.filter { $0.status == .pending }
             if let requestId, activeRequests.contains(where: { $0.id == requestId }) {
                 _ = viewModel.consumePendingScrollTarget()
+                initialScrolledChatId = viewModel.chatId
+                shouldAutoFollowStream = false
                 withAnimation(.easeOut(duration: 0.25)) {
                     proxy.scrollTo(Self.pendingRequestAnchorID(for: requestId), anchor: .center)
                 }
             } else if viewModel.hasLoadedChatFromServer && !viewModel.isLoadingChat {
                 _ = viewModel.consumePendingScrollTarget()
+                initialScrolledChatId = viewModel.chatId
                 let anchor = activeRequests.first.map { Self.pendingRequestAnchorID(for: $0.id) }
                     ?? (viewModel.waitingInputRunId != nil ? waitingInputAnchorID : bottomAnchorID)
+                shouldAutoFollowStream = anchor == bottomAnchorID
+                guard anchor != bottomAnchorID || isContentOverflowing else { return }
                 withAnimation(.easeOut(duration: 0.25)) {
                     proxy.scrollTo(anchor, anchor: .bottom)
                 }
@@ -829,5 +967,102 @@ struct ChatScreenView: View {
         }
         .padding(12)
         .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct ChatScrollMetrics: Equatable {
+    let roundedContentHeight: Int
+    let roundedBottomInset: Int
+    let isOverflowing: Bool
+    let isNearBottom: Bool
+    let needsBottomSnap: Bool
+}
+
+private struct ChatScrollObserverModifier: ViewModifier {
+    let onMetricsChange: (ChatScrollMetrics, ChatScrollMetrics) -> Void
+    let onUserScrollingChange: (Bool) -> Void
+    let onLegacyViewportHeightChange: (CGFloat) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollGeometryChange(for: ChatScrollMetrics.self) { geometry in
+                    let totalScrollableHeight =
+                        geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
+                    let isOverflowing =
+                        geometry.containerSize.height > 0 && totalScrollableHeight > geometry.containerSize.height + 1
+                    let minOffsetY = -geometry.contentInsets.top
+                    let maxOffsetY = max(
+                        minOffsetY,
+                        geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
+                    )
+                    let distanceFromBottom = max(0, maxOffsetY - geometry.contentOffset.y)
+
+                    return ChatScrollMetrics(
+                        roundedContentHeight: Int(geometry.contentSize.height.rounded()),
+                        roundedBottomInset: Int(geometry.contentInsets.bottom.rounded()),
+                        isOverflowing: isOverflowing,
+                        isNearBottom: !isOverflowing || distanceFromBottom <= 48,
+                        needsBottomSnap: isOverflowing && distanceFromBottom > 4
+                    )
+                } action: { oldMetrics, newMetrics in
+                    onMetricsChange(oldMetrics, newMetrics)
+                }
+                .onScrollPhaseChange { _, newPhase in
+                    onUserScrollingChange(newPhase == .interacting || newPhase == .decelerating)
+                }
+        } else {
+            content.background {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear {
+                            onLegacyViewportHeightChange(geometry.size.height)
+                        }
+                        .onChange(of: geometry.size.height) { _, newHeight in
+                            onLegacyViewportHeightChange(newHeight)
+                        }
+                }
+            }
+        }
+    }
+}
+
+private struct LegacyBottomAnchorModifier: ViewModifier {
+    let onAppear: () -> Void
+    let onDisappear: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+        } else {
+            content
+                .onAppear(perform: onAppear)
+                .onDisappear(perform: onDisappear)
+        }
+    }
+}
+
+private struct LegacyHeightReaderModifier: ViewModifier {
+    let onHeightChange: (CGFloat) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+        } else {
+            content.background {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear {
+                            onHeightChange(geometry.size.height)
+                        }
+                        .onChange(of: geometry.size.height) { _, newHeight in
+                            onHeightChange(newHeight)
+                        }
+                }
+            }
+        }
     }
 }
