@@ -24,6 +24,7 @@ struct AuthenticatedHomeView: View {
     @State private var bookmarksViewModel: BookmarksViewModel
     @State private var isDrawerOpen: Bool = false
     @State private var drawerDragOffset: CGFloat = 0
+    @State private var isSidebarRowSwiping: Bool = false
     @State private var isModelPickerPresented: Bool = false
     @State private var isNotificationsPresented: Bool = false
     @State private var isSettingsPresented: Bool = false
@@ -41,7 +42,7 @@ struct AuthenticatedHomeView: View {
             Group {
                 if horizontalSizeClass == .regular {
                     NavigationSplitView {
-                        sidebarView(showCollapse: false)
+                        sidebarView()
                     } detail: {
                         NavigationStack {
                             detailView(showDrawerButton: false)
@@ -177,7 +178,7 @@ struct AuthenticatedHomeView: View {
                         .zIndex(1)
                 }
 
-                sidebarView(showCollapse: true)
+                sidebarView()
                     .frame(width: drawerWidth)
                     .offset(x: -drawerWidth * (1 - progress))
                     .shadow(color: .black.opacity(0.16 * progress), radius: 18, x: 4)
@@ -196,8 +197,8 @@ struct AuthenticatedHomeView: View {
                             if value.startLocation.x <= 32, value.translation.width > 0 {
                                 drawerDragOffset = min(drawerWidth, value.translation.width)
                             }
-                        } else if value.translation.width < 0 {
-                            // Close via left swipe
+                        } else if !isSidebarRowSwiping, value.translation.width < 0 {
+                            // Close via left swipe (unless a chat row swipe is active)
                             drawerDragOffset = max(-drawerWidth, value.translation.width)
                         }
                     }
@@ -220,14 +221,18 @@ struct AuthenticatedHomeView: View {
 
     // MARK: - Child Builders
 
-    private func sidebarView(showCollapse: Bool) -> some View {
+    private func sidebarView() -> some View {
         SidebarView(
             controller: controller,
             session: session,
             selectedChatId: activeDestination == .chat && activeChatViewModel.isExistingChat ? activeChatViewModel.chatId : nil,
             isBookmarksSelected: activeDestination == .bookmarks,
-            showCollapseButton: showCollapse,
-            onCollapse: { setDrawer(open: false) },
+            onRowSwipeActiveChange: { active in
+                isSidebarRowSwiping = active
+                if active {
+                    drawerDragOffset = 0
+                }
+            },
             onSelectChat: { chat in
                 selectChat(chat)
             },
@@ -443,6 +448,9 @@ struct AuthenticatedHomeView: View {
     }
 
     private func setDrawer(open: Bool) {
+        if !open {
+            isSidebarRowSwiping = false
+        }
         withAnimation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.08)) {
             isDrawerOpen = open
             drawerDragOffset = 0

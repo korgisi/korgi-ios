@@ -975,12 +975,19 @@ final class AppSessionController {
     // MARK: - Chat Management Actions
 
     func pinOrUnpinChat(_ chat: ChatListItem) async throws(KorgiAPIError) {
-        if chat.isPinned {
-            _ = try await apiClient.unpinChat(id: chat.id)
-        } else {
-            _ = try await apiClient.pinChat(id: chat.id)
+        let previousList = cachedChatList
+        cachedChatList = previousList.togglingPin(for: chat)
+        do {
+            if chat.isPinned {
+                _ = try await apiClient.unpinChat(id: chat.id)
+            } else {
+                _ = try await apiClient.pinChat(id: chat.id)
+            }
+            await reloadFilteredChats()
+        } catch {
+            cachedChatList = previousList
+            throw error
         }
-        await reloadFilteredChats()
     }
 
     func renameChat(id: String, title: String) async throws(KorgiAPIError) {

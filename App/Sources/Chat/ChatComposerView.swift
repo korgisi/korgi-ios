@@ -9,6 +9,8 @@ struct ChatComposerView: View {
     let onPickFiles: () -> Void
     let onTapModelPicker: () -> Void
 
+    @FocusState private var isComposerFocused: Bool
+
     private var trimmedText: String {
         viewModel.composerText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -41,7 +43,7 @@ struct ChatComposerView: View {
                 pendingAttachmentsStrip
             }
 
-            VStack(spacing: 8) {
+            VStack(spacing: 12) {
                 TextField(
                     "",
                     text: $viewModel.composerText,
@@ -53,14 +55,23 @@ struct ChatComposerView: View {
                     .foregroundStyle(KorgiTheme.textMuted),
                     axis: .vertical
                 )
-                .lineLimit(1...6)
+                .lineLimit(1...7)
                 .textFieldStyle(.plain)
                 .foregroundStyle(KorgiTheme.textPrimary)
                 .tint(KorgiTheme.primary)
                 .disabled(viewModel.isOffline)
+                .focused($isComposerFocused)
                 .accessibilityIdentifier("chat.composer_field")
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
+                .frame(minHeight: 38, alignment: .topLeading)
+                .padding(.horizontal, 18)
+                .padding(.top, 16)
+                .padding(.bottom, 4)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if !viewModel.isOffline {
+                        isComposerFocused = true
+                    }
+                }
 
                 HStack(spacing: 8) {
                     Menu {
@@ -184,29 +195,29 @@ struct ChatComposerView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 4)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
             }
             .background {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(.ultraThinMaterial)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(KorgiTheme.surface.opacity(0.42))
+                        RoundedRectangle(cornerRadius: 26, style: .continuous)
+                            .fill(KorgiTheme.surface.opacity(0.76))
                     )
             }
             .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .stroke(
                         viewModel.isIncognito
                             ? KorgiTheme.incognito.opacity(0.55)
-                            : KorgiTheme.border.opacity(0.75),
+                            : KorgiTheme.border.opacity(0.5),
                         lineWidth: viewModel.isIncognito ? 1.25 : 0.75
                     )
             )
-            .shadow(color: .black.opacity(0.08), radius: 14, y: 4)
+            .shadow(color: .black.opacity(0.07), radius: 14, y: 4)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 20)
         .padding(.top, 6)
         .padding(.bottom, 10)
     }

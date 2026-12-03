@@ -286,4 +286,40 @@ struct RealtimeAndChatListTests {
 
         #expect(list.filtered(query: "NoSuchChat").isEmpty)
     }
+
+    @Test("ChatList.togglingPin moves items smoothly between pinned and recency buckets")
+    func chatListTogglingPin() {
+        let now = Date()
+        let todayItem = ChatListItem(
+            id: "t1",
+            title: "Today Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0
+        )
+        let oldPinnedItem = ChatListItem(
+            id: "p1",
+            title: "Old Pinned Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: now.addingTimeInterval(-3600),
+            createdAt: now.addingTimeInterval(-45 * 86_400),
+            updatedAt: now.addingTimeInterval(-45 * 86_400),
+            unreadNotificationCount: 0
+        )
+        let list = ChatList(pinned: [oldPinnedItem], today: [todayItem])
+
+        let afterPin = list.togglingPin(for: todayItem, now: now)
+        #expect(afterPin.pinned.map(\.id) == ["t1", "p1"])
+        #expect(afterPin.pinned.first?.isPinned == true)
+        #expect(afterPin.today.isEmpty)
+
+        let afterUnpin = afterPin.togglingPin(for: oldPinnedItem, now: now)
+        #expect(afterUnpin.pinned.map(\.id) == ["t1"])
+        #expect(afterUnpin.older.map(\.id) == ["p1"])
+        #expect(afterUnpin.older.first?.isPinned == false)
+    }
 }

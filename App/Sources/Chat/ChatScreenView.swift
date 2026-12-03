@@ -62,6 +62,12 @@ struct ChatScreenView: View {
         ]
     }
 
+    private var hasTopStatusBanners: Bool {
+        viewModel.isOffline
+            || (viewModel.isIncognito && !viewModel.canToggleIncognito)
+            || !(viewModel.activeGoalStatus?.isEmpty ?? true)
+    }
+
     var body: some View {
         Group {
             if viewModel.hasMessages {
@@ -72,19 +78,21 @@ struct ChatScreenView: View {
         }
         .background(KorgiSunbeamBackground())
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                if viewModel.isOffline {
-                    OfflineBannerView {
-                        Task { await viewModel.handleForegroundResume() }
+            if hasTopStatusBanners {
+                VStack(spacing: 0) {
+                    if viewModel.isOffline {
+                        OfflineBannerView {
+                            Task { await viewModel.handleForegroundResume() }
+                        }
                     }
-                }
 
-                if viewModel.isIncognito && !viewModel.canToggleIncognito {
-                    incognitoLockedBar
-                }
+                    if viewModel.isIncognito && !viewModel.canToggleIncognito {
+                        incognitoLockedBar
+                    }
 
-                if let goalStatus = viewModel.activeGoalStatus, !goalStatus.isEmpty {
-                    activeGoalBanner(status: goalStatus)
+                    if let goalStatus = viewModel.activeGoalStatus, !goalStatus.isEmpty {
+                        activeGoalBanner(status: goalStatus)
+                    }
                 }
             }
         }
@@ -136,6 +144,10 @@ struct ChatScreenView: View {
         }
         .navigationTitle(viewModel.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) {
+            ChatHeaderBlurGradientOverlay()
+        }
         .toolbar {
             if showDrawerButton {
                 ToolbarItem(placement: .topBarLeading) {
@@ -500,6 +512,7 @@ struct ChatScreenView: View {
             }
             .frame(maxWidth: .infinity)
         }
+        .modifier(SoftTopScrollEdgeModifier())
     }
 
     // MARK: - Scrollable Message List
@@ -601,6 +614,7 @@ struct ChatScreenView: View {
                 }
                 .id(viewModel.chatId)
                 .scrollDismissesKeyboard(.interactively)
+                .modifier(SoftTopScrollEdgeModifier())
                 .modifier(
                     ChatScrollObserverModifier(
                         onMetricsChange: { oldMetrics, newMetrics in
@@ -1063,6 +1077,57 @@ private struct LegacyHeightReaderModifier: ViewModifier {
                         }
                 }
             }
+        }
+    }
+}
+
+private struct SoftTopScrollEdgeModifier: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            content
+        }
+    }
+}
+
+private struct ChatHeaderBlurGradientOverlay: View {
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            EmptyView()
+        } else {
+            GeometryReader { geometry in
+                let headerHeight = geometry.safeAreaInsets.top + 36
+                ZStack {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                    LinearGradient(
+                        stops: [
+                            .init(color: KorgiTheme.background.opacity(0.75), location: 0.0),
+                            .init(color: KorgiTheme.background.opacity(0.35), location: 0.65),
+                            .init(color: KorgiTheme.background.opacity(0.0), location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.0),
+                            .init(color: .black, location: 0.58),
+                            .init(color: .clear, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .frame(height: headerHeight)
+                .ignoresSafeArea(edges: .top)
+            }
+            .frame(height: 1)
+            .allowsHitTesting(false)
         }
     }
 }
