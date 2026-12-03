@@ -5,7 +5,7 @@ import Testing
 
 @Suite("Korgi iOS App Target Configuration Tests")
 struct KorgiAppTests {
-    @Test("App Info.plist configures ATS local networking, korgi URL scheme, and en/ru localizations")
+    @Test("App Info.plist configures ATS local networking, korgi URL scheme, and English-only localization")
     func infoPlistSecurityAndSchemes() throws {
         let bundle = Bundle.main
         if let ats = bundle.object(forInfoDictionaryKey: "NSAppTransportSecurity") as? [String: Any] {
@@ -15,6 +15,9 @@ struct KorgiAppTests {
         if let urlTypes = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] {
             let schemes = urlTypes.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
             #expect(schemes.contains(AppConstants.urlScheme))
+        }
+        if let localizations = bundle.object(forInfoDictionaryKey: "CFBundleLocalizations") as? [String] {
+            #expect(localizations == ["en"])
         }
     }
 

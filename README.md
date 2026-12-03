@@ -4,11 +4,11 @@ Native SwiftUI iOS client (`si.korgi.app`, iOS 17+) for a self-hosted [Korgi](ht
 
 ## Architecture
 
-- **`App/`** — Main SwiftUI iOS app target (`si.korgi.app`), Debug/Release `xcconfig` wiring, `Info.plist` (ATS with `NSAllowsLocalNetworking = true`, custom URL scheme `korgi://mcp-auth`, `en`/`ru` localizations), and App Group / Keychain entitlements.
+- **`App/`** — Main SwiftUI iOS app target (`si.korgi.app`), Debug/Release `xcconfig` wiring, `Info.plist` (ATS with `NSAllowsLocalNetworking = true`, custom URL scheme `korgi://mcp-auth`, `en` localization), and App Group / Keychain entitlements.
 - **`NotificationService/`** — Notification Service Extension (`si.korgi.app.notification-service`) sharing App Group `group.si.korgi.app` and Keychain access group with the main app to decrypt end-to-end AES-256-GCM push notification previews.
 - **`Packages/KorgiCore/`** — Local Swift Package containing:
   - Runtime server URL normalization (`ServerURL`) and non-secret session metadata (`UserDefaultsServerSessionStore`).
-  - `URLSession` HTTP client (`KorgiHTTPClient`, `KorgiAPIClient`) with automatic headers (`Authorization`, `Accept`, `Accept-Language: en|ru`, `X-Timezone`, `X-App-Version`), structured `{ error: { code, message, details? } }` parsing, and global `401` / `426` handling.
+  - `URLSession` HTTP client (`KorgiHTTPClient`, `KorgiAPIClient`) with automatic headers (`Authorization`, `Accept`, `X-Timezone`, `X-App-Version`), structured `{ error: { code, message, details? } }` parsing, and global `401` / `426` handling.
   - Shared App Group Keychain storage (`SystemKeychainStore`, `CredentialStore`, `kSecAttrAccessibleAfterFirstUnlock`) scoped per server URL for bearer tokens and 32-byte push preview encryption keys, plus AES-256-GCM preview decryption (`PushPreviewDecryptor`).
   - OpenAPI-backed `Codable` DTOs with ISO-8601 UTC date decoding (with and without fractional seconds), open `parts`/`metadata` dictionaries (`JSONValue`), and unknown enum/part fallbacks.
   - Offline cache invariants (`OfflineCacheStore`, `SignedURLSanitizer`) guaranteeing incognito chats and signed S3 URLs are never written to disk.

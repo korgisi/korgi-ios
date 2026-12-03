@@ -5,7 +5,7 @@ import os
 
 @Suite("HTTP Client, Error Envelope & Global Status Tests")
 struct HTTPClientTests {
-    @Test("Attaches Authorization, Accept, Accept-Language, X-Timezone, and X-App-Version headers")
+    @Test("Attaches Authorization, Accept, X-Timezone, and X-App-Version headers")
     func attachesStandardHeadersAndBearerToken() async throws {
         let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
         let credentials = CredentialStore(keychain: InMemoryKeychainStore())
@@ -14,7 +14,6 @@ struct HTTPClientTests {
         let sessionStore = InMemoryServerSessionStore(initial: ActiveServerSession(serverURL: serverURL))
         let env = ClientEnvironment(
             appVersion: "1.4.2",
-            acceptLanguageProvider: { ClientEnvironment.normalizedAcceptLanguage(for: Locale(identifier: "ru_RU")) },
             timezoneProvider: { "Europe/Ljubljana" }
         )
 
@@ -46,18 +45,9 @@ struct HTTPClientTests {
         #expect(request.url?.absoluteString == "https://korgi.example.com/api/v1/me")
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer tok-secret-123")
         #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
-        #expect(request.value(forHTTPHeaderField: "Accept-Language") == "ru")
+        #expect(request.value(forHTTPHeaderField: "Accept-Language") == nil)
         #expect(request.value(forHTTPHeaderField: "X-Timezone") == "Europe/Ljubljana")
         #expect(request.value(forHTTPHeaderField: "X-App-Version") == "1.4.2")
-    }
-
-    @Test("Accept-Language maps locale strictly to en or ru")
-    func acceptLanguageNormalization() {
-        #expect(ClientEnvironment.normalizedAcceptLanguage(for: Locale(identifier: "ru_RU")) == "ru")
-        #expect(ClientEnvironment.normalizedAcceptLanguage(for: Locale(identifier: "ru")) == "ru")
-        #expect(ClientEnvironment.normalizedAcceptLanguage(for: Locale(identifier: "en_US")) == "en")
-        #expect(ClientEnvironment.normalizedAcceptLanguage(for: Locale(identifier: "sl_SI")) == "en")
-        #expect(ClientEnvironment.normalizedAcceptLanguage(for: Locale(identifier: "de_DE")) == "en")
     }
 
     @Test("Public endpoints omit Authorization header")

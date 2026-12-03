@@ -81,7 +81,6 @@
 		1793C5D4292F87CB235262A1 /* BookmarksViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarksViewModel.swift; sourceTree = "<group>"; };
 		18A712EA591E69D438EF8385 /* BookmarksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarksView.swift; sourceTree = "<group>"; };
 		19067D958BAA96CFE0CEB177 /* ModelPickerOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelPickerOverlay.swift; sourceTree = "<group>"; };
-		1BA8739C52E361F63FA6BED4 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
 		1DF14F3742535210E40115C9 /* SettingsSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheetView.swift; sourceTree = "<group>"; };
 		276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KorgiNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		2ABDE477067627E71FA2952E /* Korgi.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Korgi.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -396,7 +395,6 @@
 			knownRegions = (
 				Base,
 				en,
-				ru,
 			);
 			mainGroup = 116573163D4BC94EEF8A1950;
 			minimizedProjectReferenceProxies = 1;
@@ -498,7 +496,6 @@
 			isa = PBXVariantGroup;
 			children = (
 				D66225DF094E74C1542CA60F /* en */,
-				1BA8739C52E361F63FA6BED4 /* ru */,
 			);
 			name = Localizable.strings;
 			sourceTree = "<group>";

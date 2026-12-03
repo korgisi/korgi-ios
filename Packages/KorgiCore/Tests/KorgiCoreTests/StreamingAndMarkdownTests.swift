@@ -27,7 +27,7 @@ struct StreamingAndMarkdownTests {
         let rawPayload = """
         : heartbeat\r\n\r\n\
         : keepalive\n\n\
-        data: {"type":"text-delta","id":"t1","delta":"Привет 🐶"}\n\n\
+        data: {"type":"text-delta","id":"t1","delta":"Héllo 🐶"}\n\n\
         event: custom\r\n\
         data: line1\r\n\
         data: line2\r\n\r\n\
@@ -45,7 +45,7 @@ struct StreamingAndMarkdownTests {
 
         #expect(frames.count == 3)
         #expect(frames[0].event == nil)
-        #expect(frames[0].data == #"{"type":"text-delta","id":"t1","delta":"Привет 🐶"}"#)
+        #expect(frames[0].data == #"{"type":"text-delta","id":"t1","delta":"Héllo 🐶"}"#)
         #expect(!frames[0].isDone)
 
         #expect(frames[1].event == "custom")
@@ -55,7 +55,7 @@ struct StreamingAndMarkdownTests {
         #expect(frames[2].data == "[DONE]")
 
         let decoded = try StreamChunk.decode(from: frames[0].data)
-        #expect(decoded == .textDelta(id: "t1", delta: "Привет 🐶"))
+        #expect(decoded == .textDelta(id: "t1", delta: "Héllo 🐶"))
     }
 
     @Test("StreamChunk decodes all AI SDK chunk types and falls back cleanly on unknown types")

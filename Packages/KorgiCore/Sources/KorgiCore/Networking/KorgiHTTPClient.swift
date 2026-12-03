@@ -2,8 +2,8 @@ import Foundation
 
 /// `URLSession`-backed HTTP client for the Korgi `/api/v1` API.
 ///
-/// Automatically attaches standard headers (`Authorization`, `Accept`, `Accept-Language`,
-/// `X-Timezone`, `X-App-Version`), decodes server error envelopes `{ error: { code, message, details? } }`,
+/// Automatically attaches standard headers (`Authorization`, `Accept`, `X-Timezone`,
+/// `X-App-Version`), decodes server error envelopes `{ error: { code, message, details? } }`,
 /// and enforces global `401` (`unauthorized`) and `426` (`app_outdated`) handling.
 public final class KorgiHTTPClient: Sendable {
     public let environment: ClientEnvironment
@@ -127,7 +127,6 @@ public final class KorgiHTTPClient: Sendable {
         var request = URLRequest(url: url)
         request.httpMethod = endpoint.method.rawValue
         request.setValue(endpoint.acceptHeader, forHTTPHeaderField: "Accept")
-        request.setValue(environment.acceptLanguageProvider(), forHTTPHeaderField: "Accept-Language")
         request.setValue(environment.timezoneProvider(), forHTTPHeaderField: "X-Timezone")
         request.setValue(environment.appVersion, forHTTPHeaderField: "X-App-Version")
 

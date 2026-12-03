@@ -44,11 +44,6 @@ struct SettingsSheetView: View {
         controller.me?.username ?? session.username ?? "admin"
     }
 
-    private var currentLanguageLabel: String {
-        let code = Locale.current.language.languageCode?.identifier.lowercased() ?? "en"
-        return code == "ru" ? "Русский" : "English"
-    }
-
     private func matchesSearch(_ text: String) -> Bool {
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !trimmed.isEmpty else { return true }
@@ -94,9 +89,8 @@ struct SettingsSheetView: View {
                     let showAppearance = matchesSearch(NSLocalizedString("settings.row.appearance", comment: ""))
                     let showHaptics = matchesSearch(NSLocalizedString("settings.row.haptics", comment: ""))
                     let showNotifications = matchesSearch(NSLocalizedString("settings.row.notifications", comment: ""))
-                    let showLanguage = matchesSearch(NSLocalizedString("settings.row.language", comment: ""))
 
-                    if showAppearance || showHaptics || showNotifications || showLanguage {
+                    if showAppearance || showHaptics || showNotifications {
                         sectionBlock(title: NSLocalizedString("settings.section.app", comment: "")) {
                             if showAppearance {
                                 HStack(spacing: 14) {
@@ -115,7 +109,7 @@ struct SettingsSheetView: View {
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 12)
-                                if showHaptics || showNotifications || showLanguage { cardDivider }
+                                if showHaptics || showNotifications { cardDivider }
                             }
 
                             if showHaptics {
@@ -130,7 +124,7 @@ struct SettingsSheetView: View {
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 10)
-                                if showNotifications || showLanguage { cardDivider }
+                                if showNotifications { cardDivider }
                             }
 
                             if showNotifications {
@@ -140,22 +134,6 @@ struct SettingsSheetView: View {
                                 ) {
                                     showComingSoonTitle = NSLocalizedString("settings.row.notifications", comment: "")
                                 }
-                                if showLanguage { cardDivider }
-                            }
-
-                            if showLanguage {
-                                HStack(spacing: 14) {
-                                    rowIcon("globe")
-                                    Text(NSLocalizedString("settings.row.language", comment: ""))
-                                        .font(.body)
-                                        .foregroundStyle(KorgiTheme.textPrimary)
-                                    Spacer()
-                                    Text(currentLanguageLabel)
-                                        .font(.subheadline)
-                                        .foregroundStyle(KorgiTheme.textMuted)
-                                }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 14)
                             }
                         }
                     }

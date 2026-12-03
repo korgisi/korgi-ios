@@ -35,16 +35,13 @@ public struct APIEndpoint: Sendable {
 
 public struct ClientEnvironment: Sendable {
     public let appVersion: String
-    public let acceptLanguageProvider: @Sendable () -> String
     public let timezoneProvider: @Sendable () -> String
 
     public init(
         appVersion: String = Self.defaultAppVersion(),
-        acceptLanguageProvider: @escaping @Sendable () -> String = { Self.normalizedAcceptLanguage(for: .current) },
         timezoneProvider: @escaping @Sendable () -> String = { TimeZone.current.identifier }
     ) {
         self.appVersion = appVersion
-        self.acceptLanguageProvider = acceptLanguageProvider
         self.timezoneProvider = timezoneProvider
     }
 
@@ -55,12 +52,6 @@ public struct ClientEnvironment: Sendable {
             return version
         }
         return "0.1.0"
-    }
-
-    /// Maps the current locale to one of Korgi's supported `Accept-Language` values (`en` or `ru`).
-    public static func normalizedAcceptLanguage(for locale: Locale) -> String {
-        let languageCode = locale.language.languageCode?.identifier.lowercased() ?? "en"
-        return languageCode == "ru" ? "ru" : "en"
     }
 }
 
