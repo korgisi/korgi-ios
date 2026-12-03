@@ -439,6 +439,29 @@ public struct ChatListItem: Equatable, Hashable, Sendable, Codable, Identifiable
         self.botAvatar = botAvatar
         self.activeGoalStatus = activeGoalStatus
     }
+
+    public func updating(
+        title: String? = nil,
+        unreadNotificationCount: Int? = nil,
+        waitingRunId: String?? = nil,
+        activeGoalStatus: String?? = nil
+    ) -> ChatListItem {
+        ChatListItem(
+            id: id,
+            title: title ?? self.title,
+            modelId: modelId,
+            isIncognito: isIncognito,
+            pinnedAt: pinnedAt,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            unreadNotificationCount: unreadNotificationCount ?? self.unreadNotificationCount,
+            waitingRunId: waitingRunId ?? self.waitingRunId,
+            botId: botId,
+            botName: botName,
+            botAvatar: botAvatar,
+            activeGoalStatus: activeGoalStatus ?? self.activeGoalStatus
+        )
+    }
 }
 
 public struct ChatList: Equatable, Hashable, Sendable, Codable {
@@ -491,6 +514,19 @@ public struct ChatList: Equatable, Hashable, Sendable, Codable {
             thisWeek: filterItems(thisWeek),
             thisMonth: filterItems(thisMonth),
             older: filterItems(older)
+        )
+    }
+
+    public func updatingItem(id: String, _ transform: (ChatListItem) -> ChatListItem) -> ChatList {
+        func mapItems(_ items: [ChatListItem]) -> [ChatListItem] {
+            items.map { $0.id == id ? transform($0) : $0 }
+        }
+        return ChatList(
+            pinned: mapItems(pinned),
+            today: mapItems(today),
+            thisWeek: mapItems(thisWeek),
+            thisMonth: mapItems(thisMonth),
+            older: mapItems(older)
         )
     }
 }

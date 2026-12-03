@@ -4,7 +4,7 @@ import Foundation
 public enum RealtimeEvent: Equatable, Hashable, Sendable {
     case chatUpdated(chatId: String)
     case botUpdated(botId: String?)
-    case goalUpdated(chatId: String?, goalId: String?)
+    case goalUpdated(chatId: String?, goalId: String?, status: String? = nil)
     case notificationCreated(NotificationDTO?)
     case runStatus(runId: String, chatId: String, status: RunStatus, stopReason: String?)
     case unknown(event: String, data: JSONValue)
@@ -25,7 +25,8 @@ public enum RealtimeEvent: Equatable, Hashable, Sendable {
         case "goal.updated":
             return .goalUpdated(
                 chatId: payload["chatId"]?.stringValue,
-                goalId: payload["goalId"]?.stringValue
+                goalId: payload["goalId"]?.stringValue,
+                status: payload["status"]?.stringValue
             )
 
         case "notification.created":

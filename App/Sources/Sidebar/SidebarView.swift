@@ -22,6 +22,7 @@ struct SidebarView: View {
     let onStartNewChat: (BotSummary?) -> Void
     let onDeletedActiveChat: (String) -> Void
     let onOpenBookmarks: () -> Void
+    let onOpenNotifications: () -> Void
     let onOpenSettings: () -> Void
     let onOpenComingSoon: (String, String) -> Void
 
@@ -244,15 +245,12 @@ struct SidebarView: View {
             }
 
             quickNavRow(
-                icon: "bell",
+                icon: controller.unreadNotificationCount > 0 ? "bell.badge" : "bell",
                 title: NSLocalizedString("sidebar.nav.notifications", comment: ""),
                 badgeCount: controller.unreadNotificationCount,
                 badgeStyle: .accent
             ) {
-                onOpenComingSoon(
-                    NSLocalizedString("sidebar.nav.notifications", comment: ""),
-                    NSLocalizedString("sidebar.coming_soon.notifications", comment: "")
-                )
+                onOpenNotifications()
             }
         }
     }
@@ -542,7 +540,7 @@ struct SidebarView: View {
                                 .background(KorgiTheme.surface.opacity(0.75), in: Capsule())
                             }
 
-                            if let goalStatus = chat.activeGoalStatus, !goalStatus.isEmpty {
+                            if let goalStatus = controller.effectiveGoalStatus(for: chat), !goalStatus.isEmpty {
                                 Label(goalStatus, systemImage: "target")
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(KorgiTheme.primary)
@@ -553,14 +551,21 @@ struct SidebarView: View {
                     Spacer(minLength: 4)
 
                     if !isConfirmingDelete {
-                        if chat.waitingRunId != nil {
+                        if controller.isChatWaitingInput(chat) {
                             Image(systemName: "hand.raised.fill")
                                 .font(.caption)
                                 .foregroundStyle(.orange)
+                                .accessibilityLabel(NSLocalizedString("sidebar.badge.waiting_input", comment: ""))
+                        } else if controller.isChatRunning(chat.id) {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(KorgiTheme.primary)
+                                .accessibilityLabel(NSLocalizedString("sidebar.badge.running", comment: ""))
                         } else if chat.unreadNotificationCount > 0 {
                             Circle()
                                 .fill(KorgiTheme.primary)
                                 .frame(width: 8, height: 8)
+                                .accessibilityLabel(NSLocalizedString("notifications.unread_badge", comment: ""))
                         }
                     }
                 }

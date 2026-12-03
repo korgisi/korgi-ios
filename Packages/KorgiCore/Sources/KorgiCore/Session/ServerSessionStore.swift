@@ -8,6 +8,8 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
     public let serverName: String?
     public let serverVersion: String?
     public let minAppVersion: String?
+    public let pushFeatureEnabled: Bool?
+    public let pushConfig: PushConfig?
     public let userId: String?
     public let username: String?
     public let sessionExpiresAt: Date?
@@ -17,6 +19,8 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
         serverName: String? = nil,
         serverVersion: String? = nil,
         minAppVersion: String? = nil,
+        pushFeatureEnabled: Bool? = nil,
+        pushConfig: PushConfig? = nil,
         userId: String? = nil,
         username: String? = nil,
         sessionExpiresAt: Date? = nil
@@ -25,6 +29,8 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
         self.serverName = serverName
         self.serverVersion = serverVersion
         self.minAppVersion = minAppVersion
+        self.pushFeatureEnabled = pushFeatureEnabled
+        self.pushConfig = pushConfig
         self.userId = userId
         self.username = username
         self.sessionExpiresAt = sessionExpiresAt
@@ -36,6 +42,8 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
             serverName: info.name,
             serverVersion: info.version,
             minAppVersion: info.minAppVersion,
+            pushFeatureEnabled: info.features.push,
+            pushConfig: info.push,
             userId: userId,
             username: username,
             sessionExpiresAt: sessionExpiresAt
@@ -48,6 +56,8 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
             serverName: serverName,
             serverVersion: serverVersion,
             minAppVersion: minAppVersion,
+            pushFeatureEnabled: pushFeatureEnabled,
+            pushConfig: pushConfig,
             userId: user.id,
             username: user.username,
             sessionExpiresAt: expiresAt
@@ -60,6 +70,8 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
             serverName: serverName,
             serverVersion: serverVersion,
             minAppVersion: minAppVersion,
+            pushFeatureEnabled: pushFeatureEnabled,
+            pushConfig: pushConfig,
             userId: nil,
             username: nil,
             sessionExpiresAt: nil

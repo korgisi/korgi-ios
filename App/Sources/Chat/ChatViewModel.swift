@@ -3,6 +3,11 @@ import KorgiCore
 import Observation
 import UIKit
 
+enum ChatScrollTarget: Equatable {
+    case goalBanner(goalId: String?, status: String?)
+    case pendingRequest(requestId: String?)
+}
+
 /// Drives a single chat screen: ~30 fps throttled SSE streaming, steering/queueing,
 /// foreground reattach via `/stream`, Stop, Resume, model selection, and incognito lock.
 @Observable
@@ -20,6 +25,11 @@ final class ChatViewModel {
     var selectedModelId: String?
     var activeBot: BotSummary?
     var goalModeEnabled: Bool = false
+    private(set) var activeGoalId: String?
+    private(set) var activeGoalStatus: String?
+    var pendingScrollTarget: ChatScrollTarget?
+    private(set) var highlightedRequestId: String?
+    private(set) var isGoalBannerHighlighted: Bool = false
 
     // MARK: - Messages & Live Stream State
 
@@ -31,6 +41,7 @@ final class ChatViewModel {
     private(set) var activeRunId: String?
     private(set) var isStreaming: Bool = false
     private(set) var isLoadingChat: Bool = false
+    private(set) var hasLoadedChatFromServer: Bool = false
     private(set) var isOffline: Bool = false
     private(set) var inlineError: String?
     private(set) var toast: KorgiToast?
@@ -106,10 +117,12 @@ final class ChatViewModel {
     private var streamTask: Task<Void, Never>?
     private var titlePollTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
+    private var highlightClearTask: Task<Void, Never>?
     private var uploadTasks: [String: Task<Void, Never>] = [:]
     private var pendingModelOverride: String?
     private var pendingBookmarkMessageIds: Set<String> = []
     private var bookmarkMutationVersion: Int = 0
+    private var streamAttachGeneration: Int = 0
     private var chatGeneration: Int = 0
 
     init(
@@ -119,7 +132,10 @@ final class ChatViewModel {
         initialModelId: String? = nil,
         isIncognito: Bool = false,
         bot: BotSummary? = nil,
-        initialDetail: ChatDetail? = nil
+        initialDetail: ChatDetail? = nil,
+        initialGoalStatus: String? = nil,
+        initialGoalId: String? = nil,
+        initialScrollTarget: ChatScrollTarget? = nil
     ) {
         self.controller = controller
         if let initialDetail {
@@ -141,6 +157,9 @@ final class ChatViewModel {
             self.isIncognito = isIncognito
             self.activeBot = bot
         }
+        self.activeGoalStatus = initialGoalStatus
+        self.activeGoalId = initialGoalId
+        self.pendingScrollTarget = initialScrollTarget
         self.isOffline = controller.isOffline
     }
 
@@ -148,16 +167,24 @@ final class ChatViewModel {
 
     func openChat() async {
         guard isExistingChat else { return }
+        syncGoalStatusFromController()
         await loadFromCacheIfAllowed()
+        if !isIncognito {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.controller.markNotificationsRead(forChatId: self.chatId)
+            }
+        }
         await reloadChatAndAttachIfActive()
     }
 
-    /// Called when returning to foreground (`scenePhase == .active`).
+    /// Called when returning to foreground (`scenePhase == .active`) or after SSE reconnect.
     /// Drops partial in-memory stream state and replays from start via `GET /api/v1/chats/{id}/stream`.
     func handleForegroundResume() async {
         guard isExistingChat || hasMessages else { return }
         disconnectStream()
         streamingTurn = nil
+        syncGoalStatusFromController()
         await reloadChatAndAttachIfActive()
     }
 
@@ -172,6 +199,7 @@ final class ChatViewModel {
         disconnectStream()
         titlePollTask?.cancel()
         toastDismissTask?.cancel()
+        highlightClearTask?.cancel()
         cancelAllPendingUploads()
         chatId = ClientIDGenerator.makeID()
         isExistingChat = false
@@ -179,7 +207,13 @@ final class ChatViewModel {
         self.isIncognito = isIncognito
         activeBot = bot
         selectedModelId = nil
+        activeGoalId = nil
+        activeGoalStatus = nil
+        pendingScrollTarget = nil
+        highlightedRequestId = nil
+        isGoalBannerHighlighted = false
         storedMessages = []
+        hasLoadedChatFromServer = false
         streamingTurn = nil
         queuedMessages = []
         todos = []
@@ -194,7 +228,98 @@ final class ChatViewModel {
         attachmentError = nil
         pendingBookmarkMessageIds = []
         bookmarkMutationVersion += 1
+        streamAttachGeneration += 1
         chatGeneration += 1
+    }
+
+    func applyScrollTarget(_ target: ChatScrollTarget) {
+        switch target {
+        case .goalBanner(let goalId, let status):
+            if let goalId, !goalId.isEmpty {
+                activeGoalId = goalId
+            }
+            if let status, !status.isEmpty {
+                activeGoalStatus = status
+            } else {
+                syncGoalStatusFromController()
+            }
+            isGoalBannerHighlighted = true
+            highlightedRequestId = nil
+        case .pendingRequest(let requestId):
+            highlightedRequestId = requestId
+            isGoalBannerHighlighted = false
+        }
+        pendingScrollTarget = target
+
+        highlightClearTask?.cancel()
+        highlightClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(3.0))
+            guard let self, !Task.isCancelled else { return }
+            self.isGoalBannerHighlighted = false
+            self.highlightedRequestId = nil
+        }
+    }
+
+    func consumePendingScrollTarget() -> ChatScrollTarget? {
+        guard let target = pendingScrollTarget else { return nil }
+        pendingScrollTarget = nil
+        return target
+    }
+
+    func applyGoalUpdated(_ signal: RealtimeGoalUpdatedSignal) {
+        guard signal.chatId == chatId else { return }
+        if let goalId = signal.goalId, !goalId.isEmpty {
+            activeGoalId = goalId
+        }
+        if let status = signal.status, !status.isEmpty {
+            activeGoalStatus = status
+        } else {
+            activeGoalStatus = nil
+        }
+    }
+
+    func applyRunStatus(_ signal: RealtimeRunStatusSignal) async {
+        guard signal.chatId == chatId else { return }
+        switch signal.status {
+        case .running:
+            if !isStreaming {
+                await attachIfActiveRun()
+            }
+        case .waitingInput, .completed, .failed, .aborted, .interrupted:
+            if !isStreaming {
+                await fetchStoredChat(keepStreamingErrorOnFailure: false)
+            }
+        case .unknown:
+            break
+        }
+    }
+
+    func syncActiveBot(from bots: [BotSummary]) {
+        guard let currentBotId = activeBot?.id else { return }
+        if let updated = bots.first(where: { $0.id == currentBotId }) {
+            activeBot = updated
+        }
+    }
+
+    private func syncGoalStatusFromController() {
+        if let live = controller.liveGoalStatusByChatId[chatId] {
+            if let goalId = live.goalId {
+                activeGoalId = goalId
+            }
+            if let status = live.status, !status.isEmpty {
+                activeGoalStatus = status
+                return
+            }
+        }
+        if let item = controller.cachedChatList.allItems.first(where: { $0.id == chatId }) {
+            let trimmed = item.activeGoalStatus?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let trimmed, !trimmed.isEmpty {
+                activeGoalStatus = trimmed
+            } else {
+                activeGoalStatus = nil
+                activeGoalId = nil
+            }
+        }
     }
 
     // MARK: - Message Bookmarking & Toasts
@@ -542,6 +667,7 @@ final class ChatViewModel {
         isStreaming = true
 
         streamTask?.cancel()
+        streamAttachGeneration += 1
         streamTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
@@ -623,6 +749,7 @@ final class ChatViewModel {
         isStreaming = true
 
         streamTask?.cancel()
+        streamAttachGeneration += 1
         streamTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
@@ -681,6 +808,9 @@ final class ChatViewModel {
         guard isExistingChat else { return }
         if let item = controller.cachedChatList.allItems.first(where: { $0.id == chatId }) {
             title = item.title
+            if let status = item.activeGoalStatus, !status.isEmpty {
+                activeGoalStatus = status
+            }
             if pendingModelOverride == nil, let serverModel = item.modelId {
                 selectedModelId = serverModel
             }
@@ -783,14 +913,18 @@ final class ChatViewModel {
 
         await fetchStoredChat(keepStreamingErrorOnFailure: false)
         guard !isOffline else { return }
+        await attachIfActiveRun()
+    }
 
+    private func attachIfActiveRun() async {
         // Probe GET /api/v1/chats/{id}/stream to attach if a run is active on the server
         streamTask?.cancel()
+        streamAttachGeneration += 1
         streamTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let connection = try await self.controller.streamClient.attachStream(chatId: self.chatId)
-                guard let attachedRunId = connection.metadata.effectiveRunId else {
+                guard !Task.isCancelled, let attachedRunId = connection.metadata.effectiveRunId else {
                     // Empty [DONE] stream: no active run
                     return
                 }
@@ -814,6 +948,7 @@ final class ChatViewModel {
         for attempt in 0..<2 {
             let requestedChatId = chatId
             let startBookmarkVersion = bookmarkMutationVersion
+            let startStreamGeneration = streamAttachGeneration
             do {
                 let detail = try await controller.apiClient.getChat(id: requestedChatId)
                 guard chatId == requestedChatId else { return }
@@ -828,6 +963,7 @@ final class ChatViewModel {
 
                 isOffline = false
                 isExistingChat = true
+                hasLoadedChatFromServer = true
                 title = detail.title
                 isIncognito = detail.isIncognito
                 if pendingModelOverride == nil {
@@ -837,10 +973,13 @@ final class ChatViewModel {
                 queuedMessages = detail.queuedMessages
                 todos = detail.todos
                 pendingRequests = detail.pendingRequests
-                if !keepStreamingErrorOnFailure {
-                    streamingTurn = nil
-                } else if storedMessages.last?.role == .assistant {
-                    streamingTurn = nil
+                let canClearStreamingTurn = streamAttachGeneration == startStreamGeneration && !isStreaming
+                if canClearStreamingTurn {
+                    if !keepStreamingErrorOnFailure {
+                        streamingTurn = nil
+                    } else if storedMessages.last?.role == .assistant {
+                        streamingTurn = nil
+                    }
                 }
                 if let serverURL = controller.activeSession?.serverURL, !detail.isIncognito {
                     _ = try? await controller.offlineCache.saveChatDetail(detail, for: serverURL)

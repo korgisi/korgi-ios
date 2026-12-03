@@ -120,18 +120,36 @@ public final class SessionManager: Sendable {
         for serverURL: ServerURL,
         fallbackMe: Me? = nil
     ) async -> SessionBootstrapSnapshot {
+        async let serverInfoResult = capture { try await self.apiClient.getServer(at: serverURL) }
         async let meResult = capture { try await self.apiClient.getMe() }
         async let chatsResult = capture { try await self.apiClient.listChats() }
         async let botsResult = capture { try await self.apiClient.listBots() }
         async let modelsResult = capture { try await self.apiClient.listModels() }
 
-        let (meRes, chatsRes, botsRes, modelsRes) = await (meResult, chatsResult, botsResult, modelsResult)
+        let (serverInfoRes, meRes, chatsRes, botsRes, modelsRes) = await (
+            serverInfoResult,
+            meResult,
+            chatsResult,
+            botsResult,
+            modelsResult
+        )
 
         var isOffline = false
+        var resolvedServerInfo: ServerInfo?
         var resolvedMe = fallbackMe
         var resolvedChats: ChatList?
         var resolvedBots: [BotSummary]?
         var resolvedModels: ModelList?
+
+        switch serverInfoRes {
+        case .success(let info):
+            resolvedServerInfo = info
+            if let existing = sessionStore.load(), existing.serverURL == serverURL {
+                try? sessionStore.save(existing.updatingServerInfo(info))
+            }
+        case .failure(let error):
+            if error.isOfflineError { isOffline = true }
+        }
 
         switch meRes {
         case .success(let me):
@@ -167,6 +185,7 @@ public final class SessionManager: Sendable {
         }
 
         return SessionBootstrapSnapshot(
+            serverInfo: resolvedServerInfo,
             me: resolvedMe,
             chats: resolvedChats,
             bots: resolvedBots,

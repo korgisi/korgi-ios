@@ -23,6 +23,7 @@ struct BookmarksView: View {
     @Bindable var viewModel: BookmarksViewModel
     let showDrawerButton: Bool
     let onOpenDrawer: () -> Void
+    let onOpenNotifications: () -> Void
     let onOpenSourceChat: (ChatDetail) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -88,6 +89,13 @@ struct BookmarksView: View {
                     }
                     .accessibilityLabel(NSLocalizedString("chat.nav.drawer", comment: ""))
                 }
+            }
+
+            ToolbarItem(placement: .topBarTrailing) {
+                NotificationsBellToolbarButton(
+                    unreadCount: controller.unreadNotificationCount,
+                    action: onOpenNotifications
+                )
             }
         }
         .task {

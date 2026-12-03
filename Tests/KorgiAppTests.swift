@@ -16,6 +16,8 @@ struct KorgiAppTests {
             let schemes = urlTypes.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
             #expect(schemes.contains(AppConstants.urlScheme))
         }
+        #expect((bundle.object(forInfoDictionaryKey: "KorgiAPSEnvironment") as? String) != nil)
+        #expect(AppConstants.resolvedAPSEnvironment(bundle: bundle) == .sandbox)
         if let localizations = bundle.object(forInfoDictionaryKey: "CFBundleLocalizations") as? [String] {
             #expect(localizations.contains("en"))
             #expect(localizations.contains("ru"))
@@ -33,6 +35,8 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "settings.title", value: nil, table: nil) == "Настройки")
         #expect(enBundle.localizedString(forKey: "chat.empty.start_chat", value: nil, table: nil) == "Start chat")
         #expect(ruBundle.localizedString(forKey: "chat.empty.start_chat", value: nil, table: nil) == "Начать чат")
+        #expect(enBundle.localizedString(forKey: "notifications.title", value: nil, table: nil) == "Notifications")
+        #expect(ruBundle.localizedString(forKey: "notifications.title", value: nil, table: nil) == "Уведомления")
     }
 
     @Test("SwiftData offline cache initializes on iOS")
