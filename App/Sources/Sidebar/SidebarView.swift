@@ -405,6 +405,9 @@ struct SidebarView: View {
                         onDragActiveChange: { active in
                             onRowSwipeActiveChange(active || openSwipedChatId != nil)
                         },
+                        onSelect: {
+                            onSelectChat(chat)
+                        },
                         onPinToggle: {
                             triggerHaptic(.light)
                             performPinToggle(chat)
@@ -495,85 +498,74 @@ struct SidebarView: View {
         let resolvedBotName = chat.botName ?? bot?.name
         let resolvedBotAvatar = chat.botAvatar ?? bot?.avatar
 
-        return Button {
-            if openSwipedChatId != nil {
-                closeAnyOpenSwipe()
-            } else {
-                onSelectChat(chat)
-            }
-        } label: {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        if chat.isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.caption2)
-                                .foregroundStyle(KorgiTheme.primary)
-                        }
-                        Text(chat.title)
-                            .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                            .foregroundStyle(KorgiTheme.textPrimary)
-                            .lineLimit(1)
-                    }
-
-                    HStack(spacing: 6) {
-                        Text(formattedTimestamp(chat.updatedAt))
+        return HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    if chat.isPinned {
+                        Image(systemName: "pin.fill")
                             .font(.caption2)
-                            .foregroundStyle(KorgiTheme.textMuted)
+                            .foregroundStyle(KorgiTheme.primary)
+                    }
+                    Text(chat.title)
+                        .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                        .lineLimit(1)
+                }
 
-                        if let resolvedBotName {
-                            HStack(spacing: 3) {
-                                if let resolvedBotAvatar {
-                                    Text(resolvedBotAvatar).font(.caption2)
-                                }
-                                Text(resolvedBotName)
-                                    .font(.caption2.weight(.medium))
+                HStack(spacing: 6) {
+                    Text(formattedTimestamp(chat.updatedAt))
+                        .font(.caption2)
+                        .foregroundStyle(KorgiTheme.textMuted)
+
+                    if let resolvedBotName {
+                        HStack(spacing: 3) {
+                            if let resolvedBotAvatar {
+                                Text(resolvedBotAvatar).font(.caption2)
                             }
-                            .foregroundStyle(KorgiTheme.textSecondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background(KorgiTheme.surface.opacity(0.75), in: Capsule())
-                        }
-
-                        if let goalStatus = controller.effectiveGoalStatus(for: chat), !goalStatus.isEmpty {
-                            Label(goalStatus, systemImage: "target")
+                            Text(resolvedBotName)
                                 .font(.caption2.weight(.medium))
-                                .foregroundStyle(KorgiTheme.primary)
                         }
+                        .foregroundStyle(KorgiTheme.textSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(KorgiTheme.surface.opacity(0.75), in: Capsule())
+                    }
+
+                    if let goalStatus = controller.effectiveGoalStatus(for: chat), !goalStatus.isEmpty {
+                        Label(goalStatus, systemImage: "target")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(KorgiTheme.primary)
                     }
                 }
-
-                Spacer(minLength: 4)
-
-                if controller.isChatWaitingInput(chat) {
-                    Image(systemName: "hand.raised.fill")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .accessibilityLabel(NSLocalizedString("sidebar.badge.waiting_input", comment: ""))
-                } else if controller.isChatRunning(chat.id) {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(KorgiTheme.primary)
-                        .accessibilityLabel(NSLocalizedString("sidebar.badge.running", comment: ""))
-                } else if chat.unreadNotificationCount > 0 {
-                    Circle()
-                        .fill(KorgiTheme.primary)
-                        .frame(width: 7, height: 7)
-                        .accessibilityLabel(NSLocalizedString("notifications.unread_badge", comment: ""))
-                }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected || isConfirmingDelete ? KorgiTheme.surfaceSubtle : Color.clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            Spacer(minLength: 4)
+
+            if controller.isChatWaitingInput(chat) {
+                Image(systemName: "hand.raised.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .accessibilityLabel(NSLocalizedString("sidebar.badge.waiting_input", comment: ""))
+            } else if controller.isChatRunning(chat.id) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(KorgiTheme.primary)
+                    .accessibilityLabel(NSLocalizedString("sidebar.badge.running", comment: ""))
+            } else if chat.unreadNotificationCount > 0 {
+                Circle()
+                    .fill(KorgiTheme.primary)
+                    .frame(width: 7, height: 7)
+                    .accessibilityLabel(NSLocalizedString("notifications.unread_badge", comment: ""))
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("sidebar.chat_row.\(chat.id)")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isSelected || isConfirmingDelete ? KorgiTheme.surfaceSubtle : Color.clear)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     // MARK: - Floating Bottom Dock (Settings + Crisp Search + New Chat)
@@ -735,18 +727,20 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
     @Binding var openSwipedChatId: String?
     let reduceMotion: Bool
     let onDragActiveChange: (Bool) -> Void
+    let onSelect: () -> Void
     let onPinToggle: () -> Void
     let onRename: () -> Void
     let onRequestDelete: () -> Void
     @ViewBuilder let content: () -> Content
 
     @State private var settledOffset: CGFloat = 0
-    @State private var liveDragDelta: CGFloat = 0
+    @GestureState private var liveDragDelta: CGFloat = 0
     @State private var isDraggingHorizontally: Bool = false
+    @State private var lastHorizontalDragEnd: Date = .distantPast
 
-    private let leadingRevealWidth: CGFloat = 52
-    private let trailingRevealWidth: CGFloat = 94
-    private let fullSwipePinThreshold: CGFloat = 104
+    private let leadingRevealWidth: CGFloat = 56
+    private let trailingRevealWidth: CGFloat = 96
+    private let fullSwipePinThreshold: CGFloat = 148
 
     private var currentOffset: CGFloat {
         let raw = settledOffset + liveDragDelta
@@ -795,6 +789,7 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
 
                     Spacer()
                 }
+                .zIndex(0)
             }
 
             // Trailing icon-only Rename & Delete buttons
@@ -831,59 +826,82 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
                     .opacity(trailingProgress)
                     .padding(.trailing, 6)
                 }
+                .zIndex(0)
             }
 
-            content()
-                .offset(x: currentOffset)
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 12)
-                        .onChanged { value in
-                            if !isDraggingHorizontally {
-                                let horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.25
-                                guard horizontal else { return }
-                                isDraggingHorizontally = true
-                                onDragActiveChange(true)
-                                if openSwipedChatId != nil && openSwipedChatId != chat.id {
+            Button {
+                handleRowTap()
+            } label: {
+                content()
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("sidebar.chat_row.\(chat.id)")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .offset(x: currentOffset)
+            .zIndex(1)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                    .updating($liveDragDelta) { value, state, _ in
+                        let horizontal = isDraggingHorizontally
+                            || abs(value.translation.width) > abs(value.translation.height) * 1.15
+                        guard horizontal else { return }
+                        state = value.translation.width
+                    }
+                    .onChanged { value in
+                        if !isDraggingHorizontally {
+                            let horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.15
+                            guard horizontal else { return }
+                            isDraggingHorizontally = true
+                            onDragActiveChange(true)
+                            if openSwipedChatId != nil && openSwipedChatId != chat.id {
+                                openSwipedChatId = nil
+                            }
+                        }
+                    }
+                    .onEnded { value in
+                        let wasHorizontal = isDraggingHorizontally
+                            || (abs(value.translation.width) > 10 && abs(value.translation.width) > abs(value.translation.height) * 1.15)
+                        guard wasHorizontal else { return }
+                        isDraggingHorizontally = false
+                        lastHorizontalDragEnd = Date()
+
+                        let rawEnd = settledOffset + value.translation.width
+                        let projected = rawEnd + value.predictedEndTranslation.width * 0.2
+
+                        if rawEnd > fullSwipePinThreshold {
+                            withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.06)) {
+                                settledOffset = 0
+                                if openSwipedChatId == chat.id {
                                     openSwipedChatId = nil
                                 }
                             }
-                            liveDragDelta = value.translation.width
+                            onDragActiveChange(false)
+                            onPinToggle()
+                            return
                         }
-                        .onEnded { value in
-                            guard isDraggingHorizontally else { return }
-                            isDraggingHorizontally = false
-                            let projected = settledOffset + value.translation.width + value.predictedEndTranslation.width * 0.2
-                            let rawEnd = settledOffset + value.translation.width
-                            liveDragDelta = 0
 
-                            if rawEnd > fullSwipePinThreshold {
-                                withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.06)) {
-                                    settledOffset = 0
-                                    if openSwipedChatId == chat.id {
-                                        openSwipedChatId = nil
-                                    }
-                                }
-                                onDragActiveChange(false)
-                                onPinToggle()
-                                return
-                            }
-
-                            let target: CGFloat
-                            if projected > leadingRevealWidth * 0.55 {
-                                target = leadingRevealWidth
-                            } else if projected < -trailingRevealWidth * 0.45 {
-                                target = -trailingRevealWidth
-                            } else {
-                                target = 0
-                            }
-
-                            withAnimation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.08)) {
-                                settledOffset = target
-                                openSwipedChatId = target == 0 ? nil : chat.id
-                            }
-                            onDragActiveChange(target != 0)
+                        let target: CGFloat
+                        if rawEnd > leadingRevealWidth * 0.45 || projected > leadingRevealWidth * 0.65 {
+                            target = leadingRevealWidth
+                        } else if rawEnd < -trailingRevealWidth * 0.32 || projected < -trailingRevealWidth * 0.45 {
+                            target = -trailingRevealWidth
+                        } else {
+                            target = 0
                         }
-                )
+
+                        withAnimation(reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.08)) {
+                            settledOffset = target
+                            openSwipedChatId = target == 0 ? nil : chat.id
+                        }
+                        onDragActiveChange(target != 0)
+                    }
+            )
+        }
+        .onChange(of: liveDragDelta) { _, newValue in
+            if newValue == 0 && isDraggingHorizontally {
+                isDraggingHorizontally = false
+                onDragActiveChange(settledOffset != 0)
+            }
         }
         .onChange(of: openSwipedChatId) { _, activeId in
             if activeId != chat.id && settledOffset != 0 {
@@ -899,10 +917,27 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
         }
     }
 
+    private func handleRowTap() {
+        guard !isDraggingHorizontally,
+              Date().timeIntervalSince(lastHorizontalDragEnd) > 0.25
+        else {
+            return
+        }
+
+        if settledOffset != 0 || openSwipedChatId != nil {
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.06)) {
+                settledOffset = 0
+                openSwipedChatId = nil
+            }
+            onDragActiveChange(false)
+        } else {
+            onSelect()
+        }
+    }
+
     private func closeAndRun(_ action: @escaping () -> Void) {
         withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.05)) {
             settledOffset = 0
-            liveDragDelta = 0
             if openSwipedChatId == chat.id {
                 openSwipedChatId = nil
             }

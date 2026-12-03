@@ -203,7 +203,7 @@ struct AuthenticatedHomeView: View {
                         }
                     }
                     .onEnded { value in
-                        guard drawerDragOffset != 0 else { return }
+                        guard !isSidebarRowSwiping, drawerDragOffset != 0 else { return }
                         let threshold = drawerWidth * 0.32
                         if isDrawerOpen {
                             let shouldClose = value.translation.width < -threshold
