@@ -26,6 +26,7 @@ struct SidebarView: View {
     let onOpenSettings: () -> Void
     let onOpenComingSoon: (String, String) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var searchQuery: String = ""
     @State private var chatToRename: ChatListItem?
@@ -166,6 +167,7 @@ struct SidebarView: View {
                 }
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("\(NSLocalizedString("a11y.open_settings", comment: "")), \(displayUsername)")
 
             Spacer()
 
@@ -177,6 +179,8 @@ struct SidebarView: View {
                         .frame(width: 36, height: 36)
                         .background(.ultraThinMaterial, in: Circle())
                         .overlay(Circle().stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(NSLocalizedString("sidebar.collapse", comment: ""))
@@ -267,9 +271,10 @@ struct SidebarView: View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(isSelected ? KorgiTheme.primary : KorgiTheme.textSecondary)
                     .frame(width: 22)
+                    .accessibilityHidden(true)
 
                 Text(title)
                     .font(.body.weight(isSelected ? .semibold : .medium))
@@ -421,7 +426,7 @@ struct SidebarView: View {
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button {
                                 triggerHaptic(.medium)
-                                withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                                withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08)) {
                                     chatToDelete = chat
                                 }
                             } label: {
@@ -470,7 +475,7 @@ struct SidebarView: View {
 
                             Button(role: .destructive) {
                                 triggerHaptic(.medium)
-                                withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                                withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08)) {
                                     chatToDelete = chat
                                 }
                             } label: {
@@ -573,6 +578,8 @@ struct SidebarView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("sidebar.chat_row.\(chat.id)")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
 
             if isConfirmingDelete {
                 HStack(spacing: 6) {
@@ -602,7 +609,7 @@ struct SidebarView: View {
                         get: { chatToDelete?.id == chat.id },
                         set: { isPresented in
                             if !isPresented, chatToDelete?.id == chat.id {
-                                withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                                withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08)) {
                                     chatToDelete = nil
                                 }
                             }
@@ -614,8 +621,9 @@ struct SidebarView: View {
                         chatToDelete = nil
                         performDelete(chat)
                     }
+                    .accessibilityIdentifier("sidebar.delete_confirm_button")
                     Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {
-                        withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                        withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08)) {
                             chatToDelete = nil
                         }
                     }
@@ -623,7 +631,7 @@ struct SidebarView: View {
                     Text(NSLocalizedString("sidebar.delete.message", comment: ""))
                 }
         }
-        .animation(.spring(duration: 0.22, bounce: 0.08), value: isConfirmingDelete)
+        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08), value: isConfirmingDelete)
     }
 
     // MARK: - Grok-Style Floating Bottom Dock (Settings + Search + New Chat)
@@ -632,7 +640,7 @@ struct SidebarView: View {
         HStack(spacing: 10) {
             Button(action: onOpenSettings) {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(KorgiTheme.textPrimary)
                     .frame(width: 44, height: 44)
                     .background(.ultraThinMaterial, in: Circle())
@@ -646,6 +654,7 @@ struct SidebarView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.subheadline)
                     .foregroundStyle(KorgiTheme.textMuted)
+                    .accessibilityHidden(true)
                 TextField(
                     "",
                     text: $searchQuery,
@@ -664,8 +673,11 @@ struct SidebarView: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.subheadline)
                             .foregroundStyle(KorgiTheme.textMuted)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(NSLocalizedString("a11y.clear_search", comment: ""))
                 }
             }
             .padding(.horizontal, 14)
@@ -685,7 +697,7 @@ struct SidebarView: View {
                 onStartNewChat(botForNewChat)
             } label: {
                 Image(systemName: "square.and.pencil")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(KorgiTheme.surface)
                     .frame(width: 44, height: 44)
                     .background(KorgiTheme.textPrimary, in: Circle())

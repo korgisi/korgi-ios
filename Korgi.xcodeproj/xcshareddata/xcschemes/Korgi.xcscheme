@@ -50,6 +50,20 @@
                ReferencedContainer = "container:Korgi.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "65FA74931F03B6453386D888"
+               BuildableName = "KorgiUITests.xctest"
+               BlueprintName = "KorgiUITests"
+               ReferencedContainer = "container:Korgi.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -76,6 +90,17 @@
                BlueprintIdentifier = "8094ED52E44AB84A26D72ABF"
                BuildableName = "KorgiTests.xctest"
                BlueprintName = "KorgiTests"
+               ReferencedContainer = "container:Korgi.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "65FA74931F03B6453386D888"
+               BuildableName = "KorgiUITests.xctest"
+               BlueprintName = "KorgiUITests"
                ReferencedContainer = "container:Korgi.xcodeproj">
             </BuildableReference>
          </TestableReference>

@@ -26,6 +26,7 @@ struct BookmarksView: View {
     let onOpenNotifications: () -> Void
     let onOpenSourceChat: (ChatDetail) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var activeAttachmentSheet: BookmarkAttachmentSheet?
     @State private var isPreparingFileAction = false
@@ -75,7 +76,7 @@ struct BookmarksView: View {
             }
             .padding(.top, 10)
             .padding(.horizontal, 16)
-            .animation(.spring(duration: 0.25, bounce: 0.12), value: viewModel.toast)
+            .animation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0.12), value: viewModel.toast)
         }
         .navigationTitle(NSLocalizedString("bookmarks.title", comment: ""))
         .navigationBarTitleDisplayMode(.inline)
@@ -234,15 +235,17 @@ struct BookmarksView: View {
                 Spacer(minLength: 96)
 
                 Image(systemName: "bookmark")
-                    .font(.system(size: 32, weight: .medium))
+                    .font(.title.weight(.medium))
                     .foregroundStyle(KorgiTheme.primary)
                     .frame(width: 68, height: 68)
                     .background(KorgiTheme.primarySoft, in: Circle())
+                    .accessibilityHidden(true)
 
                 Text(NSLocalizedString("bookmarks.empty.title", comment: ""))
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(KorgiTheme.textPrimary)
                     .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
 
                 Text(NSLocalizedString("bookmarks.empty.subtitle", comment: ""))
                     .font(.subheadline)
@@ -266,10 +269,11 @@ struct BookmarksView: View {
                 Spacer(minLength: 96)
 
                 Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 30, weight: .medium))
+                    .font(.title.weight(.medium))
                     .foregroundStyle(KorgiTheme.primary)
                     .frame(width: 64, height: 64)
                     .background(KorgiTheme.primarySoft, in: Circle())
+                    .accessibilityHidden(true)
 
                 Text(message)
                     .font(.subheadline)
@@ -457,6 +461,7 @@ private struct BookmarkCardView: View {
 // MARK: - Skeleton Loading List
 
 private struct BookmarksSkeletonList: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulse = false
 
     var body: some View {
@@ -493,9 +498,13 @@ private struct BookmarksSkeletonList: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 20)
-            .opacity(pulse ? 0.55 : 0.95)
-            .animation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true), value: pulse)
-            .onAppear { pulse = true }
+            .opacity(reduceMotion ? 0.75 : (pulse ? 0.55 : 0.95))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.95).repeatForever(autoreverses: true), value: pulse)
+            .onAppear {
+                if !reduceMotion {
+                    pulse = true
+                }
+            }
         }
         .accessibilityLabel(NSLocalizedString("bookmarks.loading", comment: ""))
     }

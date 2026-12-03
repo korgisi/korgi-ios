@@ -1,5 +1,6 @@
 import KorgiCore
 import SwiftUI
+import UIKit
 
 enum KorgiAppearanceMode: String, CaseIterable, Identifiable {
     case system
@@ -32,6 +33,7 @@ struct SettingsSheetView: View {
     let onOpenNotifications: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @AppStorage("korgi.appearance") private var appearanceRaw: String = KorgiAppearanceMode.system.rawValue
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var searchQuery: String = ""
@@ -64,6 +66,7 @@ struct SettingsSheetView: View {
                 Text(NSLocalizedString("settings.title", comment: ""))
                     .font(.headline.weight(.semibold))
                     .foregroundStyle(KorgiTheme.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
 
                 HStack {
                     Button {
@@ -75,6 +78,8 @@ struct SettingsSheetView: View {
                             .frame(width: 38, height: 38)
                             .background(.ultraThinMaterial, in: Circle())
                             .overlay(Circle().stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(NSLocalizedString("common.close", comment: ""))
@@ -83,8 +88,8 @@ struct SettingsSheetView: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.top, 18)
-            .padding(.bottom, 12)
+            .padding(.top, 14)
+            .padding(.bottom, 10)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -147,18 +152,15 @@ struct SettingsSheetView: View {
                             }
 
                             if showLanguage {
-                                HStack(spacing: 14) {
-                                    rowIcon("globe")
-                                    Text(NSLocalizedString("settings.row.language", comment: ""))
-                                        .font(.body)
-                                        .foregroundStyle(KorgiTheme.textPrimary)
-                                    Spacer()
-                                    Text(currentLanguageLabel)
-                                        .font(.subheadline)
-                                        .foregroundStyle(KorgiTheme.textMuted)
+                                settingsNavRow(
+                                    icon: "globe",
+                                    title: NSLocalizedString("settings.row.language", comment: ""),
+                                    trailingText: currentLanguageLabel
+                                ) {
+                                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                                        openURL(url)
+                                    }
                                 }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 14)
                             }
                         }
                     }
@@ -215,9 +217,10 @@ struct SettingsSheetView: View {
                                 } label: {
                                     HStack(spacing: 14) {
                                         Image(systemName: "rectangle.portrait.and.arrow.right")
-                                            .font(.system(size: 16, weight: .medium))
+                                            .font(.body.weight(.medium))
                                             .foregroundStyle(.red)
                                             .frame(width: 24)
+                                            .accessibilityHidden(true)
                                         Text(NSLocalizedString("home.action.sign_out", comment: ""))
                                             .font(.body)
                                             .foregroundStyle(.red)
@@ -239,9 +242,10 @@ struct SettingsSheetView: View {
                                 } label: {
                                     HStack(spacing: 14) {
                                         Image(systemName: "server.rack")
-                                            .font(.system(size: 16, weight: .medium))
+                                            .font(.body.weight(.medium))
                                             .foregroundStyle(.red)
                                             .frame(width: 24)
+                                            .accessibilityHidden(true)
                                         Text(NSLocalizedString("home.action.change_server", comment: ""))
                                             .font(.body)
                                             .foregroundStyle(.red)
@@ -322,6 +326,7 @@ struct SettingsSheetView: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(KorgiTheme.border.opacity(0.6), lineWidth: 0.6)
         )
+        .accessibilityElement(children: .combine)
     }
 
     private func sectionBlock<Content: View>(
@@ -377,9 +382,10 @@ struct SettingsSheetView: View {
 
     private func rowIcon(_ systemName: String) -> some View {
         Image(systemName: systemName)
-            .font(.system(size: 16, weight: .medium))
+            .font(.body.weight(.medium))
             .foregroundStyle(KorgiTheme.textSecondary)
             .frame(width: 24)
+            .accessibilityHidden(true)
     }
 
     private var cardDivider: some View {
@@ -410,8 +416,11 @@ struct SettingsSheetView: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.subheadline)
                         .foregroundStyle(KorgiTheme.textMuted)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(NSLocalizedString("a11y.clear_search", comment: ""))
             }
         }
         .padding(.horizontal, 16)

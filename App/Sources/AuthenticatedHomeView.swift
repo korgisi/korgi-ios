@@ -18,6 +18,7 @@ struct AuthenticatedHomeView: View {
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var activeDestination: HomeDestination = .chat
     @State private var activeChatViewModel: ChatViewModel
     @State private var bookmarksViewModel: BookmarksViewModel
@@ -74,13 +75,13 @@ struct AuthenticatedHomeView: View {
                     defaultModelId: activeChatViewModel.activeBot?.defaultModelId ?? controller.models?.defaultModel,
                     isBotDefault: activeChatViewModel.activeBot?.defaultModelId != nil,
                     onSelect: { modelId in
-                        withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
+                        withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
                             isModelPickerPresented = false
                         }
                         Task { await activeChatViewModel.selectModel(modelId) }
                     },
                     onDismiss: {
-                        withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
+                        withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
                             isModelPickerPresented = false
                         }
                     }
@@ -88,8 +89,8 @@ struct AuthenticatedHomeView: View {
                 .zIndex(50)
             }
         }
-        .animation(.spring(duration: 0.24, bounce: 0.12), value: isModelPickerPresented)
-        .animation(.spring(duration: 0.28, bounce: 0.12), value: controller.inAppNotificationBanner?.id)
+        .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12), value: isModelPickerPresented)
+        .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.12), value: controller.inAppNotificationBanner?.id)
         .sheet(isPresented: $isNotificationsPresented) {
             NotificationsSheetView(controller: controller) { notification in
                 openNotification(notification)
@@ -298,7 +299,7 @@ struct AuthenticatedHomeView: View {
                 )
             },
             onTapModelPicker: {
-                withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
                     isModelPickerPresented = true
                 }
             }
@@ -442,7 +443,7 @@ struct AuthenticatedHomeView: View {
     }
 
     private func setDrawer(open: Bool) {
-        withAnimation(.spring(duration: 0.28, bounce: 0.08)) {
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.08)) {
             isDrawerOpen = open
             drawerDragOffset = 0
         }

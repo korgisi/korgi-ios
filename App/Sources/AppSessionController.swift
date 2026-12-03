@@ -203,6 +203,9 @@ final class AppSessionController {
                     self.stopRealtimeEvents()
                     await self.quiescePushRegistration()
                     self.me = nil
+                    self.cachedChatList = ChatList()
+                    self.cachedBots = []
+                    self.lastBookmarkChangedSignal = nil
                     self.isOffline = false
                     self.notifications = []
                     self.unreadNotificationCount = 0

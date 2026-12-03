@@ -7,6 +7,7 @@ struct OfflineBannerView: View {
         HStack(spacing: 12) {
             Image(systemName: "wifi.slash")
                 .foregroundStyle(.orange)
+                .accessibilityHidden(true)
             Text(NSLocalizedString("offline.banner", comment: ""))
                 .font(.footnote)
                 .foregroundStyle(.primary)

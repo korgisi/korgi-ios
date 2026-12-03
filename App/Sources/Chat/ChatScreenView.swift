@@ -31,6 +31,9 @@ struct ChatScreenView: View {
     let onTapModelPicker: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .largeTitle) private var botEmojiSize: CGFloat = 52
+    @ScaledMetric(relativeTo: .largeTitle) private var incognitoHeroSize: CGFloat = 42
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var isNearBottom: Bool = true
     @State private var didEnterBackground: Bool = false
@@ -123,7 +126,7 @@ struct ChatScreenView: View {
             }
             .padding(.top, 10)
             .padding(.horizontal, 16)
-            .animation(.spring(duration: 0.25, bounce: 0.12), value: viewModel.toast)
+            .animation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0.12), value: viewModel.toast)
         }
         .navigationTitle(viewModel.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -135,6 +138,7 @@ struct ChatScreenView: View {
                             .foregroundStyle(KorgiTheme.textPrimary)
                     }
                     .accessibilityLabel(NSLocalizedString("chat.nav.drawer", comment: ""))
+                    .accessibilityIdentifier("chat.drawer_button")
                 }
             }
 
@@ -343,6 +347,12 @@ struct ChatScreenView: View {
                     .foregroundStyle(viewModel.isIncognito ? KorgiTheme.incognito : KorgiTheme.textPrimary)
             }
             .accessibilityLabel(NSLocalizedString("chat.incognito.toggle", comment: ""))
+            .accessibilityValue(
+                viewModel.isIncognito
+                    ? NSLocalizedString("a11y.incognito.on", comment: "")
+                    : NSLocalizedString("a11y.incognito.off", comment: "")
+            )
+            .accessibilityAddTraits(viewModel.isIncognito ? .isSelected : [])
         } else if viewModel.isIncognito {
             Image(systemName: "eyeglasses")
                 .fontWeight(.bold)
@@ -378,10 +388,12 @@ struct ChatScreenView: View {
                 if let bot = viewModel.activeBot {
                     VStack(spacing: 10) {
                         Text(bot.avatarEmoji ?? "🤖")
-                            .font(.system(size: 52))
+                            .font(.system(size: botEmojiSize))
+                            .accessibilityHidden(true)
                         Text(bot.name)
                             .font(.title2.bold())
                             .foregroundStyle(KorgiTheme.textPrimary)
+                            .accessibilityAddTraits(.isHeader)
                         if let persona = bot.persona, !persona.isEmpty {
                             Text(persona)
                                 .font(.subheadline)
@@ -395,18 +407,21 @@ struct ChatScreenView: View {
                     VStack(spacing: 12) {
                         if viewModel.isIncognito {
                             Image(systemName: "eyeglasses")
-                                .font(.system(size: 42))
+                                .font(.system(size: incognitoHeroSize))
                                 .foregroundStyle(KorgiTheme.incognito)
+                                .accessibilityHidden(true)
                         } else {
                             Image("LaunchLogo")
                                 .interpolation(.none)
                                 .resizable()
                                 .scaledToFit()
                                 .frame(height: 76)
+                                .accessibilityHidden(true)
                         }
                         Text(NSLocalizedString("chat.empty.greeting", comment: ""))
                             .font(.title.bold())
                             .foregroundStyle(KorgiTheme.textPrimary)
+                            .accessibilityAddTraits(.isHeader)
                         Text(
                             viewModel.isIncognito
                                 ? NSLocalizedString("chat.incognito.banner", comment: "")
@@ -606,14 +621,16 @@ struct ChatScreenView: View {
                         Image(systemName: "arrow.down")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(KorgiTheme.textPrimary)
-                            .padding(11)
+                            .frame(width: 38, height: 38)
                             .background(.ultraThinMaterial, in: Circle())
                             .overlay(Circle().stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75))
                             .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 12)
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 10)
                     .accessibilityLabel(NSLocalizedString("chat.scroll_to_latest", comment: ""))
                 }
             }
@@ -621,7 +638,7 @@ struct ChatScreenView: View {
     }
 
     private func scrollToBottom(proxy: ScrollViewProxy, animated: Bool) {
-        if animated {
+        if animated && !reduceMotion {
             withAnimation(.easeOut(duration: 0.2)) {
                 proxy.scrollTo(bottomAnchorID, anchor: .bottom)
             }

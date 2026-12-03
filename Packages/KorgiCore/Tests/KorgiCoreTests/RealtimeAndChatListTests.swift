@@ -240,4 +240,50 @@ struct RealtimeAndChatListTests {
         #expect(updated.today.first?.unreadNotificationCount == 0)
         #expect(updated.today.first?.activeGoalStatus == "active")
     }
+
+    @Test("ChatList preserves pinned, today, thisWeek, thisMonth, and older date-group presentation")
+    func chatListDateGroupPresentation() {
+        let now = Date()
+        func item(id: String, title: String, pinned: Bool = false, daysAgo: Double = 0) -> ChatListItem {
+            let date = now.addingTimeInterval(-daysAgo * 86_400)
+            return ChatListItem(
+                id: id,
+                title: title,
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: pinned ? date : nil,
+                createdAt: date,
+                updatedAt: date,
+                unreadNotificationCount: 0
+            )
+        }
+
+        let list = ChatList(
+            pinned: [item(id: "p1", title: "Pinned Topic", pinned: true, daysAgo: 20)],
+            today: [item(id: "t1", title: "Today Topic", daysAgo: 0)],
+            thisWeek: [item(id: "w1", title: "This Week Topic", daysAgo: 3)],
+            thisMonth: [item(id: "m1", title: "This Month Topic", daysAgo: 14)],
+            older: [item(id: "o1", title: "Older Topic", daysAgo: 45)]
+        )
+
+        #expect(!list.isEmpty)
+        #expect(list.allItems.map(\.id) == ["p1", "t1", "w1", "m1", "o1"])
+
+        let filtered = list.filtered(query: "Topic")
+        #expect(filtered.pinned.map(\.id) == ["p1"])
+        #expect(filtered.today.map(\.id) == ["t1"])
+        #expect(filtered.thisWeek.map(\.id) == ["w1"])
+        #expect(filtered.thisMonth.map(\.id) == ["m1"])
+        #expect(filtered.older.map(\.id) == ["o1"])
+
+        let monthOnly = list.filtered(query: "Month")
+        #expect(monthOnly.pinned.isEmpty)
+        #expect(monthOnly.today.isEmpty)
+        #expect(monthOnly.thisWeek.isEmpty)
+        #expect(monthOnly.thisMonth.map(\.id) == ["m1"])
+        #expect(monthOnly.older.isEmpty)
+        #expect(!monthOnly.isEmpty)
+
+        #expect(list.filtered(query: "NoSuchChat").isEmpty)
+    }
 }
