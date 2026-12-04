@@ -1,0 +1,375 @@
+import Foundation
+import KorgiCore
+import Testing
+
+@Suite("Tool Cards, Chain of Thought, Run Inspector & Branching Tests")
+struct ToolCardsAndRunInspectorTests {
+    @Test("ChatStreamReducer handles live data-todo without timestamps, data-step start/end, data-subagent, and data-bot-call in place")
+    func streamReducerHandlesLiveDataEventsInPlace() throws {
+        var state = StreamingTurnState()
+
+        let chunks: [String] = [
+            #"{"type":"data-step","data":{"step":"chat","status":"start"}}"#,
+            #"{"type":"reasoning-start","id":"r1"}"#,
+            #"{"type":"reasoning-delta","id":"r1","delta":"Checking plan and delegating research."}"#,
+            #"{"type":"reasoning-end","id":"r1"}"#,
+            #"{"type":"data-todo","id":"todo:chat-42","data":{"id":"todo:chat-42","chatId":"chat-42","todos":[{"id":"t1","content":"Gather sources","status":"in_progress","priority":"high","position":0},{"id":"t2","content":"Write brief","status":"pending","priority":"low","position":1}]}}"#,
+            #"{"type":"data-subagent","id":"sub-run-1","data":{"id":"sub-run-1","runId":"sub-run-1","agentType":"research","description":"Audit pricing docs","status":"running"}}"#,
+            #"{"type":"data-subagent","id":"sub-run-1","data":{"id":"sub-run-1","runId":"sub-run-1","agentType":"research","description":"Audit pricing docs","status":"completed","stopReason":"end_turn"}}"#,
+            #"{"type":"data-bot-call","id":"bot-run-1","data":{"id":"bot-run-1","runId":"bot-run-1","botId":"bot-1","botName":"Finance","botAvatar":"📊","prompt":"Check Q4 margin","status":"running","answer":null}}"#,
+            #"{"type":"data-bot-call","id":"bot-run-1","data":{"id":"bot-run-1","runId":"bot-run-1","botId":"bot-1","botName":"Finance","botAvatar":"📊","prompt":"Check Q4 margin","status":"completed","answer":"Gross margin is 74%.","stopReason":"end_turn"}}"#,
+            #"{"type":"data-step","data":{"step":"chat","status":"end"}}"#,
+            #"{"type":"finish","finishReason":"stop"}"#,
+        ]
+
+        for json in chunks {
+            ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: json))
+        }
+
+        #expect(state.hasReceivedTodos)
+        #expect(state.todos.count == 2)
+        #expect(state.todos[0].status == .inProgress)
+        #expect(state.todos[0].priority == .high)
+        #expect(state.todos[1].priority == .low)
+
+        let presentation = AssistantTurnPresentation.from(streamingTurn: state)
+        #expect(presentation.steps.count == 1)
+        #expect(presentation.steps[0].step == "chat")
+        #expect(presentation.steps[0].status == .complete)
+        #expect(presentation.reasoningBlocks == ["Checking plan and delegating research."])
+
+        #expect(presentation.subagents.count == 1)
+        #expect(presentation.subagents[0].agentType == .research)
+        #expect(presentation.subagents[0].status == .completed)
+        #expect(presentation.subagents[0].stopReason == "end_turn")
+
+        #expect(presentation.botCalls.count == 1)
+        #expect(presentation.botCalls[0].botName == "Finance")
+        #expect(presentation.botCalls[0].botAvatar == "📊")
+        #expect(presentation.botCalls[0].prompt == "Check Q4 margin")
+        #expect(presentation.botCalls[0].status == .completed)
+        #expect(presentation.botCalls[0].answer == "Gross margin is 74%.")
+
+        #expect(presentation.inlineTodos.count == 2)
+    }
+
+    @Test("Tool classification parses mcp__<slug>__<tool>, assigns built-in icons, and falls back to generic wrench for unknown and MCP tools")
+    func toolClassificationAndIconFallbacks() {
+        let parallel = ToolCallKind(rawToolName: "mcp__parallel__web_search_preview")
+        if case .mcp(let parsed) = parallel {
+            #expect(parsed.serverSlug == "parallel")
+            #expect(parsed.toolName == "web_search_preview")
+        } else {
+            Issue.record("Expected .mcp for parallel tool")
+        }
+        #expect(parallel.symbolName == "wrench.and.screwdriver")
+
+        let nestedUnderscore = ParsedMcpTool.parse("mcp__linear__issues__create_comment")
+        #expect(nestedUnderscore?.serverSlug == "linear")
+        #expect(nestedUnderscore?.toolName == "issues__create_comment")
+
+        let unknown = ToolCallKind(rawToolName: "brand_new_future_tool")
+        #expect(unknown == .unknown("brand_new_future_tool"))
+        #expect(unknown.symbolName == "wrench.and.screwdriver")
+
+        #expect(ToolCallKind(rawToolName: "schedule_follow_up").symbolName == "calendar.badge.clock")
+        #expect(ToolCallKind(rawToolName: "generic_http_fetch").symbolName == "globe")
+        #expect(ToolCallKind(rawToolName: "task").symbolName == "cpu")
+        #expect(ToolCallKind(rawToolName: "ask_bot").symbolName == "bubble.left.and.bubble.right")
+    }
+
+    @Test("ToolCallStatus distinguishes pending, complete, and error payloads")
+    func toolCallStatusResolution() {
+        #expect(ToolCallStatus.resolve(output: nil) == .pending)
+        #expect(ToolCallStatus.resolve(output: .object(["success": .bool(true)])) == .complete)
+        #expect(ToolCallStatus.resolve(output: .object(["success": .bool(false), "error": .string("bad_input")])) == .error)
+        #expect(ToolCallStatus.resolve(output: .object(["ok": .bool(false), "status": .integer(500)])) == .error)
+        #expect(ToolCallStatus.resolve(output: .object(["retry": .bool(true), "content": .string("Validation failed")])) == .error)
+    }
+
+    @Test("AssistantTurnPresentation builds stored dedicated cards and deduplicates sources from HTTP fetch and web search MCP tools")
+    func storedPresentationAndSourceExtraction() throws {
+        let bots = [
+            BotSummary(id: "bot-legal", name: "Legal", persona: nil, modelId: nil, avatarEmoji: "⚖️")
+        ]
+
+        let message = ChatMessage(
+            id: "msg-a1",
+            role: .assistant,
+            parts: [
+                .reasoning(.init(text: "Need to verify endpoints, search docs, consult Legal, and schedule a reminder.")),
+                .text(.init(text: "Everything is verified and scheduled.")),
+            ],
+            metadata: [
+                "runStatus": .string("completed"),
+                "toolCalls": .array([
+                    .object([
+                        "toolCallId": .string("tc-follow"),
+                        "toolName": .string("schedule_follow_up"),
+                        "input": .object([
+                            "title": .string("Check deployment health"),
+                            "scheduled_for": .string("2026-12-05T09:30:00+01:00"),
+                            "timezone": .string("Europe/Ljubljana"),
+                        ]),
+                        "output": .object([
+                            "success": .bool(true),
+                            "scheduled_for": .string("2026-12-05T08:30:00+00:00"),
+                            "timezone": .string("Europe/Ljubljana"),
+                        ]),
+                    ]),
+                    .object([
+                        "toolCallId": .string("tc-http"),
+                        "toolName": .string("generic_http_fetch"),
+                        "input": .object([
+                            "method": .string("GET"),
+                            "url": .string("https://api.example.com/v1/status"),
+                        ]),
+                        "output": .object([
+                            "ok": .bool(true),
+                            "status": .integer(200),
+                            "status_text": .string("OK"),
+                            "url": .string("https://api.example.com/v1/status"),
+                            "body": .string("status: operational"),
+                        ]),
+                    ]),
+                    .object([
+                        "toolCallId": .string("tc-tavily"),
+                        "toolName": .string("mcp__tavily__search"),
+                        "input": .object(["query": .string("Swift 6 concurrency")]),
+                        "output": .object([
+                            "content": .array([
+                                .object([
+                                    "type": .string("text"),
+                                    "text": .string(#"{"results":[{"title":"Swift.org Docs","url":"https://www.swift.org/documentation","snippet":"Official Swift guides."},{"title":"Duplicate API","url":"https://api.example.com/v1/status","snippet":"Status endpoint"},{"title":"Unsafe","url":"javascript:alert(1)"}]}"#),
+                                ]),
+                            ]),
+                        ]),
+                    ]),
+                    .object([
+                        "toolCallId": .string("tc-sub"),
+                        "toolName": .string("task"),
+                        "input": .object([
+                            "agent_type": .string("analyst"),
+                            "description": .string("Analyze error rates"),
+                        ]),
+                        "output": .object([
+                            "success": .bool(true),
+                            "run_id": .string("child-sub-1"),
+                            "agent_type": .string("analyst"),
+                            "description": .string("Analyze error rates"),
+                            "status": .string("completed"),
+                            "stop_reason": .string("end_turn"),
+                            "answer": .string("Error rate dropped to 0.02%."),
+                        ]),
+                    ]),
+                    .object([
+                        "toolCallId": .string("tc-bot"),
+                        "toolName": .string("ask_bot"),
+                        "input": .object([
+                            "bot_name": .string("Legal"),
+                            "prompt": .string("Confirm retention policy"),
+                        ]),
+                        "output": .object([
+                            "success": .bool(true),
+                            "run_id": .string("child-bot-1"),
+                            "bot_id": .string("bot-legal"),
+                            "bot_name": .string("Legal"),
+                            "status": .string("completed"),
+                            "answer": .string("30-day retention is approved."),
+                        ]),
+                    ]),
+                    .object([
+                        "toolCallId": .string("tc-todo"),
+                        "toolName": .string("todo_write"),
+                        "input": .object([:]),
+                        "output": .object([
+                            "success": .bool(true),
+                            "todos": .array([
+                                .object([
+                                    "id": .string("td-1"),
+                                    "content": .string("Verify status"),
+                                    "status": .string("completed"),
+                                    "priority": .string("medium"),
+                                    "position": .integer(0),
+                                ]),
+                            ]),
+                        ]),
+                    ]),
+                ]),
+            ],
+            runId: "run-parent-1"
+        )
+
+        let presentation = AssistantTurnPresentation.from(message: message, knownBots: bots)
+        #expect(presentation.hasChainOfThoughtContent)
+        #expect(presentation.toolCalls.count == 6)
+
+        #expect(presentation.scheduledFollowUps.count == 1)
+        #expect(presentation.scheduledFollowUps[0].title == "Check deployment health")
+        #expect(presentation.scheduledFollowUps[0].timezone == "Europe/Ljubljana")
+        #expect(presentation.scheduledFollowUps[0].scheduledForDate != nil)
+
+        #expect(presentation.httpFetches.count == 1)
+        #expect(presentation.httpFetches[0].method == "GET")
+        #expect(presentation.httpFetches[0].statusCode == 200)
+        #expect(presentation.httpFetches[0].host == "api.example.com")
+
+        #expect(presentation.mcpTools.count == 1)
+        #expect(presentation.mcpTools[0].serverSlug == "tavily")
+        #expect(presentation.mcpTools[0].toolName == "search")
+        #expect(presentation.mcpTools[0].sourceCount == 2)
+
+        #expect(presentation.subagents.count == 1)
+        #expect(presentation.subagents[0].agentType == SubagentKind.analyst)
+        #expect(presentation.subagents[0].runId == "child-sub-1")
+        #expect(presentation.subagents[0].answer == "Error rate dropped to 0.02%.")
+
+        #expect(presentation.botCalls.count == 1)
+        #expect(presentation.botCalls[0].botName == "Legal")
+        #expect(presentation.botCalls[0].botAvatar == "⚖️")
+        #expect(presentation.botCalls[0].answer == "30-day retention is approved.")
+
+        #expect(presentation.inlineTodos.count == 1)
+        #expect(presentation.inlineTodos[0].content == "Verify status")
+
+        // Deduplicated and unsafe javascript: URL stripped
+        #expect(presentation.sources.count == 2)
+        #expect(presentation.sources.map(\SourceCitation.host) == ["api.example.com", "swift.org"])
+        #expect(presentation.sources[0].title == "Duplicate API")
+        #expect(presentation.sources[1].title == "Swift.org Docs")
+    }
+
+    @Test("RunDetail and ChildRunSummary decode bot identity, goalId, child triggers, and compute duration")
+    func runDetailAndChildRunTelemetry() async throws {
+        let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
+        let sessionStore = InMemoryServerSessionStore()
+        try sessionStore.save(ActiveServerSession(serverURL: serverURL))
+        let credStore = CredentialStore(keychain: InMemoryKeychainStore())
+        try credStore.saveSessionToken("secret-token", for: serverURL)
+
+        let session = MockURLProtocol.makeSession { request in
+            if request.url?.path == "/api/v1/runs/run-parent" && request.httpMethod == "GET" {
+                let json = """
+                {
+                  "id": "run-parent",
+                  "chatId": "chat-1",
+                  "botId": "bot-main",
+                  "botName": "Researcher",
+                  "botAvatar": "🧭",
+                  "goalId": "goal-99",
+                  "status": "completed",
+                  "stopReason": "end_turn",
+                  "trigger": "user",
+                  "error": null,
+                  "model": "anthropic/claude-sonnet-4",
+                  "inputTokens": 1200,
+                  "outputTokens": 450,
+                  "cacheReadTokens": 800,
+                  "cacheWriteTokens": 200,
+                  "totalTokens": 1650,
+                  "requests": 3,
+                  "toolCalls": 2,
+                  "costUsd": 0.0123,
+                  "startedAt": "2026-12-04T10:00:00Z",
+                  "completedAt": "2026-12-04T10:00:08.500Z",
+                  "active": false,
+                  "childRuns": [
+                    {
+                      "id": "child-bot-1",
+                      "parentRunId": "run-parent",
+                      "trigger": "bot_consult",
+                      "botId": "bot-fin",
+                      "botName": "Finance",
+                      "botAvatar": "📊",
+                      "status": "completed",
+                      "stopReason": "end_turn",
+                      "error": null,
+                      "model": "openai/gpt-5",
+                      "description": "Check Q4 margin",
+                      "inputTokens": 300,
+                      "outputTokens": 120,
+                      "cacheReadTokens": 0,
+                      "cacheWriteTokens": 0,
+                      "totalTokens": 420,
+                      "requests": 1,
+                      "toolCalls": 1,
+                      "costUsd": 0.0021,
+                      "startedAt": "2026-12-04T10:00:01Z",
+                      "completedAt": "2026-12-04T10:00:04Z",
+                      "active": false
+                    }
+                  ]
+                }
+                """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(json.utf8)
+                )
+            }
+            if request.url?.path == "/api/v1/chats/chat-1/branch" && request.httpMethod == "POST" {
+                let bodyData: Data = {
+                    if let body = request.httpBody { return body }
+                    guard let stream = request.httpBodyStream else { return Data() }
+                    stream.open()
+                    defer { stream.close() }
+                    var result = Data()
+                    var buffer = [UInt8](repeating: 0, count: 1024)
+                    while stream.hasBytesAvailable {
+                        let read = stream.read(&buffer, maxLength: buffer.count)
+                        if read > 0 { result.append(buffer, count: read) } else { break }
+                    }
+                    return result
+                }()
+                let parsed = try JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
+                #expect(parsed?["messageId"] as? String == "msg-assistant-2")
+                let json = """
+                {
+                  "id": "chat-branch-1",
+                  "botId": "bot-main",
+                  "title": "Branched Architecture Review",
+                  "modelId": "anthropic/claude-sonnet-4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-04T10:05:00Z",
+                  "updatedAt": "2026-12-04T10:05:00Z"
+                }
+                """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(json.utf8)
+                )
+            }
+            Issue.record("Unexpected request: \(request.httpMethod ?? "") \(request.url?.path ?? "")")
+            return (HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
+        }
+        defer { MockURLProtocol.setHandler(nil, for: session) }
+
+        let http = KorgiHTTPClient(session: session, sessionStore: sessionStore, credentialStore: credStore)
+        let api = KorgiAPIClient(http: http)
+
+        let run = try await api.getRun(id: "run-parent")
+        #expect(run.botId == "bot-main")
+        #expect(run.botName == "Researcher")
+        #expect(run.botAvatar == "🧭")
+        #expect(run.goalId == "goal-99")
+        #expect(run.requests == 3)
+        #expect(run.toolCalls == 2)
+        #expect(run.cacheReadTokens == 800)
+        #expect(run.cacheWriteTokens == 200)
+        #expect(run.totalTokens == 1650)
+        #expect(run.costUsd == 0.0123)
+        #expect(abs((run.duration() ?? 0) - 8.5) < 0.01)
+
+        #expect(run.childRuns.count == 1)
+        let child = run.childRuns[0]
+        #expect(child.resolvedTrigger == RunTrigger.botConsult)
+        #expect(child.botName == "Finance")
+        #expect(child.botAvatar == "📊")
+        #expect(abs((child.duration() ?? 0) - 3.0) < 0.01)
+
+        let branched = try await api.branchChat(id: "chat-1", messageId: "msg-assistant-2")
+        #expect(branched.id == "chat-branch-1")
+        #expect(branched.title == "Branched Architecture Review")
+        #expect(branched.botId == "bot-main")
+    }
+}

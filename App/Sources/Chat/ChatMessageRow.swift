@@ -2,16 +2,29 @@ import KorgiCore
 import SwiftUI
 
 /// Renders a stored `ChatMessage` (`user`, `assistant`, or `data`) with multi-bot attribution,
-/// attachments, scheduled-trigger pills, compaction dividers, and stop-reason footers.
+/// collapsible Chain of Thought, rich tool/sub-agent/bot/follow-up/HTTP/MCP/todo cards,
+/// source citations, attachments, scheduled-trigger pills, compaction dividers, stop-reason
+/// footers, and per-message actions (Copy, Retry, Branch, Bookmark, Inspect Run).
 struct StoredMessageRow: View {
     let message: ChatMessage
     let transferManager: AttachmentTransferManager
     let attachmentActions: AttachmentActions
+    var knownBots: [BotSummary] = []
     var isIncognito: Bool = false
     var showAssistantActions: Bool = false
+    var showInlineTodos: Bool = false
     var isOffline: Bool = false
+    var canRetry: Bool = false
+    var canBranch: Bool = false
+    var canInspectRun: Bool = false
+    var isBranching: Bool = false
+    var thoughtDurationSeconds: Int? = nil
     var onCopyMessage: ((ChatMessage) -> Void)? = nil
+    var onRetryMessage: ((ChatMessage) -> Void)? = nil
+    var onBranchMessage: ((ChatMessage) -> Void)? = nil
     var onToggleBookmark: ((ChatMessage) -> Void)? = nil
+    var onInspectRun: ((String) -> Void)? = nil
+    var onOpenSources: (([SourceCitation]) -> Void)? = nil
 
     var body: some View {
         switch message.role {
@@ -86,18 +99,33 @@ struct StoredMessageRow: View {
     // MARK: - Assistant Message (Left-Aligned Native Markdown)
 
     private var assistantMessageView: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let presentation = AssistantTurnPresentation.from(message: message, knownBots: knownBots)
+        let copyAllowed = !combinedText.isEmpty && onCopyMessage != nil
+        let retryAllowed = canRetry && onRetryMessage != nil
+        let branchAllowed = canBranch && !isIncognito && onBranchMessage != nil
+        let bookmarkAllowed = message.canBookmark(inIncognitoChat: isIncognito) && onToggleBookmark != nil
+        let inspectAllowed = canInspectRun && message.runId != nil && onInspectRun != nil
+
+        return VStack(alignment: .leading, spacing: 8) {
             if let botName = speakingBotName {
                 BotAttributionHeader(name: botName, avatar: speakingBotAvatar)
             }
 
-            if !reasoningText.isEmpty {
-                CollapsibleReasoningView(text: reasoningText, isStreaming: false)
+            if presentation.hasChainOfThoughtContent {
+                ChainOfThoughtView(
+                    presentation: presentation,
+                    isStreaming: false,
+                    thoughtDurationSeconds: thoughtDurationSeconds
+                )
             }
 
-            let storedTools = metadataToolCalls
-            if !storedTools.isEmpty {
-                ToolCallSummaryStrip(tools: storedTools)
+            if presentation.hasDedicatedCards {
+                AssistantDedicatedCardsView(
+                    presentation: presentation,
+                    showInlineTodos: showInlineTodos,
+                    canInspectRuns: inspectAllowed,
+                    onInspectRun: onInspectRun
+                )
             }
 
             if !combinedText.isEmpty {
@@ -114,34 +142,59 @@ struct StoredMessageRow: View {
                 )
             }
 
+            if !presentation.sources.isEmpty, let onOpenSources {
+                SourcesButtonStrip(sources: presentation.sources) {
+                    onOpenSources(presentation.sources)
+                }
+            }
+
             if let stopReason = stopReasonFooterText {
                 StopReasonFooterView(reason: stopReason)
             }
 
             if showAssistantActions && message.role == .assistant {
-                assistantActionBar
+                assistantActionBar(
+                    canCopy: copyAllowed,
+                    canRetry: retryAllowed,
+                    canBranch: branchAllowed,
+                    canBookmark: bookmarkAllowed,
+                    canInspectRun: inspectAllowed
+                )
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(
             AssistantMessageContextMenuModifier(
                 enabled: showAssistantActions && message.role == .assistant,
-                canCopy: !combinedText.isEmpty && onCopyMessage != nil,
-                canBookmark: message.canBookmark(inIncognitoChat: isIncognito) && onToggleBookmark != nil && !isOffline,
+                canCopy: copyAllowed,
+                canRetry: retryAllowed && !isOffline,
+                canBranch: branchAllowed && !isOffline && !isBranching,
+                canBookmark: bookmarkAllowed && !isOffline,
+                canInspectRun: inspectAllowed && !isOffline,
                 isBookmarked: message.isBookmarked,
                 onCopy: { onCopyMessage?(message) },
-                onToggleBookmark: { onToggleBookmark?(message) }
+                onRetry: { onRetryMessage?(message) },
+                onBranch: { onBranchMessage?(message) },
+                onToggleBookmark: { onToggleBookmark?(message) },
+                onInspectRun: {
+                    if let runId = message.runId {
+                        onInspectRun?(runId)
+                    }
+                }
             )
         )
     }
 
     @ViewBuilder
-    private var assistantActionBar: some View {
-        let canCopy = !combinedText.isEmpty && onCopyMessage != nil
-        let canBookmark = message.canBookmark(inIncognitoChat: isIncognito) && onToggleBookmark != nil
-
-        if canCopy || canBookmark {
-            HStack(spacing: 4) {
+    private func assistantActionBar(
+        canCopy: Bool,
+        canRetry: Bool,
+        canBranch: Bool,
+        canBookmark: Bool,
+        canInspectRun: Bool
+    ) -> some View {
+        if canCopy || canRetry || canBranch || canBookmark || canInspectRun {
+            HStack(spacing: 2) {
                 if canCopy {
                     Button {
                         onCopyMessage?(message)
@@ -149,11 +202,53 @@ struct StoredMessageRow: View {
                         Image(systemName: "doc.on.doc")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(KorgiTheme.textMuted)
-                            .frame(minWidth: 44, minHeight: 44)
+                            .frame(minWidth: 40, minHeight: 40)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(NSLocalizedString("chat.code.copy", comment: ""))
+                    .accessibilityIdentifier("chat.message.action.copy")
+                }
+
+                if canRetry {
+                    Button {
+                        onRetryMessage?(message)
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(KorgiTheme.textMuted)
+                            .frame(minWidth: 40, minHeight: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isOffline)
+                    .opacity(isOffline ? 0.45 : 1)
+                    .accessibilityLabel(NSLocalizedString("chat.action.retry", comment: ""))
+                    .accessibilityIdentifier("chat.message.action.retry")
+                }
+
+                if canBranch {
+                    Button {
+                        onBranchMessage?(message)
+                    } label: {
+                        Group {
+                            if isBranching {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.triangle.branch")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(KorgiTheme.textMuted)
+                            }
+                        }
+                        .frame(minWidth: 40, minHeight: 40)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isOffline || isBranching)
+                    .opacity(isOffline ? 0.45 : 1)
+                    .accessibilityLabel(NSLocalizedString("chat.action.branch", comment: ""))
+                    .accessibilityIdentifier("chat.message.action.branch")
                 }
 
                 if canBookmark {
@@ -163,7 +258,7 @@ struct StoredMessageRow: View {
                         Image(systemName: message.isBookmarked ? "bookmark.fill" : "bookmark")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(message.isBookmarked ? KorgiTheme.primary : KorgiTheme.textMuted)
-                            .frame(minWidth: 44, minHeight: 44)
+                            .frame(minWidth: 40, minHeight: 40)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -174,6 +269,78 @@ struct StoredMessageRow: View {
                             ? NSLocalizedString("bookmarks.action.remove", comment: "")
                             : NSLocalizedString("chat.bookmark.add", comment: "")
                     )
+                    .accessibilityIdentifier("chat.message.action.bookmark")
+                }
+
+                if canInspectRun, let runId = message.runId {
+                    Menu {
+                        Button {
+                            onInspectRun?(runId)
+                        } label: {
+                            Label(
+                                NSLocalizedString("chat.action.inspect_run", comment: ""),
+                                systemImage: "gauge.with.dots.needle.33percent"
+                            )
+                        }
+                        .disabled(isOffline)
+
+                        if canCopy {
+                            Button {
+                                onCopyMessage?(message)
+                            } label: {
+                                Label(
+                                    NSLocalizedString("chat.code.copy", comment: ""),
+                                    systemImage: "doc.on.doc"
+                                )
+                            }
+                        }
+
+                        if canRetry {
+                            Button {
+                                onRetryMessage?(message)
+                            } label: {
+                                Label(
+                                    NSLocalizedString("chat.action.retry", comment: ""),
+                                    systemImage: "arrow.clockwise"
+                                )
+                            }
+                            .disabled(isOffline)
+                        }
+
+                        if canBranch {
+                            Button {
+                                onBranchMessage?(message)
+                            } label: {
+                                Label(
+                                    NSLocalizedString("chat.action.branch", comment: ""),
+                                    systemImage: "arrow.triangle.branch"
+                                )
+                            }
+                            .disabled(isOffline || isBranching)
+                        }
+
+                        if canBookmark {
+                            Button {
+                                onToggleBookmark?(message)
+                            } label: {
+                                Label(
+                                    message.isBookmarked
+                                        ? NSLocalizedString("bookmarks.action.remove", comment: "")
+                                        : NSLocalizedString("chat.bookmark.add", comment: ""),
+                                    systemImage: message.isBookmarked ? "bookmark.slash" : "bookmark"
+                                )
+                            }
+                            .disabled(isOffline)
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textMuted)
+                            .frame(minWidth: 40, minHeight: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(NSLocalizedString("chat.action.more", comment: ""))
+                    .accessibilityIdentifier("chat.message.action.more")
                 }
 
                 Spacer()
@@ -189,13 +356,6 @@ struct StoredMessageRow: View {
             if case .text(let text) = part { return text.text }
             return nil
         }.joined(separator: "\n\n")
-    }
-
-    private var reasoningText: String {
-        message.parts.compactMap { part in
-            if case .reasoning(let reasoning) = part { return reasoning.text }
-            return nil
-        }.joined(separator: "\n")
     }
 
     private var fileAttachments: [ChatFileAttachment] {
@@ -227,23 +387,6 @@ struct StoredMessageRow: View {
         message.metadata?["botAvatar"]?.stringValue ?? message.metadata?["avatarEmoji"]?.stringValue
     }
 
-    private var metadataToolCalls: [StreamingToolCall] {
-        guard let array = message.metadata?["toolCalls"]?.arrayValue else { return [] }
-        return array.compactMap { item in
-            guard let callId = item["toolCallId"]?.stringValue,
-                  let name = item["toolName"]?.stringValue
-            else {
-                return nil
-            }
-            return StreamingToolCall(
-                toolCallId: callId,
-                toolName: name,
-                input: item["input"] ?? .object([:]),
-                output: item["output"]
-            )
-        }
-    }
-
     private var stopReasonFooterText: String? {
         guard let reason = message.metadata?["stopReason"]?.stringValue else { return nil }
         return ChatStopReasonFormatter.localizedFooter(for: reason)
@@ -256,8 +399,14 @@ struct StreamingAssistantRow: View {
     let turn: StreamingTurnState
     let transferManager: AttachmentTransferManager
     let attachmentActions: AttachmentActions
+    var knownBots: [BotSummary] = []
+    var elapsedSeconds: Int? = nil
+    var onOpenSources: (([SourceCitation]) -> Void)? = nil
 
     var body: some View {
+        let presentation = AssistantTurnPresentation.from(streamingTurn: turn, knownBots: knownBots)
+        let showLiveChain = presentation.hasChainOfThoughtContent
+
         VStack(alignment: .leading, spacing: 8) {
             if let botName = turn.speakingBotName {
                 BotAttributionHeader(name: botName, avatar: turn.speakingBotAvatar)
@@ -274,15 +423,19 @@ struct StreamingAssistantRow: View {
                 CompactionDividerView()
             }
 
-            if !turn.combinedReasoning.isEmpty {
-                CollapsibleReasoningView(
-                    text: turn.combinedReasoning,
-                    isStreaming: !turn.isFinished
+            if showLiveChain {
+                ChainOfThoughtView(
+                    presentation: presentation,
+                    isStreaming: !turn.isFinished,
+                    thoughtDurationSeconds: turn.isFinished ? elapsedSeconds : nil
                 )
             }
 
-            if !turn.toolCalls.isEmpty {
-                ToolCallSummaryStrip(tools: turn.toolCalls)
+            if presentation.hasDedicatedCards {
+                AssistantDedicatedCardsView(
+                    presentation: presentation,
+                    showInlineTodos: turn.hasReceivedTodos && !turn.todos.isEmpty
+                )
             }
 
             if !turn.combinedText.isEmpty {
@@ -290,7 +443,12 @@ struct StreamingAssistantRow: View {
                     markdown: turn.combinedText,
                     isFinished: turn.isFinished
                 )
-            } else if turn.fileAttachments.isEmpty && !turn.isFinished && turn.errorMessage == nil {
+            } else if !showLiveChain
+                && !presentation.hasDedicatedCards
+                && turn.fileAttachments.isEmpty
+                && !turn.isFinished
+                && turn.errorMessage == nil
+            {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(NSLocalizedString("chat.thinking", comment: ""))
@@ -306,6 +464,12 @@ struct StreamingAssistantRow: View {
                     transferManager: transferManager,
                     actions: attachmentActions
                 )
+            }
+
+            if !presentation.sources.isEmpty, let onOpenSources {
+                SourcesButtonStrip(sources: presentation.sources) {
+                    onOpenSources(presentation.sources)
+                }
             }
 
             if let stopReason = turn.stopReason,
@@ -356,80 +520,6 @@ struct CompactionDividerView: View {
     }
 }
 
-struct CollapsibleReasoningView: View {
-    let text: String
-    let isStreaming: Bool
-
-    @State private var isExpanded = false
-
-    var body: some View {
-        DisclosureGroup(isExpanded: $isExpanded) {
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(KorgiTheme.textSecondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 4)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "brain")
-                    .font(.caption)
-                Text(
-                    isStreaming
-                        ? NSLocalizedString("chat.reasoning.active", comment: "")
-                        : NSLocalizedString("chat.reasoning.done", comment: "")
-                )
-                .font(.caption.weight(.medium))
-            }
-            .foregroundStyle(KorgiTheme.textSecondary)
-        }
-        .tint(KorgiTheme.textSecondary)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.6)
-        )
-        .accessibilityValue(
-            isExpanded
-                ? NSLocalizedString("a11y.reasoning.expanded", comment: "")
-                : NSLocalizedString("a11y.reasoning.collapsed", comment: "")
-        )
-    }
-}
-
-struct ToolCallSummaryStrip: View {
-    let tools: [StreamingToolCall]
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(tools) { call in
-                    HStack(spacing: 5) {
-                        if call.isCompleted {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                                .font(.caption2)
-                        } else {
-                            ProgressView()
-                                .controlSize(.mini)
-                        }
-                        Text(call.toolName)
-                            .font(.caption.monospaced().weight(.medium))
-                            .foregroundStyle(KorgiTheme.textSecondary)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(KorgiTheme.surfaceSubtle, in: Capsule())
-                    .overlay(
-                        Capsule().stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.6)
-                    )
-                }
-            }
-        }
-    }
-}
-
 struct StopReasonFooterView: View {
     let reason: String
 
@@ -466,20 +556,42 @@ enum ChatStopReasonFormatter {
 private struct AssistantMessageContextMenuModifier: ViewModifier {
     let enabled: Bool
     let canCopy: Bool
+    let canRetry: Bool
+    let canBranch: Bool
     let canBookmark: Bool
+    let canInspectRun: Bool
     let isBookmarked: Bool
     let onCopy: () -> Void
+    let onRetry: () -> Void
+    let onBranch: () -> Void
     let onToggleBookmark: () -> Void
+    let onInspectRun: () -> Void
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if enabled && (canCopy || canBookmark) {
+        if enabled && (canCopy || canRetry || canBranch || canBookmark || canInspectRun) {
             content.contextMenu {
                 if canCopy {
                     Button(action: onCopy) {
                         Label(
                             NSLocalizedString("chat.code.copy", comment: ""),
                             systemImage: "doc.on.doc"
+                        )
+                    }
+                }
+                if canRetry {
+                    Button(action: onRetry) {
+                        Label(
+                            NSLocalizedString("chat.action.retry", comment: ""),
+                            systemImage: "arrow.clockwise"
+                        )
+                    }
+                }
+                if canBranch {
+                    Button(action: onBranch) {
+                        Label(
+                            NSLocalizedString("chat.action.branch", comment: ""),
+                            systemImage: "arrow.triangle.branch"
                         )
                     }
                 }
@@ -490,6 +602,15 @@ private struct AssistantMessageContextMenuModifier: ViewModifier {
                                 ? NSLocalizedString("bookmarks.action.remove", comment: "")
                                 : NSLocalizedString("chat.bookmark.add", comment: ""),
                             systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
+                        )
+                    }
+                }
+                if canInspectRun {
+                    Divider()
+                    Button(action: onInspectRun) {
+                        Label(
+                            NSLocalizedString("chat.action.inspect_run", comment: ""),
+                            systemImage: "gauge.with.dots.needle.33percent"
                         )
                     }
                 }

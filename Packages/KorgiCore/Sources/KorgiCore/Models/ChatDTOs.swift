@@ -706,8 +706,8 @@ public struct TodoItem: Equatable, Hashable, Sendable, Codable, Identifiable {
         status: TodoStatus,
         priority: TodoPriority,
         position: Int,
-        createdAt: Date,
-        updatedAt: Date
+        createdAt: Date = Date(timeIntervalSince1970: 0),
+        updatedAt: Date = Date(timeIntervalSince1970: 0)
     ) {
         self.id = id
         self.content = content
@@ -716,6 +716,18 @@ public struct TodoItem: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.position = position
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.content = try container.decode(String.self, forKey: .content)
+        self.status = try container.decodeIfPresent(TodoStatus.self, forKey: .status) ?? .pending
+        self.priority = try container.decodeIfPresent(TodoPriority.self, forKey: .priority) ?? .medium
+        self.position = try container.decodeIfPresent(Int.self, forKey: .position) ?? 0
+        let epoch = Date(timeIntervalSince1970: 0)
+        self.createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? epoch
+        self.updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? self.createdAt
     }
 }
 

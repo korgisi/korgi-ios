@@ -6,12 +6,14 @@ private enum BookmarkAttachmentSheet: Identifiable {
     case quickLook(url: URL, title: String)
     case exportFile(url: URL)
     case share(url: URL)
+    case sources(id: UUID, items: [SourceCitation])
 
     var id: String {
         switch self {
         case .quickLook(let url, _): "ql:\(url.path)"
         case .exportFile(let url): "export:\(url.path)"
         case .share(let url): "share:\(url.path)"
+        case .sources(let id, _): "sources:\(id.uuidString)"
         }
     }
 }
@@ -118,6 +120,9 @@ struct BookmarksView: View {
             case .share(let url):
                 ShareSheetView(items: [url])
                     .presentationDetents([.medium, .large])
+
+            case .sources(_, let items):
+                SourcesSheetView(sources: items)
             }
         }
         .alert(
@@ -145,6 +150,7 @@ struct BookmarksView: View {
                     sourceChatTitle: viewModel.displaySourceChatTitle(for: bookmark),
                     isSourceChatDeleted: viewModel.isKnownDeletedSourceChat(bookmark),
                     isOpeningSourceChat: viewModel.openingSourceChatForMessageId == bookmark.id,
+                    knownBots: controller.cachedBots,
                     transferManager: controller.attachmentTransferManager,
                     attachmentActions: attachmentActions,
                     onTapSourceHeader: {
@@ -155,6 +161,9 @@ struct BookmarksView: View {
                                 onOpen: onOpenSourceChat
                             )
                         }
+                    },
+                    onOpenSources: { sources in
+                        activeAttachmentSheet = .sources(id: UUID(), items: sources)
                     }
                 )
                 .listRowBackground(Color.clear)
@@ -357,9 +366,11 @@ private struct BookmarkCardView: View {
     let sourceChatTitle: String?
     let isSourceChatDeleted: Bool
     let isOpeningSourceChat: Bool
+    let knownBots: [BotSummary]
     let transferManager: AttachmentTransferManager
     let attachmentActions: AttachmentActions
     let onTapSourceHeader: () -> Void
+    let onOpenSources: ([SourceCitation]) -> Void
 
     private var headerTitle: String {
         if let sourceChatTitle, !sourceChatTitle.isEmpty {
@@ -423,7 +434,10 @@ private struct BookmarkCardView: View {
             StoredMessageRow(
                 message: bookmark,
                 transferManager: transferManager,
-                attachmentActions: attachmentActions
+                attachmentActions: attachmentActions,
+                knownBots: knownBots,
+                showInlineTodos: true,
+                onOpenSources: onOpenSources
             )
             .padding(.horizontal, 14)
             .padding(.vertical, 12)

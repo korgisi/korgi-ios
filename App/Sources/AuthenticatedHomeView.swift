@@ -317,6 +317,9 @@ struct AuthenticatedHomeView: View {
             onOpenGoalLimitsSettings: {
                 settingsInitialDestination = .goalLimits
                 isSettingsPresented = true
+            },
+            onOpenBranchedChat: { summary in
+                openBranchedChat(summary)
             }
         )
     }
@@ -429,6 +432,30 @@ struct AuthenticatedHomeView: View {
                 scrollTarget: .pendingRequest(requestId: requestId)
             )
         }
+    }
+
+    private func openBranchedChat(_ summary: ChatSummary) {
+        bookmarksViewModel.cancelPendingNavigation()
+        activeChatViewModel.disconnectStream()
+        let bot = summary.botId.flatMap { botId in
+            controller.cachedBots.first { $0.id == botId }
+        }
+        let nextViewModel = ChatViewModel(
+            controller: controller,
+            chatId: summary.id,
+            initialTitle: summary.title,
+            initialModelId: summary.modelId,
+            isIncognito: summary.isIncognito,
+            bot: bot
+        )
+        nextViewModel.showToast(
+            NSLocalizedString("chat.action.branched", comment: ""),
+            systemImage: "arrow.triangle.branch"
+        )
+        activeChatViewModel = nextViewModel
+        activeDestination = .chat
+        syncActiveChatId()
+        setDrawer(open: false)
     }
 
     private func openSourceChat(_ detail: ChatDetail) {
