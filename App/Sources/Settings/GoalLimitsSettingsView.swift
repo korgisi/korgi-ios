@@ -175,35 +175,24 @@ struct GoalLimitsSettingsView: View {
             footer: NSLocalizedString("settings.goal_limits.footer", comment: "")
         ) {
             // Max Cost (USD)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(NSLocalizedString("settings.goal_limits.max_cost", comment: ""))
-                        .font(.body)
-                        .foregroundStyle(KorgiTheme.textPrimary)
-                    Spacer()
-                    HStack(spacing: 4) {
-                        Text("$")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(KorgiTheme.textMuted)
-                        TextField("5.00", text: $costText)
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(KorgiTheme.textPrimary)
-                            .keyboardType(.decimalPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 88)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(NSLocalizedString("settings.goal_limits.max_cost", comment: ""))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(KorgiTheme.textMuted)
 
-                presetChipRow(values: [2.0, 5.0, 10.0, 25.0], label: { value in
-                    UsageCostFormatter.formatUSD(value, locale: controller.appLocale)
-                }, isSelected: { value in
-                    if let current = parsedCost { abs(current - value) < 0.001 } else { false }
-                }, onTap: { value in
-                    costText = Self.formatDecimalInput(value)
-                })
+                HStack(spacing: 6) {
+                    Text("$")
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(KorgiTheme.textMuted)
+                    TextField("5.00", text: $costText)
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                        .keyboardType(.decimalPad)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 if !costText.isEmpty && parsedCost == nil {
                     Text(NSLocalizedString("settings.goal_limits.error.cost", comment: ""))
@@ -216,28 +205,19 @@ struct GoalLimitsSettingsView: View {
             Divider().padding(.leading, 16)
 
             // Max Steps
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(NSLocalizedString("settings.goal_limits.max_steps", comment: ""))
-                        .font(.body)
-                        .foregroundStyle(KorgiTheme.textPrimary)
-                    Spacer()
-                    TextField("200", text: $stepsText)
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(KorgiTheme.textPrimary)
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 96)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(NSLocalizedString("settings.goal_limits.max_steps", comment: ""))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(KorgiTheme.textMuted)
 
-                presetChipRow(values: [50, 100, 200, 500], label: { "\($0)" }, isSelected: {
-                    parsedSteps == $0
-                }, onTap: { value in
-                    stepsText = "\(value)"
-                })
+                TextField("200", text: $stepsText)
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(KorgiTheme.textPrimary)
+                    .keyboardType(.numberPad)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 if !stepsText.isEmpty && parsedSteps == nil {
                     Text(NSLocalizedString("settings.goal_limits.error.steps", comment: ""))
@@ -250,21 +230,20 @@ struct GoalLimitsSettingsView: View {
             Divider().padding(.leading, 16)
 
             // Max Duration
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Text(NSLocalizedString("settings.goal_limits.max_duration", comment: ""))
-                        .font(.body)
-                        .foregroundStyle(KorgiTheme.textPrimary)
-                    Spacer()
+            VStack(alignment: .leading, spacing: 8) {
+                Text(NSLocalizedString("settings.goal_limits.max_duration", comment: ""))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(KorgiTheme.textMuted)
+
+                HStack(spacing: 10) {
                     TextField("60", text: $durationText)
                         .font(.body.monospacedDigit())
                         .foregroundStyle(KorgiTheme.textPrimary)
                         .keyboardType(.numberPad)
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 72)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                     Picker("", selection: $durationUnit) {
                         ForEach(DurationUnit.allCases) { unit in
@@ -272,16 +251,11 @@ struct GoalLimitsSettingsView: View {
                         }
                     }
                     .pickerStyle(.menu)
-                    .tint(KorgiTheme.textSecondary)
+                    .tint(KorgiTheme.textPrimary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-
-                presetChipRow(values: [1_800, 3_600, 7_200, 21_600], label: { seconds in
-                    Self.formatDurationBadge(seconds)
-                }, isSelected: { seconds in
-                    parsedDurationSeconds == seconds
-                }, onTap: { seconds in
-                    applyDuration(seconds: seconds)
-                })
 
                 if let seconds = parsedDurationSeconds {
                     Text(
@@ -388,41 +362,6 @@ struct GoalLimitsSettingsView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-    }
-
-    private func presetChipRow<T: Hashable>(
-        values: [T],
-        label: @escaping (T) -> String,
-        isSelected: @escaping (T) -> Bool,
-        onTap: @escaping (T) -> Void
-    ) -> some View {
-        HStack(spacing: 8) {
-            ForEach(values, id: \.self) { value in
-                let selected = isSelected(value)
-                Button {
-                    onTap(value)
-                } label: {
-                    Text(label(value))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(selected ? KorgiTheme.primary : KorgiTheme.textSecondary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule()
-                                .fill(selected ? KorgiTheme.primarySoft : KorgiTheme.surfaceSubtle)
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(
-                                    selected ? KorgiTheme.primary.opacity(0.45) : KorgiTheme.border.opacity(0.55),
-                                    lineWidth: 0.7
-                                )
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-            Spacer()
-        }
     }
 
     private func applyLoadedSettings(_ settings: UserSettings) {

@@ -90,42 +90,51 @@ struct SettingsSheetView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                topBar
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        if matchesSearch(
-                            displayUsername,
-                            currentSession.serverURL.absoluteString,
-                            currentSession.serverName ?? "",
-                            currentSession.serverVersion ?? "",
-                            connectionStatus.label
-                        ) {
-                            profileServerCard
-                        }
-
-                        workspaceSection
-                        botsAndMemorySection
-                        usageSection
-                        generalSection
-                        serverAccountSection
-                        aboutSection
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if matchesSearch(
+                        displayUsername,
+                        currentSession.serverURL.absoluteString,
+                        currentSession.serverName ?? "",
+                        currentSession.serverVersion ?? "",
+                        connectionStatus.label
+                    ) {
+                        profileServerCard
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .padding(.bottom, 20)
+
+                    workspaceSection
+                    botsAndMemorySection
+                    usageSection
+                    generalSection
+                    serverAccountSection
+                    aboutSection
                 }
-                .scrollDismissesKeyboard(.interactively)
-                .refreshable {
-                    await refreshServerMetadata()
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 20)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable {
+                await refreshServerMetadata()
             }
             .background(KorgiSunbeamBackground())
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 searchSettingsBar
             }
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle(NSLocalizedString("settings.title", comment: ""))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                    }
+                    .accessibilityLabel(NSLocalizedString("common.close", comment: ""))
+                }
+            }
             .navigationDestination(for: Destination.self) { destination in
                 switch destination {
                 case .changePassword:
@@ -182,39 +191,6 @@ struct SettingsSheetView: View {
         .task {
             await refreshServerMetadata()
         }
-    }
-
-    // MARK: - Top Bar
-
-    private var topBar: some View {
-        ZStack {
-            Text(NSLocalizedString("settings.title", comment: ""))
-                .font(.headline.weight(.semibold))
-                .foregroundStyle(KorgiTheme.textPrimary)
-                .accessibilityAddTraits(.isHeader)
-
-            HStack {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.textPrimary)
-                        .frame(width: 38, height: 38)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .overlay(Circle().stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75))
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(NSLocalizedString("common.close", comment: ""))
-
-                Spacer()
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 14)
-        .padding(.bottom, 10)
     }
 
     // MARK: - Server Card
