@@ -450,8 +450,10 @@ final class AppSessionController {
             await finishPendingBotCleanupIfNeeded(
                 validBotIds: Set(installedConfirmedBots.map(\.id)),
                 inventoryStartSeq: inventoryStartSeq,
+                expectedSessionGeneration: generation,
                 for: serverURL
             )
+            guard authSessionGeneration == generation else { return }
         }
         if activeBotFilter != .all {
             await reloadFilteredChats()
@@ -546,11 +548,22 @@ final class AppSessionController {
                     cachedBots = bots
                     reconcileBotFilterAgainstCachedBots()
                     try? await offlineCache.saveBots(bots, for: serverURL)
+                    guard authSessionGeneration == generation,
+                          refreshGeneration == botRefreshGeneration
+                    else {
+                        return .success(cachedBots)
+                    }
                     await finishPendingBotCleanupIfNeeded(
                         validBotIds: nextIds,
                         inventoryStartSeq: inventoryStartSeq,
+                        expectedSessionGeneration: generation,
                         for: serverURL
                     )
+                    guard authSessionGeneration == generation,
+                          refreshGeneration == botRefreshGeneration
+                    else {
+                        return .success(cachedBots)
+                    }
                     lastBotUpdatedSignal = UUID()
                     return .success(bots)
                 }
@@ -658,11 +671,18 @@ final class AppSessionController {
             }
 
             if let serverURL {
-                let purged = await purgeCachedChats(forBotIds: [id], validBotIds: nil, serverURL: serverURL)
+                let purged = await purgeCachedChats(
+                    forBotIds: [id],
+                    validBotIds: nil,
+                    expectedSessionGeneration: generation,
+                    serverURL: serverURL
+                )
+                guard authSessionGeneration == generation else { return }
                 if purged {
                     clearPendingBotCleanup(botId: id, for: serverURL)
                 }
                 try? await offlineCache.saveBots(cachedBots, for: serverURL)
+                guard authSessionGeneration == generation else { return }
             }
             lastBotUpdatedSignal = UUID()
             await reloadFilteredChats()
@@ -700,10 +720,12 @@ final class AppSessionController {
     private func finishPendingBotCleanupIfNeeded(
         validBotIds: Set<String>?,
         inventoryStartSeq: Int,
+        expectedSessionGeneration: Int,
         for serverURL: ServerURL
     ) async {
-        // Only reconcile pending markers or purge orphaned chats against a confirmed server inventory.
-        guard let validBotIds else { return }
+        // Only reconcile pending markers or purge orphaned chats against a confirmed server inventory
+        // belonging to the still-active authenticated session.
+        guard let validBotIds, authSessionGeneration == expectedSessionGeneration else { return }
 
         let activePending = pendingBotCleanupIds(for: serverURL)
         let targetBotIds = activePending.subtracting(validBotIds)
@@ -726,8 +748,10 @@ final class AppSessionController {
         let succeeded = await purgeCachedChats(
             forBotIds: targetBotIds,
             validBotIds: validBotIds,
+            expectedSessionGeneration: expectedSessionGeneration,
             serverURL: serverURL
         )
+        guard authSessionGeneration == expectedSessionGeneration else { return }
         if succeeded {
             for id in targetBotIds where inFlightDeleteTokensByBotId[id] == nil {
                 clearPendingBotCleanup(botId: id, for: serverURL)
@@ -739,8 +763,10 @@ final class AppSessionController {
     private func purgeCachedChats(
         forBotIds targetBotIds: Set<String>,
         validBotIds: Set<String>?,
+        expectedSessionGeneration: Int,
         serverURL: ServerURL
     ) async -> Bool {
+        guard authSessionGeneration == expectedSessionGeneration else { return false }
         var chatIdsToDelete = Set<String>()
         for item in cachedChatList.allItems {
             if let botId = item.botId,
@@ -754,6 +780,7 @@ final class AppSessionController {
         var hadError = false
         do {
             let cachedSummaryList = try await offlineCache.loadChatList(for: serverURL)
+            guard authSessionGeneration == expectedSessionGeneration else { return false }
             for item in cachedSummaryList.allItems {
                 if let botId = item.botId,
                    targetBotIds.contains(botId) || (validBotIds != nil && !validBotIds!.contains(botId))
@@ -767,11 +794,13 @@ final class AppSessionController {
 
         do {
             let cachedDetailIds = try await offlineCache.cachedChatDetailIDs(for: serverURL)
+            guard authSessionGeneration == expectedSessionGeneration else { return false }
             for detailId in cachedDetailIds where !chatIdsToDelete.contains(detailId) {
                 if let detail = try await offlineCache.loadChatDetail(id: detailId, for: serverURL),
                    let botId = detail.botId,
                    targetBotIds.contains(botId) || (validBotIds != nil && !validBotIds!.contains(botId))
                 {
+                    guard authSessionGeneration == expectedSessionGeneration else { return false }
                     chatIdsToDelete.insert(detailId)
                 }
             }
@@ -779,9 +808,12 @@ final class AppSessionController {
             hadError = true
         }
 
+        guard authSessionGeneration == expectedSessionGeneration else { return false }
         for chatId in chatIdsToDelete {
+            guard authSessionGeneration == expectedSessionGeneration else { return false }
             do {
                 try await offlineCache.deleteChat(id: chatId, for: serverURL)
+                guard authSessionGeneration == expectedSessionGeneration else { return false }
                 liveRunStatusByChatId.removeValue(forKey: chatId)
                 liveGoalStatusByChatId.removeValue(forKey: chatId)
             } catch {

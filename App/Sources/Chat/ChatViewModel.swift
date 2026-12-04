@@ -1461,6 +1461,13 @@ final class ChatViewModel {
                         streamingTurn = nil
                     }
                 }
+                if let botId = detail.botId, controller.confirmedDeletedBotIds.contains(botId) {
+                    if let serverURL = controller.activeSession?.serverURL {
+                        try? await controller.offlineCache.deleteChat(id: detail.id, for: serverURL)
+                    }
+                    resetForNewChat()
+                    return
+                }
                 if let serverURL = controller.activeSession?.serverURL, !detail.isIncognito {
                     _ = try? await controller.offlineCache.saveChatDetail(detail, for: serverURL)
                 }
@@ -1478,6 +1485,10 @@ final class ChatViewModel {
     private func loadFromCacheIfAllowed() async {
         guard !isIncognito, let serverURL = controller.activeSession?.serverURL else { return }
         if let cached = try? await controller.offlineCache.loadChatDetail(id: chatId, for: serverURL) {
+            if let botId = cached.botId, controller.confirmedDeletedBotIds.contains(botId) {
+                try? await controller.offlineCache.deleteChat(id: chatId, for: serverURL)
+                return
+            }
             title = cached.title
             selectedModelId = cached.modelId
             activeBotId = cached.botId
