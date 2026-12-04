@@ -160,6 +160,9 @@ struct AuthenticatedHomeView: View {
         .onChange(of: controller.cachedBots) { _, bots in
             activeChatViewModel.syncActiveBot(from: bots)
         }
+        .onChange(of: controller.lastBotUpdatedSignal) { _, _ in
+            activeChatViewModel.syncActiveBot(from: controller.cachedBots)
+        }
         .onChange(of: controller.lastBookmarkChangedSignal) { _, signal in
             guard let signal else { return }
             Task { await bookmarksViewModel.applyBookmarkChange(signal) }
@@ -402,6 +405,7 @@ struct AuthenticatedHomeView: View {
             initialTitle: chat.title,
             initialModelId: chat.modelId,
             isIncognito: chat.isIncognito,
+            botId: chat.botId,
             bot: bot,
             initialGoalStatus: controller.effectiveGoalStatus(for: chat),
             initialScrollTarget: scrollTarget

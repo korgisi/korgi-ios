@@ -118,7 +118,8 @@ public final class SessionManager: Sendable {
 
     public func refreshSession(
         for serverURL: ServerURL,
-        fallbackMe: Me? = nil
+        fallbackMe: Me? = nil,
+        shouldCommitBots: (@Sendable () -> Bool)? = nil
     ) async -> SessionBootstrapSnapshot {
         async let serverInfoResult = capture { try await self.apiClient.getServer(at: serverURL) }
         async let meResult = capture { try await self.apiClient.getMe() }
@@ -171,8 +172,10 @@ public final class SessionManager: Sendable {
 
         switch botsRes {
         case .success(let bots):
-            resolvedBots = bots
-            try? await offlineCache.saveBots(bots, for: serverURL)
+            if shouldCommitBots?() ?? true {
+                resolvedBots = bots
+                try? await offlineCache.saveBots(bots, for: serverURL)
+            }
         case .failure(let error):
             if error.isOfflineError { isOffline = true }
         }

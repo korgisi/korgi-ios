@@ -128,11 +128,16 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
 
     // MARK: - Bots
 
+    /// Fetches the user's Korgi bots without swallowing `404 not_found`.
+    public func fetchBots() async throws(KorgiAPIError) -> [BotSummary] {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/bots"))
+    }
+
     /// Fetches the user's Korgi bots. Older servers that do not expose `/api/v1/bots` yet
     /// respond with `404 not_found`, which degrades cleanly to an empty list.
     public func listBots() async throws(KorgiAPIError) -> [BotSummary] {
         do {
-            return try await http.send(APIEndpoint(method: .get, path: "/api/v1/bots"))
+            return try await fetchBots()
         } catch let error {
             if error.errorCode == .notFound {
                 return []

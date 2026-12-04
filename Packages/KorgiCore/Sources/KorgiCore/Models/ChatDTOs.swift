@@ -531,6 +531,16 @@ public struct ChatList: Equatable, Hashable, Sendable, Codable {
         )
     }
 
+    public func removingChats(forBotId botId: String) -> ChatList {
+        ChatList(
+            pinned: pinned.filter { $0.botId != botId },
+            today: today.filter { $0.botId != botId },
+            thisWeek: thisWeek.filter { $0.botId != botId },
+            thisMonth: thisMonth.filter { $0.botId != botId },
+            older: older.filter { $0.botId != botId }
+        )
+    }
+
     public func togglingPin(
         for item: ChatListItem,
         now: Date = Date(),

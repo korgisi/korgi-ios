@@ -8143,6 +8143,40 @@
           }
         }
       }
+    },
+    "bots.error.load": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not load Korgi bots."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось загрузить ботов Korgi."
+          }
+        }
+      }
+    },
+    "bots.detail.conversations.error.load": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not load conversations for this bot."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось загрузить диалоги этого бота."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

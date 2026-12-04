@@ -228,6 +228,30 @@ struct BotsTests {
         }
     }
 
+    @Test("fetchBots surfaces 404 while listBots degrades 404 to empty array")
+    func fetchBotsVsListBotsOn404() async throws {
+        let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
+        let client = try makeClient(serverURL: serverURL) { request in
+            let notFound = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 404,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (notFound, Data(#"{"error":{"code":"not_found","message":"Not found"}}"#.utf8))
+        }
+
+        let compatibleList = try await client.listBots()
+        #expect(compatibleList.isEmpty)
+
+        do {
+            _ = try await client.fetchBots()
+            Issue.record("Expected fetchBots() to throw 404 not_found")
+        } catch let error {
+            #expect(error.errorCode == .notFound)
+        }
+    }
+
     @Test("Per-bot memory endpoints scope strictly to /api/v1/bots/{id}/memory and surface 409 limit conflict")
     func perBotMemoryEndpoints() async throws {
         let serverURL = try ServerURL(rawValue: "https://korgi.example.com")

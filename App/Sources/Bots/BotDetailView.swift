@@ -15,6 +15,8 @@ struct BotDetailView: View {
     @State private var botChats: ChatList = ChatList()
     @State private var isLoadingChats: Bool = false
     @State private var hasLoadedChats: Bool = false
+    @State private var chatsLoadGeneration: Int = 0
+    @State private var chatsErrorMessage: String?
     @State private var isPersonaExpanded: Bool = false
     @State private var isEditSheetPresented: Bool = false
     @State private var showDeleteConfirm: Bool = false
@@ -294,6 +296,30 @@ struct BotDetailView: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 28)
                 }
+            } else if let chatsErrorMessage, botChats.isEmpty {
+                SettingsSectionCard {
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.title3)
+                            .foregroundStyle(KorgiTheme.primary)
+                            .frame(width: 44, height: 44)
+                            .background(KorgiTheme.primarySoft, in: Circle())
+
+                        Text(chatsErrorMessage)
+                            .font(.subheadline)
+                            .foregroundStyle(KorgiTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+
+                        Button(NSLocalizedString("chat.error.retry", comment: "")) {
+                            Task { await loadBotChats() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(KorgiTheme.primary)
+                        .controlSize(.small)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(22)
+                }
             } else if botChats.isEmpty {
                 SettingsSectionCard {
                     VStack(spacing: 10) {
@@ -321,6 +347,10 @@ struct BotDetailView: View {
                     .padding(22)
                 }
             } else {
+                if let chatsErrorMessage {
+                    SettingsStatusBanner(message: chatsErrorMessage, tone: .error)
+                }
+
                 let allItems = botChats.allItems
                 SettingsSectionCard {
                     ForEach(Array(allItems.enumerated()), id: \.element.id) { index, chat in
@@ -381,21 +411,41 @@ struct BotDetailView: View {
 
     private func loadBotChats() async {
         guard botDoesExist else { return }
+        chatsLoadGeneration += 1
+        let expectedGeneration = chatsLoadGeneration
         isLoadingChats = true
-        defer { isLoadingChats = false }
+        chatsErrorMessage = nil
+        defer {
+            if chatsLoadGeneration == expectedGeneration {
+                isLoadingChats = false
+            }
+        }
 
         do {
             let fetched = try await controller.apiClient.listChats(botId: initialBot.id)
+            guard chatsLoadGeneration == expectedGeneration else { return }
             botChats = fetched
             hasLoadedChats = true
+            chatsErrorMessage = nil
         } catch let error {
+            guard chatsLoadGeneration == expectedGeneration else { return }
             if error.isOfflineError,
                let serverURL = controller.activeSession?.serverURL,
                let cached = try? await controller.offlineCache.loadChatList(for: serverURL)
             {
-                botChats = cached.filtered(query: "", botId: initialBot.id)
-                hasLoadedChats = true
+                guard chatsLoadGeneration == expectedGeneration else { return }
+                let filtered = cached.filtered(query: "", botId: initialBot.id)
+                if !filtered.isEmpty {
+                    botChats = filtered
+                    hasLoadedChats = true
+                    chatsErrorMessage = nil
+                    return
+                }
             }
+            chatsErrorMessage = SettingsAPIErrorFormatter.message(
+                for: error,
+                fallbackKey: "bots.detail.conversations.error.load"
+            )
         }
     }
 

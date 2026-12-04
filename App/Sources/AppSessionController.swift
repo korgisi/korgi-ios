@@ -130,7 +130,14 @@ final class AppSessionController {
     }
     private var pendingPinChatIds: Set<String> = []
     private var notificationMutationVersion: Int = 0
-    private var botMutationVersion: Int = 0
+    private let botMutationLock = OSAllocatedUnfairLock<Int>(initialState: 0)
+    private var botMutationVersion: Int = 0 {
+        didSet {
+            let current = botMutationVersion
+            botMutationLock.withLock { $0 = current }
+        }
+    }
+    private(set) var confirmedDeletedBotIds: Set<String> = []
     private var chatListReloadSequence: Int = 0
     private var recentlyPresentedInAppNotifications: [String: Date] = [:]
     private var currentScenePhase: ScenePhase?
@@ -242,6 +249,7 @@ final class AppSessionController {
                     self.me = nil
                     self.cachedChatList = ChatList()
                     self.cachedBots = []
+                    self.confirmedDeletedBotIds = []
                     self.lastBotUpdatedSignal = nil
                     self.lastBookmarkChangedSignal = nil
                     self.isOffline = false
@@ -392,13 +400,21 @@ final class AppSessionController {
     func refreshAuthenticatedSession(for serverURL: ServerURL) async {
         guard !isRefreshing else { return }
         let generation = authSessionGeneration
+        let expectedBotVersion = botMutationVersion
+        let botLock = botMutationLock
         isRefreshing = true
         defer { isRefreshing = false }
 
-        let snapshot = await sessionManager.refreshSession(for: serverURL, fallbackMe: me)
+        let snapshot = await sessionManager.refreshSession(
+            for: serverURL,
+            fallbackMe: me,
+            shouldCommitBots: {
+                botLock.withLock { $0 == expectedBotVersion }
+            }
+        )
         guard authSessionGeneration == generation else { return }
         activeSession = sessionStore.load()
-        apply(snapshot)
+        apply(snapshot, expectedBotVersion: expectedBotVersion)
         if activeBotFilter != .all {
             await reloadFilteredChats()
         }
@@ -456,31 +472,47 @@ final class AppSessionController {
         }
     }
 
-    func refreshBots() async {
-        guard let serverURL = activeSession?.serverURL else { return }
+    @discardableResult
+    func refreshBots() async -> Result<[BotSummary], KorgiAPIError> {
+        guard let serverURL = activeSession?.serverURL else {
+            return .success(cachedBots)
+        }
         let generation = authSessionGeneration
 
         for attempt in 0..<2 {
             let startMutationVersion = botMutationVersion
             do {
-                let bots = try await apiClient.listBots()
-                guard authSessionGeneration == generation else { return }
+                let bots = try await apiClient.fetchBots()
+                guard authSessionGeneration == generation else {
+                    return .success(cachedBots)
+                }
                 isOffline = false
-                if botMutationVersion == startMutationVersion || attempt == 1 {
+                if botMutationVersion == startMutationVersion {
+                    let previousIds = Set(cachedBots.map(\.id))
+                    let nextIds = Set(bots.map(\.id))
+                    confirmedDeletedBotIds.subtract(nextIds)
+                    confirmedDeletedBotIds.formUnion(previousIds.subtracting(nextIds))
                     cachedBots = bots
                     reconcileBotFilterAgainstCachedBots()
                     try? await offlineCache.saveBots(bots, for: serverURL)
                     lastBotUpdatedSignal = UUID()
-                    return
+                    return .success(bots)
+                }
+                if attempt == 1 {
+                    // Concurrent mutations invalidated both fetches; retain mutation-produced cache.
+                    return .success(cachedBots)
                 }
             } catch let error {
-                guard authSessionGeneration == generation else { return }
+                guard authSessionGeneration == generation else {
+                    return .failure(error)
+                }
                 if error.isOfflineError {
                     isOffline = true
                 }
-                return
+                return .failure(error)
             }
         }
+        return .success(cachedBots)
     }
 
     @discardableResult
@@ -490,6 +522,7 @@ final class AppSessionController {
         if authSessionGeneration == generation {
             isOffline = false
             botMutationVersion += 1
+            confirmedDeletedBotIds.remove(created.id)
             cachedBots.removeAll { $0.id == created.id }
             cachedBots.append(created)
             if let serverURL = activeSession?.serverURL {
@@ -507,6 +540,7 @@ final class AppSessionController {
         if authSessionGeneration == generation {
             isOffline = false
             botMutationVersion += 1
+            confirmedDeletedBotIds.remove(updated.id)
             if let index = cachedBots.firstIndex(where: { $0.id == id }) {
                 cachedBots[index] = updated
             } else {
@@ -527,14 +561,36 @@ final class AppSessionController {
         if authSessionGeneration == generation {
             isOffline = false
             botMutationVersion += 1
+            confirmedDeletedBotIds.insert(id)
             cachedBots.removeAll { $0.id == id }
             if activeBotFilter == .bot(id: id) {
                 activeBotFilter = .all
             }
+            let inMemoryBotChatIds = cachedChatList.allItems
+                .filter { $0.botId == id }
+                .map(\.id)
+            cachedChatList = cachedChatList.removingChats(forBotId: id)
+            for chatId in inMemoryBotChatIds {
+                liveRunStatusByChatId.removeValue(forKey: chatId)
+                liveGoalStatusByChatId.removeValue(forKey: chatId)
+            }
+
             if let serverURL = activeSession?.serverURL {
-                let botChatIds = cachedChatList.allItems
-                    .filter { $0.botId == id }
-                    .map(\.id)
+                var botChatIds = Set(inMemoryBotChatIds)
+                if let cachedSummaryList = try? await offlineCache.loadChatList(for: serverURL) {
+                    for item in cachedSummaryList.allItems where item.botId == id {
+                        botChatIds.insert(item.id)
+                    }
+                }
+                if let cachedDetailIds = try? await offlineCache.cachedChatDetailIDs(for: serverURL) {
+                    for detailId in cachedDetailIds where !botChatIds.contains(detailId) {
+                        if let detail = try? await offlineCache.loadChatDetail(id: detailId, for: serverURL),
+                           detail.botId == id
+                        {
+                            botChatIds.insert(detailId)
+                        }
+                    }
+                }
                 for chatId in botChatIds {
                     try? await offlineCache.deleteChat(id: chatId, for: serverURL)
                     liveRunStatusByChatId.removeValue(forKey: chatId)
@@ -1339,7 +1395,7 @@ final class AppSessionController {
         isSigningOut = false
     }
 
-    private func apply(_ snapshot: SessionBootstrapSnapshot) {
+    private func apply(_ snapshot: SessionBootstrapSnapshot, expectedBotVersion: Int? = nil) {
         if let me = snapshot.me {
             self.me = me
         }
@@ -1348,7 +1404,9 @@ final class AppSessionController {
             self.cachedChatList = chats
             reconcileLiveStatuses(against: chats)
         }
-        if let bots = snapshot.bots {
+        if let bots = snapshot.bots,
+           expectedBotVersion == nil || expectedBotVersion == botMutationVersion
+        {
             self.cachedBots = bots
             reconcileBotFilterAgainstCachedBots()
             self.lastBotUpdatedSignal = UUID()
@@ -1368,6 +1426,7 @@ final class AppSessionController {
         me = nil
         cachedChatList = ChatList()
         cachedBots = []
+        confirmedDeletedBotIds = []
         models = nil
         preferredDefaultModelId = nil
         notifications = []

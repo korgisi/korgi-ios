@@ -1070,6 +1070,217 @@ struct KorgiAppTests {
         #expect(secondSent.modelId == "google/gemini-2.5-pro")
     }
 
+    @Test("Stale bot refresh & bootstrap snapshots do not overwrite concurrent bot mutations, and ChatViewModel retains botId when cachedBots lags")
+    @MainActor
+    func staleBotRefreshAndLaggedBotResolution() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_377_000)
+        let listBotsEntered = AsyncTestSignal()
+        let releaseListBots = DispatchSemaphore(value: 0)
+        let sendMessagesCapture = OSAllocatedUnfairLock<[SendMessageRequest]>(initialState: [])
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "GET", path == "/api/v1/bots" {
+                listBotsEntered.signal()
+                _ = releaseListBots.wait(timeout: .now() + 2.0)
+                // Always return stale empty list from server during overlap
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data("[]".utf8)
+                )
+            }
+
+            if method == "POST", path == "/api/v1/bots" {
+                let created = BotSummary(id: "bot-new", name: "Planner", avatar: "🧭", createdAt: now, updatedAt: now)
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(created)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-lag" {
+                let detail = ChatDetail(
+                    id: "chat-lag",
+                    botId: "bot-lag",
+                    title: "Lagged Bot Chat",
+                    modelId: nil,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now,
+                    messages: []
+                )
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(detail)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-lag/stream" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!,
+                    Data("data: [DONE]\n\n".utf8)
+                )
+            }
+
+            if method == "POST", path == "/api/v1/chats/chat-lag/messages" {
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    SendMessageRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                sendMessagesCapture.withLock { $0.append(decoded) }
+                let sse = """
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"OK"}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-lag"])!,
+                    Data(sse.utf8)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer {
+            releaseListBots.signal()
+            releaseListBots.signal()
+            cleanup()
+        }
+        let serverURL = try #require(controller.activeSession?.serverURL)
+
+        // 1. Overlapping refreshBots() + createBot() retains the newly created bot
+        let refreshTask = Task { await controller.refreshBots() }
+        await listBotsEntered.wait()
+        _ = try await controller.createBot(CreateBotRequest(name: "Planner", avatar: "🧭"))
+        releaseListBots.signal()
+        releaseListBots.signal()
+        _ = await refreshTask.value
+
+        #expect(controller.cachedBots.map(\.id) == ["bot-new"])
+        #expect(try await controller.offlineCache.loadBots(for: serverURL).map(\.id) == ["bot-new"])
+
+        // 2. ChatViewModel retains botId even when cachedBots does not have bot-lag yet
+        let lagVM = ChatViewModel(controller: controller, chatId: "chat-lag")
+        defer { lagVM.resetForNewChat() }
+        await lagVM.openChat()
+        await lagVM.waitForActiveStream()
+
+        #expect(lagVM.activeBotId == "bot-lag")
+        #expect(lagVM.activeBot == nil)
+
+        // Sending while cachedBots still lags still sends botId = "bot-lag"
+        await lagVM.sendPrompt("Ping")
+        await lagVM.waitForActiveStream()
+        let sent = try #require(sendMessagesCapture.withLock { $0.first })
+        #expect(sent.botId == "bot-lag")
+        #expect(sent.modelId == nil)
+
+        // Once cachedBots receives bot-lag, syncActiveBot resolves activeBot without resetting
+        let laggedBot = BotSummary(id: "bot-lag", name: "Lagged Bot", defaultModelId: "openai/gpt-4o")
+        controller.cachedBots = [laggedBot]
+        lagVM.syncActiveBot(from: controller.cachedBots)
+        #expect(lagVM.activeBot?.id == "bot-lag")
+
+        // Unconfirmed absence from cachedBots (e.g. 404 fallback) does NOT discard the chat
+        controller.cachedBots = []
+        lagVM.syncActiveBot(from: controller.cachedBots)
+        #expect(lagVM.activeBotId == "bot-lag")
+    }
+
+    @Test("deleteBot immediately removes bot chats from cachedChatList and offline cache regardless of active filter")
+    @MainActor
+    func deleteBotCleansInMemoryAndOfflineChatsAcrossFilters() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_378_000)
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+            if method == "DELETE", path == "/api/v1/bots/bot-del" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"ok":true}"#.utf8)
+                )
+            }
+            if method == "GET", path == "/api/v1/chats" {
+                // Simulate reload failing after delete so in-memory cleanup is tested directly
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"error":{"code":"internal_error","message":"Down"}}"#.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+        let serverURL = try #require(controller.activeSession?.serverURL)
+
+        let botDel = BotSummary(id: "bot-del", name: "ToDelete")
+        controller.cachedBots = [botDel]
+
+        let botChat = ChatListItem(
+            id: "chat-bot-del",
+            title: "Bot Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0,
+            botId: "bot-del"
+        )
+        let regularChat = ChatListItem(
+            id: "chat-regular",
+            title: "Regular Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0,
+            botId: nil
+        )
+        let fullList = ChatList(today: [botChat, regularChat])
+        try await controller.offlineCache.saveChatList(fullList, for: serverURL)
+        _ = try await controller.offlineCache.saveChatDetail(
+            ChatDetail(
+                id: "chat-bot-del",
+                botId: "bot-del",
+                title: "Bot Chat",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: []
+            ),
+            for: serverURL
+        )
+
+        // Even while active filter is regularOnly (so cachedChatList only held regularChat),
+        // deleteBot cleans up both in-memory chats and offline summary + detail for bot-del.
+        controller.activeBotFilter = .regularOnly
+        controller.cachedChatList = ChatList(today: [regularChat])
+        try await controller.deleteBot(id: "bot-del")
+
+        #expect(controller.cachedBots.isEmpty)
+        #expect(controller.cachedChatList.allItems.map(\.id) == ["chat-regular"])
+        let remainingOfflineList = try await controller.offlineCache.loadChatList(for: serverURL)
+        #expect(remainingOfflineList.allItems.map(\.id) == ["chat-regular"])
+        #expect(try await controller.offlineCache.loadChatDetail(id: "chat-bot-del", for: serverURL) == nil)
+    }
+
     // MARK: - App Test Helpers
 
     @MainActor

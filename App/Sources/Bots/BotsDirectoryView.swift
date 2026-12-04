@@ -22,7 +22,10 @@ struct BotsDirectoryView: View {
     @State private var editorMode: BotEditorSheet.Mode?
     @State private var botToDelete: BotSummary?
     @State private var memoryRouteBot: BotSummary?
-    @State private var errorMessage: String?
+    @State private var isLoadingBots: Bool = false
+    @State private var hasConfirmedDirectory: Bool = false
+    @State private var loadErrorMessage: String?
+    @State private var deleteErrorMessage: String?
     @State private var toast: KorgiToast?
     @State private var toastTask: Task<Void, Never>?
 
@@ -48,12 +51,28 @@ struct BotsDirectoryView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if let errorMessage {
-                        SettingsStatusBanner(message: errorMessage, tone: .error)
+                    if let deleteErrorMessage {
+                        SettingsStatusBanner(message: deleteErrorMessage, tone: .error)
+                    }
+
+                    if let loadErrorMessage, !controller.cachedBots.isEmpty {
+                        SettingsStatusBanner(message: loadErrorMessage, tone: .error)
                     }
 
                     if controller.cachedBots.isEmpty {
-                        zeroBotsEmptyState
+                        if isLoadingBots && !hasConfirmedDirectory && loadErrorMessage == nil {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 64)
+                        } else if let loadErrorMessage {
+                            loadErrorCard(message: loadErrorMessage)
+                        } else if hasConfirmedDirectory {
+                            zeroBotsEmptyState
+                        } else {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 64)
+                        }
                     } else if filteredBots.isEmpty {
                         noSearchResultsState
                     } else {
@@ -66,14 +85,14 @@ struct BotsDirectoryView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
-                await controller.refreshBots()
+                await reloadBots()
             }
         }
         .background(KorgiSunbeamBackground())
         .safeAreaInset(edge: .top, spacing: 0) {
             if controller.isOffline {
                 OfflineBannerView {
-                    Task { await controller.refreshBots() }
+                    Task { await reloadBots() }
                 }
             }
         }
@@ -166,7 +185,35 @@ struct BotsDirectoryView: View {
             Text(String(format: NSLocalizedString("bots.delete.message", comment: ""), botToDelete?.name ?? ""))
         }
         .task {
-            await controller.refreshBots()
+            await reloadBots()
+        }
+    }
+
+    private func loadErrorCard(message: String) -> some View {
+        SettingsSectionCard {
+            VStack(spacing: 14) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.title2)
+                    .foregroundStyle(KorgiTheme.primary)
+                    .frame(width: 52, height: 52)
+                    .background(KorgiTheme.primarySoft, in: Circle())
+                    .accessibilityHidden(true)
+
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(KorgiTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+
+                Button(NSLocalizedString("chat.error.retry", comment: "")) {
+                    Task { await reloadBots() }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KorgiTheme.primary)
+                .disabled(isLoadingBots)
+                .accessibilityIdentifier("bots.directory.retry_button")
+            }
+            .frame(maxWidth: .infinity)
+            .padding(24)
         }
     }
 
@@ -477,19 +524,38 @@ struct BotsDirectoryView: View {
         .overlay(Capsule().stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.7))
     }
 
-    // MARK: - Delete & Toasts
+    // MARK: - Refresh, Delete & Toasts
+
+    private func reloadBots() async {
+        isLoadingBots = true
+        loadErrorMessage = nil
+        defer { isLoadingBots = false }
+
+        let result = await controller.refreshBots()
+        switch result {
+        case .success:
+            loadErrorMessage = nil
+            hasConfirmedDirectory = true
+        case .failure(let error):
+            loadErrorMessage = SettingsAPIErrorFormatter.message(
+                for: error,
+                fallbackKey: "bots.error.load"
+            )
+        }
+    }
 
     private func performDelete(_ bot: BotSummary) async {
-        errorMessage = nil
+        deleteErrorMessage = nil
         do {
             try await controller.deleteBot(id: bot.id)
+            hasConfirmedDirectory = true
             triggerHaptic(.medium)
             showToast(
                 NSLocalizedString("bots.toast.deleted", comment: ""),
                 systemImage: "trash"
             )
         } catch let error {
-            errorMessage = BotAPIErrorFormatter.deleteErrorMessage(for: error)
+            deleteErrorMessage = BotAPIErrorFormatter.deleteErrorMessage(for: error)
         }
     }
 
