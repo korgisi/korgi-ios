@@ -13,6 +13,7 @@ struct MemoriesSettingsView: View {
     @State private var editorState: MemoryEditorState?
     @State private var memoryToDelete: MemoryItem?
     @State private var showClearAllConfirm: Bool = false
+    @State private var mutationVersion: Int = 0
 
     private enum MemoryEditorState: Identifiable {
         case create
@@ -38,7 +39,7 @@ struct MemoriesSettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if memories.count > 4 {
+            if memories.count > 4 || !searchQuery.isEmpty {
                 searchBar
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
@@ -313,20 +314,34 @@ struct MemoriesSettingsView: View {
         errorMessage = nil
         defer { isLoading = false }
 
-        do {
-            memories = try await controller.apiClient.listMemories()
-            hasLoaded = true
-        } catch let error {
-            errorMessage = SettingsAPIErrorFormatter.message(
-                for: error,
-                fallbackKey: "settings.memories.error.load"
-            )
+        for attempt in 0..<2 {
+            let startVersion = mutationVersion
+            do {
+                let fetched = try await controller.apiClient.listMemories()
+                if mutationVersion == startVersion {
+                    memories = fetched
+                    hasLoaded = true
+                    return
+                }
+                if attempt == 0 {
+                    continue
+                }
+                return
+            } catch let error {
+                guard mutationVersion == startVersion else { return }
+                errorMessage = SettingsAPIErrorFormatter.message(
+                    for: error,
+                    fallbackKey: "settings.memories.error.load"
+                )
+                return
+            }
         }
     }
 
     private func createMemory(content: String) async throws {
         do {
             let created = try await controller.apiClient.createMemory(content: content)
+            mutationVersion += 1
             memories.removeAll { $0.id == created.id }
             memories.insert(created, at: 0)
             errorMessage = nil
@@ -343,6 +358,7 @@ struct MemoriesSettingsView: View {
     private func updateMemory(id: String, content: String) async throws {
         do {
             let updated = try await controller.apiClient.updateMemory(id: id, content: content)
+            mutationVersion += 1
             if let index = memories.firstIndex(where: { $0.id == id }) {
                 memories[index] = updated
             }
@@ -358,6 +374,7 @@ struct MemoriesSettingsView: View {
         errorMessage = nil
         do {
             _ = try await controller.apiClient.deleteMemory(id: item.id)
+            mutationVersion += 1
             memories.removeAll { $0.id == item.id }
         } catch let error {
             errorMessage = SettingsAPIErrorFormatter.message(
@@ -371,6 +388,7 @@ struct MemoriesSettingsView: View {
         errorMessage = nil
         do {
             _ = try await controller.apiClient.clearMemories()
+            mutationVersion += 1
             memories.removeAll()
         } catch let error {
             errorMessage = SettingsAPIErrorFormatter.message(

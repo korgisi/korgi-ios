@@ -26,6 +26,7 @@ struct UsageSettingsView: View {
     @State private var usage: Usage?
     @State private var isLoading: Bool = false
     @State private var errorMessage: String?
+    @State private var loadSequence: Int = 0
 
     private var breakdown: UsageBreakdown {
         UsageBreakdown(entries: usage?.entries ?? [])
@@ -268,8 +269,9 @@ struct UsageSettingsView: View {
     }
 
     private func botBreakdownList(totalCost: Double, totalTokens: Int) -> some View {
-        SettingsSectionCard {
-            ForEach(Array(breakdown.byBot.enumerated()), id: \.element.id) { index, group in
+        let botGroups = breakdown.byBot
+        return SettingsSectionCard {
+            ForEach(Array(botGroups.enumerated()), id: \.element.id) { index, group in
                 let displayName = group.isRegularChats
                     ? NSLocalizedString("settings.usage.regular_chats", comment: "")
                     : (group.botName ?? group.botId ?? NSLocalizedString("sidebar.nav.bots", comment: ""))
@@ -311,7 +313,7 @@ struct UsageSettingsView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
 
-                if index < breakdown.byBot.count - 1 {
+                if index < botGroups.count - 1 {
                     Divider().padding(.leading, 16)
                 }
             }
@@ -319,8 +321,9 @@ struct UsageSettingsView: View {
     }
 
     private func modelBreakdownList(totalCost: Double, totalTokens: Int) -> some View {
-        SettingsSectionCard {
-            ForEach(Array(breakdown.byModel.enumerated()), id: \.element.id) { index, group in
+        let modelGroups = breakdown.byModel
+        return SettingsSectionCard {
+            ForEach(Array(modelGroups.enumerated()), id: \.element.id) { index, group in
                 let provider = ModelProviderInfo(modelId: group.model)
                 let ratio = shareRatio(
                     partCost: group.totals.costUsd,
@@ -356,7 +359,7 @@ struct UsageSettingsView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
 
-                if index < breakdown.byModel.count - 1 {
+                if index < modelGroups.count - 1 {
                     Divider().padding(.leading, 16)
                 }
             }
@@ -416,14 +419,24 @@ struct UsageSettingsView: View {
     }
 
     private func loadUsage() async {
+        let requestedPreset = rangePreset
+        loadSequence += 1
+        let sequence = loadSequence
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            if sequence == loadSequence {
+                isLoading = false
+            }
+        }
 
-        let bounds = rangePreset.utcDateBounds()
+        let bounds = requestedPreset.utcDateBounds()
         do {
-            usage = try await controller.apiClient.getUsage(from: bounds.from, to: bounds.to)
+            let response = try await controller.apiClient.getUsage(from: bounds.from, to: bounds.to)
+            guard sequence == loadSequence, requestedPreset == rangePreset else { return }
+            usage = response
         } catch let error {
+            guard sequence == loadSequence, requestedPreset == rangePreset else { return }
             errorMessage = SettingsAPIErrorFormatter.message(
                 for: error,
                 fallbackKey: "settings.usage.error.load"

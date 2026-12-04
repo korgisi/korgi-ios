@@ -46,6 +46,7 @@ struct KorgiAppTests {
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
+    @MainActor
     func liveLocalizationSwitching() {
         defer { KorgiLocalization.resetToSystem() }
 

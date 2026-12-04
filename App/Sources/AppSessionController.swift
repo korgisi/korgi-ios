@@ -762,9 +762,18 @@ final class AppSessionController {
         let pushConfig = activeSession?.pushConfig
         let generationLock = authGenerationLock
 
-        pushRegisterTask?.cancel()
+        let previousTask = pushRegisterTask
+        previousTask?.cancel()
         let task = Task { @MainActor [weak self] in
-            guard let self else { return }
+            await previousTask?.value
+            guard let self,
+                  !Task.isCancelled,
+                  !self.isSigningOut,
+                  self.authSessionGeneration == generation,
+                  self.activeSession?.serverURL == serverURL
+            else {
+                return
+            }
             let outcome = try? await self.pushCoordinator.registerIfSupported(
                 serverURL: serverURL,
                 pushFeatureEnabled: pushFeatureEnabled,
@@ -1182,6 +1191,7 @@ final class AppSessionController {
         await sessionManager.signOut(clearServerURL: false)
         if let serverURL {
             pushCoordinator.clearMetadata(for: serverURL)
+            preferencesStore.clearServerPreferences(for: serverURL)
         }
         SystemPushManager.clearAllDeliveredNotifications()
         SystemPushManager.updateBadgeCount(0)
@@ -1237,6 +1247,7 @@ final class AppSessionController {
         cachedChatList = ChatList()
         cachedBots = []
         models = nil
+        preferredDefaultModelId = nil
         notifications = []
         unreadNotificationCount = 0
         notificationsError = nil

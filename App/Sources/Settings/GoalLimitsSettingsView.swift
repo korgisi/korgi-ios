@@ -42,19 +42,26 @@ struct GoalLimitsSettingsView: View {
     @State private var showResetConfirm: Bool = false
     @State private var errorMessage: String?
     @State private var successMessage: String?
+    @State private var mutationVersion: Int = 0
+
+    private var isMutating: Bool {
+        isSaving || isResetting
+    }
 
     private var parsedCost: Double? {
         let normalized = costText
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: ",", with: ".")
         guard let value = Double(normalized),
-              value.isFinite,
-              value > 0,
-              value <= UserSettingsLimits.maxGoalCostUsd
+              value.isFinite
         else {
             return nil
         }
-        return (value * 100).rounded() / 100
+        let rounded = (value * 100).rounded() / 100
+        guard rounded > 0, rounded <= UserSettingsLimits.maxGoalCostUsd else {
+            return nil
+        }
+        return rounded
     }
 
     private var parsedSteps: Int? {
@@ -125,6 +132,7 @@ struct GoalLimitsSettingsView: View {
                     )
                 } else if let settings = loadedSettings {
                     goalCapsForm(settings: settings)
+                        .disabled(isMutating)
                     actionButtons
                     serverRunLimitsCard(settings: settings)
                 } else {
@@ -385,6 +393,7 @@ struct GoalLimitsSettingsView: View {
     }
 
     private func loadSettings() async {
+        let startVersion = mutationVersion
         isLoading = true
         errorMessage = nil
         isUnsupportedByServer = false
@@ -392,8 +401,10 @@ struct GoalLimitsSettingsView: View {
 
         do {
             let settings = try await controller.apiClient.getSettings()
+            guard mutationVersion == startVersion, !isMutating else { return }
             applyLoadedSettings(settings)
         } catch let error {
+            guard mutationVersion == startVersion, !isMutating else { return }
             if error.errorCode == .notFound {
                 isUnsupportedByServer = true
             } else {
@@ -414,6 +425,12 @@ struct GoalLimitsSettingsView: View {
             return
         }
 
+        let submittedCostText = costText
+        let submittedStepsText = stepsText
+        let submittedDurationText = durationText
+        let submittedDurationUnit = durationUnit
+
+        mutationVersion += 1
         isSaving = true
         errorMessage = nil
         successMessage = nil
@@ -427,7 +444,16 @@ struct GoalLimitsSettingsView: View {
 
         do {
             let updated = try await controller.apiClient.updateSettings(request)
-            applyLoadedSettings(updated)
+            loadedSettings = updated
+            if costText == submittedCostText {
+                costText = Self.formatDecimalInput(updated.goalMaxCostUsd)
+            }
+            if stepsText == submittedStepsText {
+                stepsText = "\(updated.goalMaxSteps)"
+            }
+            if durationText == submittedDurationText && durationUnit == submittedDurationUnit {
+                applyDuration(seconds: updated.goalMaxDurationSeconds)
+            }
             successMessage = NSLocalizedString("settings.goal_limits.saved", comment: "")
         } catch let error {
             errorMessage = SettingsAPIErrorFormatter.message(
@@ -438,6 +464,7 @@ struct GoalLimitsSettingsView: View {
     }
 
     private func resetToDefaults() async {
+        mutationVersion += 1
         isResetting = true
         errorMessage = nil
         successMessage = nil

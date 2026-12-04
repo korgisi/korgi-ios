@@ -14,6 +14,7 @@ struct PersonaSettingsView: View {
     @State private var showClearConfirm: Bool = false
     @State private var errorMessage: String?
     @State private var successMessage: String?
+    @State private var mutationVersion: Int = 0
 
     private var isOverLimit: Bool {
         content.count > UserSettingsLimits.maxPersonaChars
@@ -64,6 +65,7 @@ struct PersonaSettingsView: View {
                                 .frame(minHeight: 220)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
+                                .disabled(isSaving)
                         }
 
                         Divider().padding(.leading, 16)
@@ -158,17 +160,23 @@ struct PersonaSettingsView: View {
     }
 
     private func loadPersona() async {
+        let startVersion = mutationVersion
+        let initialDraft = content
         isLoading = true
         errorMessage = nil
         defer { isLoading = false }
 
         do {
             let response = try await controller.apiClient.getPersona()
+            guard mutationVersion == startVersion, !isSaving else { return }
             originalContent = response.content
-            content = response.content
+            if !hasLoaded || content == initialDraft {
+                content = response.content
+            }
             updatedAt = response.updatedAt
             hasLoaded = true
         } catch let error {
+            guard mutationVersion == startVersion, !isSaving else { return }
             errorMessage = SettingsAPIErrorFormatter.message(
                 for: error,
                 fallbackKey: "settings.persona.error.load"
@@ -177,6 +185,8 @@ struct PersonaSettingsView: View {
     }
 
     private func savePersona(_ nextContent: String) async {
+        let submittedDraft = content
+        mutationVersion += 1
         isSaving = true
         errorMessage = nil
         successMessage = nil
@@ -185,7 +195,9 @@ struct PersonaSettingsView: View {
         do {
             let response = try await controller.apiClient.updatePersona(content: nextContent)
             originalContent = response.content
-            content = response.content
+            if content == submittedDraft || nextContent.isEmpty {
+                content = response.content
+            }
             updatedAt = response.updatedAt
             hasLoaded = true
             successMessage = NSLocalizedString("settings.persona.saved", comment: "")
