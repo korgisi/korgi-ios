@@ -146,7 +146,9 @@ final class AppSessionController {
     }
     private(set) var confirmedDeletedBotIds: Set<String> = []
     private var botRefreshGeneration: Int = 0
-    private var inFlightDeleteBotIds: Set<String> = []
+    private var inFlightDeleteTokensByBotId: [String: UUID] = [:]
+    private var botEventSequence: Int = 0
+    private var deleteAttemptEndSeqByBotId: [String: Int] = [:]
     private var chatListReloadSequence: Int = 0
     private var recentlyPresentedInAppNotifications: [String: Date] = [:]
     private var currentScenePhase: ScenePhase?
@@ -255,7 +257,8 @@ final class AppSessionController {
                     self.botMutationVersion += 1
                     self.botDeletionVersion += 1
                     self.botRefreshGeneration += 1
-                    self.inFlightDeleteBotIds.removeAll()
+                    self.inFlightDeleteTokensByBotId.removeAll()
+                    self.deleteAttemptEndSeqByBotId.removeAll()
                     self.stopRealtimeEvents()
                     await self.quiescePushRegistration()
                     self.me = nil
@@ -386,7 +389,8 @@ final class AppSessionController {
         self.botMutationVersion += 1
         self.botDeletionVersion += 1
         self.botRefreshGeneration += 1
-        self.inFlightDeleteBotIds.removeAll()
+        self.inFlightDeleteTokensByBotId.removeAll()
+        self.deleteAttemptEndSeqByBotId.removeAll()
         self.confirmedDeletedBotIds = []
         self.hasRequestedPushPermissionThisSession = false
         self.activeSession = sessionStore.load()
@@ -419,6 +423,7 @@ final class AppSessionController {
         let generation = authSessionGeneration
         let expectedBotVersion = botMutationVersion
         let expectedDeletionVersion = botDeletionVersion
+        let inventoryStartSeq = botEventSequence
         let botLock = botMutationLock
         let deletionLock = botDeletionLock
         isRefreshing = true
@@ -444,6 +449,7 @@ final class AppSessionController {
         if let installedConfirmedBots {
             await finishPendingBotCleanupIfNeeded(
                 validBotIds: Set(installedConfirmedBots.map(\.id)),
+                inventoryStartSeq: inventoryStartSeq,
                 for: serverURL
             )
         }
@@ -515,6 +521,7 @@ final class AppSessionController {
 
         for attempt in 0..<2 {
             let startMutationVersion = botMutationVersion
+            let inventoryStartSeq = botEventSequence
             do {
                 let bots = try await apiClient.fetchBots()
                 guard authSessionGeneration == generation,
@@ -524,6 +531,7 @@ final class AppSessionController {
                 }
                 isOffline = false
                 if botMutationVersion == startMutationVersion {
+                    botMutationVersion += 1
                     let previousIds = Set(cachedBots.map(\.id))
                     let nextIds = Set(bots.map(\.id))
                     let removedIds = previousIds.subtracting(nextIds)
@@ -538,7 +546,11 @@ final class AppSessionController {
                     cachedBots = bots
                     reconcileBotFilterAgainstCachedBots()
                     try? await offlineCache.saveBots(bots, for: serverURL)
-                    await finishPendingBotCleanupIfNeeded(validBotIds: nextIds, for: serverURL)
+                    await finishPendingBotCleanupIfNeeded(
+                        validBotIds: nextIds,
+                        inventoryStartSeq: inventoryStartSeq,
+                        for: serverURL
+                    )
                     lastBotUpdatedSignal = UUID()
                     return .success(bots)
                 }
@@ -602,8 +614,15 @@ final class AppSessionController {
     func deleteBot(id: String) async throws(KorgiAPIError) {
         let generation = authSessionGeneration
         let serverURL = activeSession?.serverURL
-        inFlightDeleteBotIds.insert(id)
-        defer { inFlightDeleteBotIds.remove(id) }
+        let deleteToken = UUID()
+        inFlightDeleteTokensByBotId[id] = deleteToken
+        defer {
+            botEventSequence += 1
+            deleteAttemptEndSeqByBotId[id] = botEventSequence
+            if inFlightDeleteTokensByBotId[id] == deleteToken {
+                inFlightDeleteTokensByBotId.removeValue(forKey: id)
+            }
+        }
 
         if let serverURL {
             recordPendingBotCleanup(botId: id, for: serverURL)
@@ -678,18 +697,29 @@ final class AppSessionController {
         }
     }
 
-    private func finishPendingBotCleanupIfNeeded(validBotIds: Set<String>?, for serverURL: ServerURL) async {
+    private func finishPendingBotCleanupIfNeeded(
+        validBotIds: Set<String>?,
+        inventoryStartSeq: Int,
+        for serverURL: ServerURL
+    ) async {
         // Only reconcile pending markers or purge orphaned chats against a confirmed server inventory.
         guard let validBotIds else { return }
 
         let activePending = pendingBotCleanupIds(for: serverURL)
         let targetBotIds = activePending.subtracting(validBotIds)
 
-        // Clear markers only for bots confirmed present on the server whose DELETE is not currently in flight.
-        let confirmedPresentAndIdle = activePending
+        // Clear markers only for bots confirmed present on the server whose DELETE is not in flight
+        // AND whose inventory request started after the bot's most recent delete attempt ended.
+        let confirmedPresentAndFresh = activePending
             .intersection(validBotIds)
-            .subtracting(inFlightDeleteBotIds)
-        for id in confirmedPresentAndIdle {
+            .filter { id in
+                guard inFlightDeleteTokensByBotId[id] == nil else { return false }
+                if let lastDeleteEnd = deleteAttemptEndSeqByBotId[id], inventoryStartSeq < lastDeleteEnd {
+                    return false
+                }
+                return true
+            }
+        for id in confirmedPresentAndFresh {
             clearPendingBotCleanup(botId: id, for: serverURL)
         }
 
@@ -699,7 +729,7 @@ final class AppSessionController {
             serverURL: serverURL
         )
         if succeeded {
-            for id in targetBotIds where !inFlightDeleteBotIds.contains(id) {
+            for id in targetBotIds where inFlightDeleteTokensByBotId[id] == nil {
                 clearPendingBotCleanup(botId: id, for: serverURL)
             }
         }
@@ -1613,7 +1643,8 @@ final class AppSessionController {
         botMutationVersion += 1
         botDeletionVersion += 1
         botRefreshGeneration += 1
-        inFlightDeleteBotIds.removeAll()
+        inFlightDeleteTokensByBotId.removeAll()
+        deleteAttemptEndSeqByBotId.removeAll()
         hasRequestedPushPermissionThisSession = false
         me = nil
         cachedChatList = ChatList()

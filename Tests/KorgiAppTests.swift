@@ -801,7 +801,10 @@ struct KorgiAppTests {
         let session = AppMockURLProtocol.makeSession { request in
             if request.httpMethod == "POST", request.url?.path == "/api/v1/chats/chat-old/messages" {
                 postEntered.signal()
-                _ = releasePost.wait(timeout: .now() + 2.0)
+                if releasePost.wait(timeout: .now() + 2.0) == .timedOut {
+                    Issue.record("Timed out waiting to release old reply POST")
+                    throw URLError(.timedOut)
+                }
                 return (
                     HTTPURLResponse(
                         url: request.url!,
@@ -839,7 +842,8 @@ struct KorgiAppTests {
 
         vm.composerText = "Reply instead"
         await vm.sendCurrentMessage()
-        try await postEntered.wait()
+        try await postEntered.wait(timeout: .seconds(2))
+        let oldReplyTask = try #require(vm.activeStreamTaskForTesting)
 
         // User starts a new chat before the old POST returns an error
         vm.resetForNewChat()
@@ -847,7 +851,7 @@ struct KorgiAppTests {
         #expect(newChatId != "chat-old")
 
         releasePost.signal()
-        try? await Task.sleep(for: .milliseconds(50))
+        await oldReplyTask.value
 
         #expect(vm.chatId == newChatId)
         #expect(vm.pendingRequests.isEmpty)
@@ -1278,7 +1282,10 @@ struct KorgiAppTests {
                 let alreadyDeleted = hasDeleted.withLock { $0 }
                 if !alreadyDeleted {
                     refreshEntered.signal()
-                    _ = releaseRefresh.wait(timeout: .now() + 2.0)
+                    if releaseRefresh.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release stale GET /api/v1/chats")
+                        throw URLError(.timedOut)
+                    }
                     // Pre-deletion snapshot still includes botChat
                     let list = ChatList(today: [botChat, regularChat])
                     return (
@@ -1338,7 +1345,7 @@ struct KorgiAppTests {
         controller.cachedChatList = ChatList(today: [botChat, regularChat])
 
         let refreshTask = Task { await controller.refreshAuthenticatedSession(for: serverURL) }
-        try await refreshEntered.wait()
+        try await refreshEntered.wait(timeout: .seconds(2))
 
         try await controller.deleteBot(id: "bot-del")
         releaseRefresh.signal()
@@ -1694,7 +1701,8 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
 
     private static let sessionHeaderKey = "X-Korgi-AppMock-Session-ID"
     private static let handlersLock = OSAllocatedUnfairLock<[String: Handler]>(initialState: [:])
-    private let stoppedLock = OSAllocatedUnfairLock<Bool>(initialState: false)
+    private let deliveryQueue = DispatchQueue(label: "si.korgi.tests.app-mock-delivery")
+    private var isStopped = false
 
     static func makeSession(handler: @escaping Handler) -> URLSession {
         let id = UUID().uuidString
@@ -1722,26 +1730,37 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
             nil
         }
         guard let handler else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            deliveryQueue.async { [weak self] in
+                guard let self, !self.isStopped else { return }
+                self.client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            }
             return
         }
         let capturedRequest = request
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self, !self.stoppedLock.withLock({ $0 }) else { return }
+            guard let self else { return }
+            let alreadyStopped = self.deliveryQueue.sync { self.isStopped }
+            guard !alreadyStopped else { return }
             do {
                 let (response, data) = try handler(capturedRequest)
-                guard !self.stoppedLock.withLock({ $0 }) else { return }
-                self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-                self.client?.urlProtocol(self, didLoad: data)
-                self.client?.urlProtocolDidFinishLoading(self)
+                self.deliveryQueue.sync {
+                    guard !self.isStopped else { return }
+                    self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    self.client?.urlProtocol(self, didLoad: data)
+                    self.client?.urlProtocolDidFinishLoading(self)
+                }
             } catch {
-                guard !self.stoppedLock.withLock({ $0 }) else { return }
-                self.client?.urlProtocol(self, didFailWithError: error)
+                self.deliveryQueue.sync {
+                    guard !self.isStopped else { return }
+                    self.client?.urlProtocol(self, didFailWithError: error)
+                }
             }
         }
     }
 
     override func stopLoading() {
-        stoppedLock.withLock { $0 = true }
+        deliveryQueue.sync {
+            isStopped = true
+        }
     }
 }

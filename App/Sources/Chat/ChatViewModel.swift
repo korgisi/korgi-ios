@@ -148,6 +148,10 @@ final class ChatViewModel {
         }
     }
 
+    var activeStreamTaskForTesting: Task<Void, Never>? {
+        streamTask
+    }
+
     func waitForActiveStream() async {
         await streamTask?.value
     }
