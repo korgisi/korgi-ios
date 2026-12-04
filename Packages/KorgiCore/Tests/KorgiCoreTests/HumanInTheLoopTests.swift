@@ -7,7 +7,7 @@ struct HumanInTheLoopTests {
     // MARK: - Question Payload Parsing & Draft Semantics
 
     @Test("QuestionRequestPayload parses multi-question payloads with options, descriptions, and single/multi-select")
-    func parsesMultiQuestionPayload() {
+    func parsesMultiQuestionPayload() throws {
         let payload: [String: JSONValue] = [
             "questions": .array([
                 .object([
@@ -34,12 +34,12 @@ struct HumanInTheLoopTests {
 
         let parsed = QuestionRequestPayload.parse(from: payload)
         #expect(parsed.isMultiQuestion)
-        #expect(parsed.questions.count == 2)
+        try #require(parsed.questions.count == 2)
         #expect(parsed.questions[0].header == "Database")
         #expect(parsed.questions[0].question == "Which database should we use?")
         #expect(parsed.questions[0].multiple == false)
         #expect(parsed.questions[0].hasOptionDescriptions)
-        #expect(parsed.questions[0].options.count == 2)
+        try #require(parsed.questions[0].options.count == 2)
         #expect(parsed.questions[0].options[0].description == "Relational SQL database")
 
         #expect(parsed.questions[1].header == "Add-ons")
@@ -49,7 +49,7 @@ struct HumanInTheLoopTests {
     }
 
     @Test("QuestionRequestPayload falls back cleanly on single-question flat payloads")
-    func parsesFlatSingleQuestionFallback() {
+    func parsesFlatSingleQuestionFallback() throws {
         let payload: [String: JSONValue] = [
             "prompt": "Pick a deployment region",
             "options": .array([.string("eu-central"), .string("us-east")]),
@@ -57,13 +57,13 @@ struct HumanInTheLoopTests {
 
         let parsed = QuestionRequestPayload.parse(from: payload)
         #expect(!parsed.isMultiQuestion)
-        #expect(parsed.questions.count == 1)
+        try #require(parsed.questions.count == 1)
         #expect(parsed.questions[0].question == "Pick a deployment region")
         #expect(parsed.questions[0].options.map(\.label) == ["eu-central", "us-east"])
     }
 
     @Test("QuestionAnswerDraft enforces single-select exclusivity, multi-select + custom text, and full completion")
-    func questionAnswerDraftSemantics() {
+    func questionAnswerDraftSemantics() throws {
         let payload = QuestionRequestPayload(
             questions: [
                 QuestionPrompt(
@@ -95,12 +95,12 @@ struct HumanInTheLoopTests {
         // Typing custom text on single-select clears chip selection so multiplicity is preserved
         draft.setCustomText("DuckDB", forQuestionAt: 0)
         #expect(!draft.isOptionSelected("PostgreSQL", forQuestionAt: 0))
-        #expect(draft.resolvedAnswerMatrix()[0] == ["DuckDB"])
+        #expect(draft.resolvedAnswerMatrix().first == ["DuckDB"])
 
         // Selecting chip again clears custom text on single-select
         draft.toggleOption("PostgreSQL", forQuestionAt: 0)
-        #expect(draft.answers[0].customText.isEmpty)
-        #expect(draft.resolvedAnswerMatrix()[0] == ["PostgreSQL"])
+        #expect(draft.answers.first?.customText.isEmpty == true)
+        #expect(draft.resolvedAnswerMatrix().first == ["PostgreSQL"])
 
         // Multi-select combines chips + custom text without duplicates
         draft.toggleOption("Auth", forQuestionAt: 1)
@@ -118,7 +118,7 @@ struct HumanInTheLoopTests {
         )
 
         let summary = draft.summaryEntries()
-        #expect(summary.count == 2)
+        try #require(summary.count == 2)
         #expect(summary[0].question == "DB")
         #expect(summary[0].answer == "PostgreSQL")
         #expect(summary[1].answer == "Auth, Metrics, Tracing")
@@ -186,8 +186,8 @@ struct HumanInTheLoopTests {
         )
 
         #expect(state.runStatus == .waitingInput)
-        #expect(state.pendingQuestions.count == 1)
-        #expect(state.pendingPermissions.count == 1)
+        try #require(state.pendingQuestions.count == 1)
+        try #require(state.pendingPermissions.count == 1)
 
         let qReq = try #require(PendingRunRequest.fromStreamDataEvent(state.pendingQuestions[0], fallbackRunId: state.runId))
         #expect(qReq.id == "req-q1")
@@ -412,9 +412,11 @@ struct HumanInTheLoopTests {
         #expect(saved)
 
         let loaded = try #require(try await store.loadChatDetail(id: "chat-hitl", for: serverURL))
-        #expect(loaded.pendingRequests.count == 2)
+        try #require(loaded.pendingRequests.count == 2)
         #expect(loaded.pendingRequests[0].kind == .question)
-        #expect(QuestionRequestPayload.parse(from: loaded.pendingRequests[0].payload).questions[0].question == "Pick region")
+        let parsedFirstQuestion = QuestionRequestPayload.parse(from: loaded.pendingRequests[0].payload)
+        try #require(parsedFirstQuestion.questions.count == 1)
+        #expect(parsedFirstQuestion.questions[0].question == "Pick region")
         #expect(loaded.pendingRequests[1].kind == .permission)
         #expect(loaded.pendingRequests[1].payload["args"]?["title"]?.stringValue == "Fix bug")
         #expect(loaded.pendingRequests[1].payload["args"]?["signedUrl"] == nil)

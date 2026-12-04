@@ -153,6 +153,7 @@ final class ChatViewModel {
     private var pendingModelOverride: String?
     private var pendingBookmarkMessageIds: Set<String> = []
     private var bookmarkMutationVersion: Int = 0
+    private var requestMutationVersion: Int = 0
     private var streamAttachGeneration: Int = 0
     private var chatGeneration: Int = 0
 
@@ -262,6 +263,7 @@ final class ChatViewModel {
         attachmentError = nil
         pendingBookmarkMessageIds = []
         bookmarkMutationVersion += 1
+        requestMutationVersion += 1
         streamAttachGeneration += 1
         chatGeneration += 1
     }
@@ -284,6 +286,12 @@ final class ChatViewModel {
             isGoalBannerHighlighted = false
         }
         pendingScrollTarget = target
+        restartHighlightClearTimer()
+    }
+
+    func highlightPendingRequest(_ requestId: String) {
+        highlightedRequestId = requestId
+        isGoalBannerHighlighted = false
         restartHighlightClearTimer()
     }
 
@@ -726,15 +734,20 @@ final class ChatViewModel {
         )
         isStreaming = true
 
+        let initiatingChatId = chatId
+        let startChatGeneration = chatGeneration
         streamTask?.cancel()
         streamAttachGeneration += 1
         streamTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let connection = try await self.controller.streamClient.sendMessage(
-                    chatId: self.chatId,
+                    chatId: initiatingChatId,
                     request: request
                 )
+                guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
+                    return
+                }
                 self.isOffline = false
                 if let effectiveRunId = connection.metadata.effectiveRunId {
                     self.activeRunId = effectiveRunId
@@ -748,28 +761,34 @@ final class ChatViewModel {
                 }
                 await self.consumeStream(connection, wasNewChat: wasNewChat)
             } catch let error as KorgiAPIError {
+                guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
+                    return
+                }
                 if !pendingQuestionsToAnswer.isEmpty {
+                    self.requestMutationVersion += 1
                     self.pendingRequests = previousPendingRequests
                     self.locallyAnsweredRequests = previousLocallyAnswered
                     self.requestSubmissionStates = previousSubmissionStates
                     self.questionDrafts = previousQuestionDrafts
-                    self.controller.updateLocalChatWaitingState(chatId: self.chatId, waitingRunId: previousWaitingRunId)
+                    self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
                 }
                 self.handleStreamError(error, failedPrompt: text, failedFileParts: fileParts)
             } catch {
-                if !Task.isCancelled {
-                    if !pendingQuestionsToAnswer.isEmpty {
-                        self.pendingRequests = previousPendingRequests
-                        self.locallyAnsweredRequests = previousLocallyAnswered
-                        self.requestSubmissionStates = previousSubmissionStates
-                        self.questionDrafts = previousQuestionDrafts
-                        self.controller.updateLocalChatWaitingState(chatId: self.chatId, waitingRunId: previousWaitingRunId)
-                    }
-                    self.inlineError = error.localizedDescription
-                    self.lastFailedPrompt = text
-                    self.lastFailedFileParts = fileParts
-                    self.isStreaming = false
+                guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
+                    return
                 }
+                if !pendingQuestionsToAnswer.isEmpty {
+                    self.requestMutationVersion += 1
+                    self.pendingRequests = previousPendingRequests
+                    self.locallyAnsweredRequests = previousLocallyAnswered
+                    self.requestSubmissionStates = previousSubmissionStates
+                    self.questionDrafts = previousQuestionDrafts
+                    self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
+                }
+                self.inlineError = error.localizedDescription
+                self.lastFailedPrompt = text
+                self.lastFailedFileParts = fileParts
+                self.isStreaming = false
             }
         }
     }
@@ -806,10 +825,11 @@ final class ChatViewModel {
     // MARK: - Human in the Loop (Questions & Permissions)
 
     func questionDraft(for request: PendingRunRequest) -> QuestionAnswerDraft {
-        if let existing = questionDrafts[request.id] {
+        let parsedPayload = QuestionRequestPayload.parse(from: request.payload)
+        if let existing = questionDrafts[request.id], existing.payload == parsedPayload {
             return existing
         }
-        return QuestionAnswerDraft(payload: QuestionRequestPayload.parse(from: request.payload))
+        return QuestionAnswerDraft(payload: parsedPayload)
     }
 
     func updateQuestionDraft(_ draft: QuestionAnswerDraft, for requestId: String) {
@@ -884,34 +904,42 @@ final class ChatViewModel {
             isOffline = false
             markRequestLocallyAnswered(request, record: record)
 
-            let remainingPendingForRun = pendingRequests.filter {
-                $0.runId == resolvedRunId && $0.status == .pending && $0.id != request.id
-            }
             let serverWaitingOnMoreRequests = connection.metadata.activeRunId != nil
                 && connection.metadata.runId == nil
 
             if serverWaitingOnMoreRequests {
                 // Drain the finished sentinel frame without starting a streaming turn yet.
-                for try await _ in connection.chunks {}
+                // Handle body-stream failures separately from POST rejection so we never overwrite
+                // the already-accepted `.answered` record with `.failed`.
+                var bodyDrainFailed = false
+                do {
+                    for try await _ in connection.chunks {}
+                } catch {
+                    bodyDrainFailed = true
+                }
                 guard chatGeneration == startGeneration, chatId == targetChatId else { return }
 
-                if remainingPendingForRun.isEmpty {
+                // Recompute pending requests after drain and never restore a waiting badge if a
+                // sibling answer has already started streaming.
+                let currentRemainingPending = pendingRequests.filter {
+                    $0.runId == resolvedRunId && $0.status == .pending && $0.id != request.id
+                }
+                if isStreaming {
+                    return
+                }
+                if bodyDrainFailed || currentRemainingPending.isEmpty {
                     await fetchStoredChat(keepStreamingErrorOnFailure: false)
+                    guard chatGeneration == startGeneration, chatId == targetChatId else { return }
                     if !hasActivePendingRequests && !isStreaming {
                         await attachIfActiveRun(preferredRunId: resolvedRunId)
                     }
                 } else {
-                    controller.updateLocalChatWaitingState(chatId: chatId, waitingRunId: resolvedRunId)
+                    controller.updateLocalChatWaitingState(chatId: targetChatId, waitingRunId: resolvedRunId)
                 }
                 return
             }
 
-            if !remainingPendingForRun.isEmpty {
-                // Local state still expects another pending request, yet server returned a resuming stream.
-                // Follow the server stream and let post-stream refresh reconcile.
-            }
-
-            controller.updateLocalChatWaitingState(chatId: chatId, waitingRunId: nil)
+            controller.updateLocalChatWaitingState(chatId: targetChatId, waitingRunId: nil)
             let effectiveRunId = connection.metadata.effectiveRunId ?? resolvedRunId
             activeRunId = effectiveRunId
             streamingTurn = StreamingTurnState(
@@ -924,8 +952,14 @@ final class ChatViewModel {
 
             streamTask?.cancel()
             streamAttachGeneration += 1
+            let currentStreamGeneration = streamAttachGeneration
             streamTask = Task { @MainActor [weak self] in
                 guard let self else { return }
+                defer {
+                    if self.streamAttachGeneration == currentStreamGeneration {
+                        self.streamTask = nil
+                    }
+                }
                 let hadChunks = await self.consumeStreamCore(connection)
                 if Task.isCancelled { return }
 
@@ -934,10 +968,14 @@ final class ChatViewModel {
                     // GET /api/v1/chats/{id}/stream to receive the resumed run output.
                     do {
                         let attached = try await self.controller.streamClient.attachStream(
-                            chatId: self.chatId,
+                            chatId: targetChatId,
                             runId: effectiveRunId
                         )
-                        if !Task.isCancelled, attached.metadata.effectiveRunId != nil {
+                        if !Task.isCancelled,
+                           self.chatGeneration == startGeneration,
+                           self.chatId == targetChatId,
+                           attached.metadata.effectiveRunId != nil
+                        {
                             self.activeRunId = attached.metadata.effectiveRunId ?? effectiveRunId
                             _ = await self.consumeStreamCore(attached)
                         }
@@ -947,13 +985,17 @@ final class ChatViewModel {
                 }
 
                 if Task.isCancelled { return }
+                guard self.chatGeneration == startGeneration, self.chatId == targetChatId else { return }
                 self.isStreaming = false
-                self.streamTask = nil
-                self.locallyAnsweredRequests.removeAll { $0.runId == effectiveRunId }
+                if !self.pendingRequests.contains(where: { $0.runId == effectiveRunId && $0.status == .pending }) {
+                    self.locallyAnsweredRequests.removeAll { $0.runId == effectiveRunId }
+                }
                 if let errorText = self.streamingTurn?.errorMessage {
                     self.inlineError = errorText
                 }
                 await self.fetchStoredChat(keepStreamingErrorOnFailure: self.streamingTurn?.errorMessage != nil)
+                if Task.isCancelled { return }
+                guard self.chatGeneration == startGeneration, self.chatId == targetChatId else { return }
                 if let serverURL = self.controller.activeSession?.serverURL {
                     await self.controller.refreshAuthenticatedSession(for: serverURL)
                 }
@@ -981,6 +1023,7 @@ final class ChatViewModel {
     }
 
     private func markRequestLocallyAnswered(_ request: PendingRunRequest, record: AnsweredRequestRecord) {
+        requestMutationVersion += 1
         let answered = request.withStatus(.answered)
         requestSubmissionStates[request.id] = .answered(record)
         questionDrafts.removeValue(forKey: request.id)
@@ -996,11 +1039,18 @@ final class ChatViewModel {
     }
 
     private func reconcilePendingRequestStates(with serverRequests: [PendingRunRequest]) {
-        let activePendingIds = Set(serverRequests.filter { $0.status == .pending }.map(\.id))
-        let activeWaitingRunIds = Set(serverRequests.filter { $0.status == .pending }.map(\.runId))
+        let activePendingRequests = serverRequests.filter { $0.status == .pending }
+        let activePendingById = Dictionary(uniqueKeysWithValues: activePendingRequests.map { ($0.id, $0) })
+        let activePendingIds = Set(activePendingById.keys)
+        let activeWaitingRunIds = Set(activePendingRequests.map(\.runId))
 
-        // Preserve drafts only for requests that are still pending.
-        questionDrafts = questionDrafts.filter { activePendingIds.contains($0.key) }
+        // Preserve drafts only for requests that are still pending with an unchanged question layout.
+        questionDrafts = questionDrafts.filter { requestId, draft in
+            guard let active = activePendingById[requestId], active.kind == .question else {
+                return false
+            }
+            return draft.payload == QuestionRequestPayload.parse(from: active.payload)
+        }
 
         if !isStreaming {
             // Keep locally answered cards visible while sibling requests on the same run are still waiting;
@@ -1012,7 +1062,7 @@ final class ChatViewModel {
             requestSubmissionStates = requestSubmissionStates.filter { retainedIds.contains($0.key) }
         }
 
-        let nextWaitingRunId = serverRequests.first(where: { $0.status == .pending })?.runId
+        let nextWaitingRunId = activePendingRequests.first?.runId
         controller.updateLocalChatWaitingState(chatId: chatId, waitingRunId: nextWaitingRunId)
     }
 
@@ -1021,6 +1071,7 @@ final class ChatViewModel {
         guard !events.isEmpty else { return }
 
         var addedWaitingRunId: String?
+        var mutatedRequests = false
         for event in events {
             guard let request = PendingRunRequest.fromStreamDataEvent(
                 event,
@@ -1032,13 +1083,20 @@ final class ChatViewModel {
                 continue
             }
             if let existingIndex = pendingRequests.firstIndex(where: { $0.id == request.id }) {
-                if pendingRequests[existingIndex].status == .pending {
+                if pendingRequests[existingIndex].status == .pending,
+                   pendingRequests[existingIndex] != request
+                {
                     pendingRequests[existingIndex] = request
+                    mutatedRequests = true
                 }
             } else {
                 pendingRequests.append(request)
                 addedWaitingRunId = request.runId
+                mutatedRequests = true
             }
+        }
+        if mutatedRequests {
+            requestMutationVersion += 1
         }
 
         if let waitingId = addedWaitingRunId ?? (staging.runStatus == .waitingInput ? (staging.runId ?? activeRunId) : nil),
@@ -1174,14 +1232,21 @@ final class ChatViewModel {
     // MARK: - Stream Consumption (~30 fps Throttled Reducer)
 
     private func consumeStream(_ connection: RunStreamConnection, wasNewChat: Bool) async {
+        let startGeneration = streamAttachGeneration
+        defer {
+            if streamAttachGeneration == startGeneration {
+                streamTask = nil
+            }
+        }
         let receivedAnyChunk = await consumeStreamCore(connection)
         if Task.isCancelled { return }
 
         let streamErrorMessage = streamingTurn?.errorMessage
         let finishedRunId = streamingTurn?.runId ?? activeRunId
         isStreaming = false
-        streamTask = nil
-        if let finishedRunId {
+        if let finishedRunId,
+           !pendingRequests.contains(where: { $0.runId == finishedRunId && $0.status == .pending })
+        {
             locallyAnsweredRequests.removeAll { $0.runId == finishedRunId }
         }
 
@@ -1195,6 +1260,7 @@ final class ChatViewModel {
             await fetchStoredChat(keepStreamingErrorOnFailure: streamErrorMessage != nil)
         }
 
+        if Task.isCancelled { return }
         if wasNewChat {
             scheduleTitleRefresh()
         } else if let serverURL = controller.activeSession?.serverURL {
@@ -1308,11 +1374,13 @@ final class ChatViewModel {
     private func fetchStoredChat(keepStreamingErrorOnFailure: Bool) async {
         for attempt in 0..<2 {
             let requestedChatId = chatId
+            let startChatGeneration = chatGeneration
             let startBookmarkVersion = bookmarkMutationVersion
+            let startRequestVersion = requestMutationVersion
             let startStreamGeneration = streamAttachGeneration
             do {
                 let detail = try await controller.apiClient.getChat(id: requestedChatId)
-                guard chatId == requestedChatId else { return }
+                guard chatId == requestedChatId, chatGeneration == startChatGeneration else { return }
                 if bookmarkMutationVersion != startBookmarkVersion || !pendingBookmarkMessageIds.isEmpty {
                     // Discard stale fetch so an older snapshot cannot restore removed bookmarks
                     // or write stale bookmark state into offline cache.
@@ -1320,6 +1388,14 @@ final class ChatViewModel {
                         continue
                     }
                     return
+                }
+
+                let hasInFlightRequestSubmission = requestSubmissionStates.values.contains { $0.isSubmitting }
+                let requestSnapshotStale = requestMutationVersion != startRequestVersion || hasInFlightRequestSubmission
+                if requestSnapshotStale && attempt == 0 && !hasInFlightRequestSubmission {
+                    // A local answer or streamed request updated while this GET was in flight;
+                    // refetch so we reconcile against a post-mutation server snapshot.
+                    continue
                 }
 
                 isOffline = false
@@ -1333,8 +1409,10 @@ final class ChatViewModel {
                 storedMessages = detail.messages
                 queuedMessages = detail.queuedMessages
                 todos = detail.todos
-                pendingRequests = detail.pendingRequests
-                reconcilePendingRequestStates(with: detail.pendingRequests)
+                if !requestSnapshotStale {
+                    pendingRequests = detail.pendingRequests
+                    reconcilePendingRequestStates(with: detail.pendingRequests)
+                }
                 let canClearStreamingTurn = streamAttachGeneration == startStreamGeneration && !isStreaming
                 if canClearStreamingTurn {
                     if !keepStreamingErrorOnFailure {

@@ -70,7 +70,7 @@ struct ChatScreenView: View {
 
     var body: some View {
         Group {
-            if viewModel.hasMessages {
+            if viewModel.hasMessages || !viewModel.displayPendingRequests.isEmpty {
                 messagesScrollView
             } else {
                 emptyStateView
@@ -813,7 +813,7 @@ struct ChatScreenView: View {
             let visibleRequests = viewModel.displayPendingRequests
             if let requestId, visibleRequests.contains(where: { $0.id == requestId }) {
                 _ = viewModel.consumePendingScrollTarget()
-                viewModel.restartHighlightClearTimer()
+                viewModel.highlightPendingRequest(requestId)
                 initialScrolledChatId = viewModel.chatId
                 shouldAutoFollowStream = false
                 if reduceMotion {
@@ -923,7 +923,7 @@ struct ChatScreenView: View {
                     }
                 }
             )
-        case .question, .unknown:
+        case .question:
             let payload = QuestionRequestPayload.parse(from: request.payload)
             let draftBinding = Binding<QuestionAnswerDraft>(
                 get: { viewModel.questionDraft(for: request) },
@@ -945,7 +945,46 @@ struct ChatScreenView: View {
                     }
                 }
             )
+        case .unknown:
+            readOnlyUnknownRequestCard(request, isHighlighted: isHighlighted)
         }
+    }
+
+    private func readOnlyUnknownRequestCard(_ request: PendingRunRequest, isHighlighted: Bool) -> some View {
+        let promptText = request.payload["prompt"]?.stringValue
+            ?? request.payload["title"]?.stringValue
+            ?? request.payload["question"]?.stringValue
+            ?? request.payload["reason"]?.stringValue
+            ?? NSLocalizedString("chat.waiting_input", comment: "")
+
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "hand.raised.fill")
+                .foregroundStyle(.orange)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(NSLocalizedString("chat.waiting_input", comment: ""))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text(promptText)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(KorgiTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .background(
+            isHighlighted ? Color.orange.opacity(0.18) : KorgiTheme.surface,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(
+                    isHighlighted ? Color.orange.opacity(0.85) : KorgiTheme.border.opacity(0.85),
+                    lineWidth: isHighlighted ? 1.75 : 0.9
+                )
+        )
+        .animation(.easeInOut(duration: 0.25), value: isHighlighted)
     }
 
     private var waitingInputBanner: some View {

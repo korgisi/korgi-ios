@@ -364,7 +364,9 @@ struct KorgiAppTests {
             createdAt: now.addingTimeInterval(1)
         )
 
-        let attachCalled = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let attachRunIdQuery = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let chatGetEntered = AsyncTestSignal()
+        let releaseChatGet = DispatchSemaphore(value: 0)
         let session = AppMockURLProtocol.makeSession { request in
             let path = request.url?.path ?? ""
             if request.httpMethod == "POST", path == "/api/v1/runs/run-two/answers" {
@@ -395,11 +397,15 @@ struct KorgiAppTests {
                 )
             }
             if request.httpMethod == "GET", path == "/api/v1/chats/chat-two/stream" {
-                attachCalled.withLock { $0 = true }
+                let queryRunId = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?
+                    .queryItems?
+                    .first(where: { $0.name == "runId" })?
+                    .value
+                attachRunIdQuery.withLock { $0 = queryRunId }
                 let sse = """
                 data: {"type":"text-start","id":"t1"}
 
-                data: {"type":"text-delta","id":"t1","delta":"Both answers received."}
+                data: {"type":"text-delta","id":"t1","delta":"Streamed exclusively from attached fallback."}
 
                 data: {"type":"text-end","id":"t1"}
 
@@ -421,6 +427,8 @@ struct KorgiAppTests {
                 )
             }
             if request.httpMethod == "GET", path == "/api/v1/chats/chat-two" {
+                chatGetEntered.signal()
+                _ = releaseChatGet.wait(timeout: .now() + 2.0)
                 let completedDetail = ChatDetail(
                     id: "chat-two",
                     title: "Two Questions",
@@ -449,7 +457,10 @@ struct KorgiAppTests {
         }
 
         let (controller, cleanup) = try Self.makeMockController(urlSession: session)
-        defer { cleanup() }
+        defer {
+            releaseChatGet.signal()
+            cleanup()
+        }
 
         let initialDetail = ChatDetail(
             id: "chat-two",
@@ -480,9 +491,14 @@ struct KorgiAppTests {
         viewModel.updateQuestionDraft(draftB, for: reqB.id)
 
         await viewModel.submitQuestionAnswer(for: reqB)
+        // Wait until the attached SSE stream has finished and GET /chats/chat-two is paused before settling
+        await chatGetEntered.wait()
+        #expect(attachRunIdQuery.withLock { $0 } == "run-two")
+        #expect(viewModel.streamingTurn?.combinedText == "Streamed exclusively from attached fallback.")
+        releaseChatGet.signal()
+
         await viewModel.waitForActiveStream()
 
-        #expect(attachCalled.withLock { $0 } == true)
         #expect(viewModel.pendingRequests.isEmpty)
         #expect(viewModel.storedMessages.last?.parts.first == .text(.init(text: "Both answers received.")))
     }
@@ -737,6 +753,98 @@ struct KorgiAppTests {
         #expect(vm.displayPendingRequests.map(\.id) == ["req-push-42"])
         #expect(vm.highlightedRequestId == "req-push-42")
         #expect(vm.pendingScrollTarget == .pendingRequest(requestId: "req-push-42"))
+
+        // Changing a pending request's question layout invalidates any stale cached draft for that ID
+        var savedDraft = vm.questionDraft(for: pending)
+        savedDraft.setCustomText("Yes", forQuestionAt: 0)
+        vm.updateQuestionDraft(savedDraft, for: pending.id)
+        #expect(vm.questionDraft(for: pending).answers.first?.customText == "Yes")
+
+        let revisedPending = PendingRunRequest(
+            id: pending.id,
+            runId: pending.runId,
+            kind: .question,
+            status: .pending,
+            toolCallId: pending.toolCallId,
+            toolName: pending.toolName,
+            payload: ["questions": .array([.object(["question": "Pick target environment?"])])],
+            createdAt: now
+        )
+        #expect(vm.questionDraft(for: revisedPending).answers.first?.customText.isEmpty == true)
+    }
+
+    @Test("Resetting to a new chat while a waiting-chat reply POST fails does not restore old requests or waiting badge")
+    @MainActor
+    func resetPreventsStaleReplyRollback() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_375_000)
+        let pending = PendingRunRequest(
+            id: "req-old",
+            runId: "run-old",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-old",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Continue?"])])],
+            createdAt: now
+        )
+        let postEntered = AsyncTestSignal()
+        let releasePost = DispatchSemaphore(value: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            if request.httpMethod == "POST", request.url?.path == "/api/v1/chats/chat-old/messages" {
+                postEntered.signal()
+                _ = releasePost.wait(timeout: .now() + 2.0)
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 500,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(#"{"error":{"code":"internal_error","message":"Boom"}}"#.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer {
+            releasePost.signal()
+            cleanup()
+        }
+
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-old",
+                title: "Old Chat",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [pending]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        vm.composerText = "Reply instead"
+        await vm.sendCurrentMessage()
+        await postEntered.wait()
+
+        // User starts a new chat before the old POST returns an error
+        vm.resetForNewChat()
+        let newChatId = vm.chatId
+        #expect(newChatId != "chat-old")
+
+        releasePost.signal()
+        try? await Task.sleep(for: .milliseconds(50))
+
+        #expect(vm.chatId == newChatId)
+        #expect(vm.pendingRequests.isEmpty)
+        #expect(vm.displayPendingRequests.isEmpty)
+        #expect(controller.liveRunStatusByChatId[newChatId] == nil)
     }
 
     // MARK: - App Test Helpers
@@ -765,7 +873,7 @@ struct KorgiAppTests {
         )
         return (controller, {
             controller.stopRealtimeEvents()
-            urlSession.invalidateAndCancel()
+            urlSession.finishTasksAndInvalidate()
             AppMockURLProtocol.removeHandler(for: urlSession)
             defaults.removePersistentDomain(forName: suiteName)
         })
@@ -815,6 +923,42 @@ struct KorgiAppTests {
             }
         }
         return data
+    }
+}
+
+private final class AsyncTestSignal: Sendable {
+    private struct State {
+        var signaled = false
+        var waiters: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func signal() {
+        let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.signaled = true
+            let pending = state.waiters
+            state.waiters.removeAll()
+            return pending
+        }
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let alreadySignaled = state.withLock { state -> Bool in
+                if state.signaled {
+                    return true
+                }
+                state.waiters.append(continuation)
+                return false
+            }
+            if alreadySignaled {
+                continuation.resume()
+            }
+        }
     }
 }
 

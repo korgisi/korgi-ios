@@ -868,7 +868,7 @@ struct WrapFlowLayout: Layout {
         for subview in subviews {
             let maxItemWidth = bounds.width
             let size = subview.sizeThatFits(ProposedViewSize(width: maxItemWidth, height: nil))
-            if currentX > bounds.minX && currentX + size.width > bounds.maxX + 0.5 {
+            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
                 currentX = bounds.minX
                 currentY += lineHeight + verticalSpacing
                 lineHeight = 0
