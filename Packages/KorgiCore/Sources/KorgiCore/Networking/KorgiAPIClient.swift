@@ -141,6 +141,66 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
         }
     }
 
+    public func getBot(id: String) async throws(KorgiAPIError) -> BotSummary {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/bots/\(escapePath(id))"))
+    }
+
+    public func createBot(_ request: CreateBotRequest) async throws(KorgiAPIError) -> BotSummary {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/bots"),
+            body: request
+        )
+    }
+
+    public func updateBot(id: String, _ request: UpdateBotRequest) async throws(KorgiAPIError) -> BotSummary {
+        try await http.send(
+            APIEndpoint(method: .patch, path: "/api/v1/bots/\(escapePath(id))"),
+            body: request
+        )
+    }
+
+    public func deleteBot(id: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(APIEndpoint(method: .delete, path: "/api/v1/bots/\(escapePath(id))"))
+    }
+
+    public func listBotMemories(botId: String) async throws(KorgiAPIError) -> [MemoryItem] {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/bots/\(escapePath(botId))/memory"))
+    }
+
+    public func createBotMemory(botId: String, content: String) async throws(KorgiAPIError) -> MemoryItem {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/bots/\(escapePath(botId))/memory"),
+            body: CreateMemoryRequest(content: content)
+        )
+    }
+
+    public func updateBotMemory(
+        botId: String,
+        memoryId: String,
+        content: String
+    ) async throws(KorgiAPIError) -> MemoryItem {
+        try await http.send(
+            APIEndpoint(
+                method: .patch,
+                path: "/api/v1/bots/\(escapePath(botId))/memory/\(escapePath(memoryId))"
+            ),
+            body: UpdateMemoryRequest(content: content)
+        )
+    }
+
+    public func deleteBotMemory(botId: String, memoryId: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(
+            APIEndpoint(
+                method: .delete,
+                path: "/api/v1/bots/\(escapePath(botId))/memory/\(escapePath(memoryId))"
+            )
+        )
+    }
+
+    public func clearBotMemories(botId: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(APIEndpoint(method: .delete, path: "/api/v1/bots/\(escapePath(botId))/memory"))
+    }
+
     // MARK: - Models, Usage, Files, Bookmarks, Notifications, Devices
 
     public func listModels() async throws(KorgiAPIError) -> ModelList {

@@ -10,6 +10,8 @@ struct SettingsSheetView: View {
     @Bindable var controller: AppSessionController
     let session: ActiveServerSession
     let onOpenNotifications: () -> Void
+    var onStartNewChat: (BotSummary?) -> Void = { _ in }
+    var onSelectChat: (ChatListItem) -> Void = { _ in }
 
     private enum Destination: Hashable {
         case changePassword
@@ -144,7 +146,17 @@ struct SettingsSheetView: View {
                 case .goalLimits:
                     GoalLimitsSettingsView(controller: controller)
                 case .bots:
-                    BotsSettingsEntryView(controller: controller)
+                    BotsSettingsEntryView(
+                        controller: controller,
+                        onStartNewChat: { bot in
+                            dismiss()
+                            onStartNewChat(bot)
+                        },
+                        onSelectChat: { chat in
+                            dismiss()
+                            onSelectChat(chat)
+                        }
+                    )
                 case .persona:
                     PersonaSettingsView(controller: controller)
                 case .memories:

@@ -1,5 +1,24 @@
 import Foundation
 
+/// Validation limits mirroring the Korgi server's `/api/v1/bots` OpenAPI schema.
+public enum BotLimits {
+    public static let minNameChars: Int = 1
+    public static let maxNameChars: Int = 80
+    public static let maxDescriptionChars: Int = 500
+    public static let maxAvatarChars: Int = 64
+    public static let maxPersonaChars: Int = UserSettingsLimits.maxPersonaChars
+}
+
+/// Curated emoji presets for the Korgi bot avatar picker.
+public enum BotAvatarPresets {
+    public static let emojis: [String] = [
+        "🤖", "🐶", "🦊", "🦉", "🧠", "💻",
+        "🔬", "✍️", "🎨", "📊", "🛠️", "🧭",
+        "📚", "⚡", "🌱", "🎯", "🧪", "💼",
+        "🎵", "🍳", "🚀", "🛡️", "🌐", "💡",
+    ]
+}
+
 /// User-created Korgi bot returned by `/api/v1/bots`.
 public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let id: String
@@ -54,5 +73,252 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
             createdAt: createdAt,
             updatedAt: updatedAt
         )
+    }
+}
+
+/// Request body for `POST /api/v1/bots`.
+public struct CreateBotRequest: Equatable, Hashable, Sendable, Codable {
+    public let name: String
+    public let description: String?
+    public let avatar: String?
+    public let persona: String?
+    public let defaultModelId: String?
+
+    public init(
+        name: String,
+        description: String? = nil,
+        avatar: String? = nil,
+        persona: String? = nil,
+        defaultModelId: String? = nil
+    ) {
+        self.name = name
+        self.description = description
+        self.avatar = avatar
+        self.persona = persona
+        self.defaultModelId = defaultModelId
+    }
+}
+
+/// Request body for `PATCH /api/v1/bots/{id}`.
+/// Uses `PatchValue` so unchanged fields are omitted while cleared optional fields
+/// explicitly serialize `null` (for example resetting `defaultModelId` to server default).
+public struct UpdateBotRequest: Equatable, Hashable, Sendable, Encodable {
+    public let name: PatchValue<String>
+    public let description: PatchValue<String>
+    public let avatar: PatchValue<String>
+    public let persona: PatchValue<String>
+    public let defaultModelId: PatchValue<String>
+
+    public init(
+        name: PatchValue<String> = .unchanged,
+        description: PatchValue<String> = .unchanged,
+        avatar: PatchValue<String> = .unchanged,
+        persona: PatchValue<String> = .unchanged,
+        defaultModelId: PatchValue<String> = .unchanged
+    ) {
+        self.name = name
+        self.description = description
+        self.avatar = avatar
+        self.persona = persona
+        self.defaultModelId = defaultModelId
+    }
+
+    public var isEmpty: Bool {
+        name == .unchanged
+            && description == .unchanged
+            && avatar == .unchanged
+            && persona == .unchanged
+            && defaultModelId == .unchanged
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name
+        case description
+        case avatar
+        case persona
+        case defaultModelId
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+
+        func encodePatch(_ patch: PatchValue<String>, forKey key: CodingKeys) throws {
+            switch patch {
+            case .unchanged:
+                break
+            case .resetToDefault:
+                try container.encodeNil(forKey: key)
+            case .set(let value):
+                try container.encode(value, forKey: key)
+            }
+        }
+
+        try encodePatch(name, forKey: .name)
+        try encodePatch(description, forKey: .description)
+        try encodePatch(avatar, forKey: .avatar)
+        try encodePatch(persona, forKey: .persona)
+        try encodePatch(defaultModelId, forKey: .defaultModelId)
+    }
+}
+
+/// Client-side validation errors for creating or editing a Korgi bot.
+public enum BotDraftValidationError: Equatable, Hashable, Sendable {
+    case emptyName
+    case nameTooLong(max: Int)
+    case duplicateName(existingName: String)
+    case descriptionTooLong(max: Int)
+    case avatarTooLong(max: Int)
+    case personaTooLong(max: Int)
+}
+
+/// Editable form model for creating or updating a Korgi bot.
+public struct BotDraft: Equatable, Hashable, Sendable {
+    public var name: String
+    public var description: String
+    public var avatar: String
+    public var persona: String
+    public var defaultModelId: String?
+
+    public init(
+        name: String = "",
+        description: String = "",
+        avatar: String = "",
+        persona: String = "",
+        defaultModelId: String? = nil
+    ) {
+        self.name = name
+        self.description = description
+        self.avatar = avatar
+        self.persona = persona
+        self.defaultModelId = defaultModelId
+    }
+
+    public init(bot: BotSummary) {
+        self.name = bot.name
+        self.description = bot.description ?? ""
+        self.avatar = bot.avatar ?? ""
+        self.persona = bot.persona ?? ""
+        self.defaultModelId = bot.defaultModelId
+    }
+
+    public var trimmedName: String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var normalizedDescription: String? {
+        let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    public var normalizedAvatar: String? {
+        let trimmed = avatar.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    public var normalizedPersona: String? {
+        let trimmed = persona.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : persona
+    }
+
+    public var normalizedDefaultModelId: String? {
+        let trimmed = defaultModelId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Returns the colliding bot's display name if `name` duplicates another bot case-insensitively.
+    public func conflictingBotName(
+        in existingBots: [BotSummary],
+        editingBotId: String? = nil
+    ) -> String? {
+        let candidate = trimmedName.lowercased()
+        guard !candidate.isEmpty else { return nil }
+        return existingBots.first(where: { bot in
+            bot.id != editingBotId
+                && bot.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == candidate
+        })?.name
+    }
+
+    public func validate(
+        existingBots: [BotSummary],
+        editingBotId: String? = nil
+    ) -> [BotDraftValidationError] {
+        var errors: [BotDraftValidationError] = []
+
+        if trimmedName.isEmpty {
+            errors.append(.emptyName)
+        } else if trimmedName.count > BotLimits.maxNameChars {
+            errors.append(.nameTooLong(max: BotLimits.maxNameChars))
+        } else if let duplicate = conflictingBotName(in: existingBots, editingBotId: editingBotId) {
+            errors.append(.duplicateName(existingName: duplicate))
+        }
+
+        if let normalizedDescription, normalizedDescription.count > BotLimits.maxDescriptionChars {
+            errors.append(.descriptionTooLong(max: BotLimits.maxDescriptionChars))
+        }
+
+        if let normalizedAvatar, normalizedAvatar.count > BotLimits.maxAvatarChars {
+            errors.append(.avatarTooLong(max: BotLimits.maxAvatarChars))
+        }
+
+        if persona.count > BotLimits.maxPersonaChars {
+            errors.append(.personaTooLong(max: BotLimits.maxPersonaChars))
+        }
+
+        return errors
+    }
+
+    public func toCreateRequest() -> CreateBotRequest {
+        CreateBotRequest(
+            name: trimmedName,
+            description: normalizedDescription,
+            avatar: normalizedAvatar,
+            persona: normalizedPersona,
+            defaultModelId: normalizedDefaultModelId
+        )
+    }
+
+    public func toUpdateRequest(from original: BotSummary) -> UpdateBotRequest {
+        let originalName = original.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let namePatch: PatchValue<String> = trimmedName == originalName ? .unchanged : .set(trimmedName)
+
+        let originalDesc = original.description?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveOriginalDesc = (originalDesc?.isEmpty == false) ? originalDesc : nil
+        let descPatch = Self.optionalPatch(from: effectiveOriginalDesc, to: normalizedDescription)
+
+        let originalAvatar = original.avatar?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveOriginalAvatar = (originalAvatar?.isEmpty == false) ? originalAvatar : nil
+        let avatarPatch = Self.optionalPatch(from: effectiveOriginalAvatar, to: normalizedAvatar)
+
+        let originalPersona: String? = {
+            guard let raw = original.persona,
+                  !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else {
+                return nil
+            }
+            return raw
+        }()
+        let personaPatch = Self.optionalPatch(from: originalPersona, to: normalizedPersona)
+
+        let originalModel = original.defaultModelId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveOriginalModel = (originalModel?.isEmpty == false) ? originalModel : nil
+        let modelPatch = Self.optionalPatch(from: effectiveOriginalModel, to: normalizedDefaultModelId)
+
+        return UpdateBotRequest(
+            name: namePatch,
+            description: descPatch,
+            avatar: avatarPatch,
+            persona: personaPatch,
+            defaultModelId: modelPatch
+        )
+    }
+
+    private static func optionalPatch(from original: String?, to next: String?) -> PatchValue<String> {
+        if original == next {
+            return .unchanged
+        }
+        if let next {
+            return .set(next)
+        }
+        return .resetToDefault
     }
 }

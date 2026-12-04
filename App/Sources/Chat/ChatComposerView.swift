@@ -4,6 +4,7 @@ import SwiftUI
 struct ChatComposerView: View {
     @Bindable var viewModel: ChatViewModel
     let availableModels: ModelList?
+    var focusRequestToken: Int = 0
     let onPickPhotoLibrary: () -> Void
     let onPickCamera: () -> Void
     let onPickFiles: () -> Void
@@ -226,6 +227,11 @@ struct ChatComposerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 6)
         .padding(.bottom, 10)
+        .onChange(of: focusRequestToken) { _, newValue in
+            if newValue > 0 && !viewModel.isOffline {
+                isComposerFocused = true
+            }
+        }
     }
 
     private func sendButtonIcon(disabled: Bool) -> some View {

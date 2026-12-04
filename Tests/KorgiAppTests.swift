@@ -52,6 +52,14 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "chat.hitl.permission.deny", value: nil, table: nil) == "Отклонить")
         #expect(enBundle.localizedString(forKey: "chat.composer.placeholder_waiting_input", value: nil, table: nil) == "Reply in chat instead…")
         #expect(ruBundle.localizedString(forKey: "chat.composer.placeholder_waiting_input", value: nil, table: nil) == "Ответить сообщением в чат…")
+        #expect(enBundle.localizedString(forKey: "bots.title", value: nil, table: nil) == "Korgi Bots")
+        #expect(ruBundle.localizedString(forKey: "bots.title", value: nil, table: nil) == "Боты Korgi")
+        #expect(enBundle.localizedString(forKey: "bots.model.server_default", value: nil, table: nil) == "Server default")
+        #expect(ruBundle.localizedString(forKey: "bots.model.server_default", value: nil, table: nil) == "По умолчанию сервера")
+        #expect(enBundle.localizedString(forKey: "bots.editor.create_title", value: nil, table: nil) == "Create Korgi Bot")
+        #expect(ruBundle.localizedString(forKey: "bots.editor.create_title", value: nil, table: nil) == "Создать бота Korgi")
+        #expect(enBundle.localizedString(forKey: "bots.action.manage_memory", value: nil, table: nil) == "Manage memory")
+        #expect(ruBundle.localizedString(forKey: "bots.action.manage_memory", value: nil, table: nil) == "Память бота")
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
@@ -845,6 +853,221 @@ struct KorgiAppTests {
         #expect(vm.pendingRequests.isEmpty)
         #expect(vm.displayPendingRequests.isEmpty)
         #expect(controller.liveRunStatusByChatId[newChatId] == nil)
+    }
+
+    // MARK: - Bots Lifecycle & Model Resolution Tests
+
+    @Test("AppSessionController creates, updates, deletes bots, persists cache, resets filter, and syncs ChatViewModel")
+    @MainActor
+    func controllerBotCrudAndChatSync() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_376_000)
+        let botsStore = OSAllocatedUnfairLock<[BotSummary]>(initialState: [])
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/bots" {
+                let req = try KorgiCoding.makeDecoder().decode(
+                    CreateBotRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                let duplicate = botsStore.withLock { list in
+                    list.contains { $0.name.lowercased() == req.name.lowercased() }
+                }
+                if duplicate {
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        Data(#"{"error":{"code":"conflict","message":"Duplicate bot name"}}"#.utf8)
+                    )
+                }
+                let created = BotSummary(
+                    id: "bot-\(botsStore.withLock { $0.count + 1 })",
+                    name: req.name,
+                    description: req.description,
+                    avatar: req.avatar,
+                    persona: req.persona,
+                    defaultModelId: req.defaultModelId,
+                    createdAt: now,
+                    updatedAt: now
+                )
+                botsStore.withLock { $0.append(created) }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(created)
+                )
+            }
+
+            if method == "PATCH", path == "/api/v1/bots/bot-1" {
+                let updated = BotSummary(
+                    id: "bot-1",
+                    name: "Swift Coder",
+                    description: "iOS specialist",
+                    avatar: "🦅",
+                    persona: "Write Swift 6.",
+                    defaultModelId: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(30)
+                )
+                botsStore.withLock { list in
+                    if let idx = list.firstIndex(where: { $0.id == "bot-1" }) {
+                        list[idx] = updated
+                    }
+                }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(updated)
+                )
+            }
+
+            if method == "DELETE", path == "/api/v1/bots/bot-1" {
+                botsStore.withLock { $0.removeAll { $0.id == "bot-1" } }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"ok":true}"#.utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/bots" {
+                let snapshot = botsStore.withLock { $0 }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(snapshot)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let serverURL = try #require(controller.activeSession?.serverURL)
+        #expect(controller.cachedBots.isEmpty)
+
+        // Create bot 1
+        let coder = try await controller.createBot(
+            CreateBotRequest(
+                name: "Coder",
+                description: "Swift expert",
+                avatar: "💻",
+                persona: "Be concise.",
+                defaultModelId: "anthropic/claude-sonnet-4"
+            )
+        )
+        #expect(controller.cachedBots.map(\.id) == ["bot-1"])
+        #expect(try await controller.offlineCache.loadBots(for: serverURL).map(\.name) == ["Coder"])
+
+        // Duplicate name rejected with 409 conflict
+        do {
+            _ = try await controller.createBot(CreateBotRequest(name: "coder"))
+            Issue.record("Expected 409 conflict on duplicate bot name")
+        } catch let error {
+            #expect(error.errorCode == .conflict)
+        }
+
+        // Start a bot chat & verify ChatViewModel syncs bot edits and resets on bot deletion
+        let chatVM = ChatViewModel(controller: controller, bot: coder)
+        defer { chatVM.resetForNewChat() }
+        #expect(chatVM.activeBot?.defaultModelId == "anthropic/claude-sonnet-4")
+
+        await controller.setBotFilter(.bot(id: coder.id))
+        #expect(controller.activeBotFilter == .bot(id: "bot-1"))
+
+        let edited = try await controller.updateBot(
+            id: coder.id,
+            UpdateBotRequest(name: .set("Swift Coder"), defaultModelId: .resetToDefault)
+        )
+        #expect(edited.name == "Swift Coder")
+        #expect(edited.defaultModelId == nil)
+
+        chatVM.syncActiveBot(from: controller.cachedBots)
+        #expect(chatVM.activeBot?.name == "Swift Coder")
+        #expect(chatVM.activeBot?.defaultModelId == nil)
+
+        // Deleting the bot removes it from cache, resets activeBotFilter to .all, and resets ChatViewModel
+        try await controller.deleteBot(id: coder.id)
+        #expect(controller.cachedBots.isEmpty)
+        #expect(controller.activeBotFilter == .all)
+        #expect(try await controller.offlineCache.loadBots(for: serverURL).isEmpty)
+
+        chatVM.syncActiveBot(from: controller.cachedBots)
+        #expect(chatVM.activeBot == nil)
+    }
+
+    @Test("Bot chats omit modelId unless explicitly overridden so server resolves bot defaultModelId dynamically")
+    @MainActor
+    func botChatOmitsModelIdUnlessOverridden() async throws {
+        let capturedRequests = OSAllocatedUnfairLock<[SendMessageRequest]>(initialState: [])
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path.hasSuffix("/messages") {
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    SendMessageRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                capturedRequests.withLock { $0.append(decoded) }
+                let sse = """
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"Hi"}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-1"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        controller.models = ModelList(defaultModel: "openai/gpt-4o", models: [])
+        controller.setPreferredDefaultModel("google/gemini-2.5-pro")
+
+        let bot = BotSummary(
+            id: "bot-42",
+            name: "Analyst",
+            defaultModelId: "anthropic/claude-sonnet-4"
+        )
+        let botVM = ChatViewModel(controller: controller, bot: bot)
+        defer { botVM.resetForNewChat() }
+
+        // Effective display model uses bot's defaultModelId, NOT regular-chat local override
+        #expect(botVM.effectiveModelId == "anthropic/claude-sonnet-4")
+
+        await botVM.sendPrompt("Analyze Q4")
+        await botVM.waitForActiveStream()
+
+        // Non-overridden bot chat sends modelId = nil and botId = "bot-42"
+        let firstSent = try #require(capturedRequests.withLock { $0.first })
+        #expect(firstSent.botId == "bot-42")
+        #expect(firstSent.modelId == nil)
+
+        // Regular chat sends preferredDefaultModelId and botId = nil
+        let regularVM = ChatViewModel(controller: controller, bot: nil)
+        defer { regularVM.resetForNewChat() }
+        #expect(regularVM.effectiveModelId == "google/gemini-2.5-pro")
+        await regularVM.sendPrompt("Hello")
+        await regularVM.waitForActiveStream()
+
+        let secondSent = try #require(capturedRequests.withLock { $0.last })
+        #expect(secondSent.botId == nil)
+        #expect(secondSent.modelId == "google/gemini-2.5-pro")
     }
 
     // MARK: - App Test Helpers

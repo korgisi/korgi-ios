@@ -1,10 +1,37 @@
 import KorgiCore
 import SwiftUI
+import UIKit
 
-/// Regular-chat memories manager (`GET / POST / PATCH / DELETE /api/v1/memory`).
+/// Scope for `MemoriesSettingsView`: regular-chat memory (`/api/v1/memory`)
+/// or an individual bot's isolated memory (`/api/v1/bots/{id}/memory`).
+enum MemoryScope: Equatable, Hashable {
+    case regular
+    case bot(BotSummary)
+
+    var bot: BotSummary? {
+        switch self {
+        case .regular: nil
+        case .bot(let bot): bot
+        }
+    }
+
+    var identityKey: String {
+        switch self {
+        case .regular: "regular"
+        case .bot(let bot): "bot:\(bot.id)"
+        }
+    }
+}
+
+/// Persistent memories manager for either regular chats (`/api/v1/memory`)
+/// or a specific Korgi bot (`/api/v1/bots/{id}/memory`), with swipe-to-delete,
+/// tap-to-edit, manual add, search, and Clear All confirmation.
 struct MemoriesSettingsView: View {
     @Bindable var controller: AppSessionController
+    let scope: MemoryScope
 
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var memories: [MemoryItem] = []
     @State private var searchQuery: String = ""
     @State private var isLoading: Bool = false
@@ -14,6 +41,11 @@ struct MemoriesSettingsView: View {
     @State private var memoryToDelete: MemoryItem?
     @State private var showClearAllConfirm: Bool = false
     @State private var mutationVersion: Int = 0
+
+    init(controller: AppSessionController, scope: MemoryScope = .regular) {
+        self.controller = controller
+        self.scope = scope
+    }
 
     private enum MemoryEditorState: Identifiable {
         case create
@@ -25,6 +57,39 @@ struct MemoriesSettingsView: View {
             case .edit(let item): "edit-\(item.id)"
             }
         }
+    }
+
+    private var resolvedBot: BotSummary? {
+        guard let bot = scope.bot else { return nil }
+        return controller.cachedBots.first(where: { $0.id == bot.id }) ?? bot
+    }
+
+    private var navigationTitleText: String {
+        if let bot = resolvedBot {
+            return String(format: NSLocalizedString("bots.memory.nav_title", comment: ""), bot.name)
+        }
+        return NSLocalizedString("settings.row.memories", comment: "")
+    }
+
+    private var footerText: String {
+        if let bot = resolvedBot {
+            return String(format: NSLocalizedString("bots.memory.footer", comment: ""), bot.name)
+        }
+        return NSLocalizedString("settings.memories.footer", comment: "")
+    }
+
+    private var emptySubtitleText: String {
+        if let bot = resolvedBot {
+            return String(format: NSLocalizedString("bots.memory.empty.subtitle", comment: ""), bot.name)
+        }
+        return NSLocalizedString("settings.memories.empty.subtitle", comment: "")
+    }
+
+    private var clearAllConfirmMessage: String {
+        if let bot = resolvedBot {
+            return String(format: NSLocalizedString("bots.memory.clear_all_message", comment: ""), bot.name)
+        }
+        return NSLocalizedString("settings.memories.clear_all_message", comment: "")
     }
 
     private var filteredMemories: [MemoryItem] {
@@ -46,57 +111,133 @@ struct MemoriesSettingsView: View {
                     .padding(.bottom, 6)
             }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let errorMessage {
-                        SettingsStatusBanner(message: errorMessage, tone: .error)
-                    }
-
-                    summaryHeader
-
-                    if isLoading && !hasLoaded {
+            if isLoading && !hasLoaded {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let bot = resolvedBot {
+                            botScopeBanner(bot)
+                        }
                         ProgressView()
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 44)
-                    } else if filteredMemories.isEmpty {
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                }
+            } else if filteredMemories.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let errorMessage {
+                            SettingsStatusBanner(message: errorMessage, tone: .error)
+                        }
+                        if let bot = resolvedBot {
+                            botScopeBanner(bot)
+                        }
+                        summaryHeader
                         emptyStateCard
-                    } else {
-                        SettingsSectionCard(
-                            footer: NSLocalizedString("settings.memories.footer", comment: "")
-                        ) {
-                            ForEach(Array(filteredMemories.enumerated()), id: \.element.id) { index, item in
-                                memoryRow(item)
-                                if index < filteredMemories.count - 1 {
-                                    Divider().padding(.leading, 16)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 28)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable {
+                    await loadMemories()
+                }
+            } else {
+                List {
+                    if let errorMessage {
+                        SettingsStatusBanner(message: errorMessage, tone: .error)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    }
+
+                    if let bot = resolvedBot {
+                        botScopeBanner(bot)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    }
+
+                    summaryHeader
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 4, trailing: 16))
+
+                    ForEach(filteredMemories) { item in
+                        memoryCardRow(item)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    triggerHaptic(.medium)
+                                    Task { await deleteMemory(item) }
+                                } label: {
+                                    Label(
+                                        NSLocalizedString("sidebar.action.delete", comment: ""),
+                                        systemImage: "trash"
+                                    )
                                 }
                             }
-                        }
+                            .contextMenu {
+                                Button {
+                                    editorState = .edit(item)
+                                } label: {
+                                    Label(
+                                        NSLocalizedString("settings.memories.edit", comment: ""),
+                                        systemImage: "pencil"
+                                    )
+                                }
 
-                        if !memories.isEmpty {
-                            Button(role: .destructive) {
-                                showClearAllConfirm = true
-                            } label: {
-                                Text(NSLocalizedString("settings.memories.clear_all", comment: ""))
-                                    .font(.subheadline.weight(.medium))
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 10)
+                                Button(role: .destructive) {
+                                    memoryToDelete = item
+                                } label: {
+                                    Label(
+                                        NSLocalizedString("sidebar.action.delete", comment: ""),
+                                        systemImage: "trash"
+                                    )
+                                }
                             }
-                            .buttonStyle(.bordered)
-                            .tint(.red)
+                    }
+
+                    Text(footerText)
+                        .font(.caption)
+                        .foregroundStyle(KorgiTheme.textMuted)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 4)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 8, trailing: 16))
+
+                    if !memories.isEmpty {
+                        Button(role: .destructive) {
+                            showClearAllConfirm = true
+                        } label: {
+                            Text(NSLocalizedString("settings.memories.clear_all", comment: ""))
+                                .font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
                         }
+                        .buttonStyle(.bordered)
+                        .tint(.red)
+                        .accessibilityIdentifier("memories.clear_all_button")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 24, trailing: 16))
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 28)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable {
-                await loadMemories()
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable {
+                    await loadMemories()
+                }
             }
         }
         .background(KorgiSunbeamBackground())
-        .navigationTitle(NSLocalizedString("settings.row.memories", comment: ""))
+        .navigationTitle(navigationTitleText)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -106,13 +247,23 @@ struct MemoriesSettingsView: View {
                     Image(systemName: "plus")
                         .font(.body.weight(.semibold))
                 }
-                .disabled(isAtLimit)
+                .disabled(isAtLimit || controller.isOffline)
                 .accessibilityLabel(NSLocalizedString("settings.memories.add", comment: ""))
+                .accessibilityIdentifier("memories.add_button")
             }
         }
-        .task {
-            if !hasLoaded {
-                await loadMemories()
+        .task(id: scope.identityKey) {
+            hasLoaded = false
+            memories = []
+            errorMessage = nil
+            await loadMemories()
+        }
+        .onChange(of: controller.cachedBots) { oldBots, newBots in
+            if let bot = scope.bot,
+               oldBots.contains(where: { $0.id == bot.id }),
+               !newBots.contains(where: { $0.id == bot.id })
+            {
+                dismiss()
             }
         }
         .sheet(item: $editorState) { state in
@@ -167,8 +318,33 @@ struct MemoriesSettingsView: View {
                 Task { await clearAllMemories() }
             }
         } message: {
-            Text(NSLocalizedString("settings.memories.clear_all_message", comment: ""))
+            Text(clearAllConfirmMessage)
         }
+    }
+
+    private func botScopeBanner(_ bot: BotSummary) -> some View {
+        HStack(spacing: 12) {
+            BotAvatarCircle(avatar: bot.avatar, size: 36)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(bot.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(KorgiTheme.textPrimary)
+                    .lineLimit(1)
+                Text(NSLocalizedString("bots.memory.isolated_badge", comment: ""))
+                    .font(.caption)
+                    .foregroundStyle(KorgiTheme.textSecondary)
+                    .lineLimit(2)
+            }
+
+            Spacer()
+        }
+        .padding(14)
+        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(KorgiTheme.border.opacity(0.6), lineWidth: 0.6)
+        )
     }
 
     private var summaryHeader: some View {
@@ -237,7 +413,7 @@ struct MemoriesSettingsView: View {
                 .foregroundStyle(KorgiTheme.textPrimary)
 
                 if memories.isEmpty {
-                    Text(NSLocalizedString("settings.memories.empty.subtitle", comment: ""))
+                    Text(emptySubtitleText)
                         .font(.subheadline)
                         .foregroundStyle(KorgiTheme.textMuted)
                         .multilineTextAlignment(.center)
@@ -252,6 +428,7 @@ struct MemoriesSettingsView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(KorgiTheme.primary)
+                    .disabled(controller.isOffline)
                     .padding(.top, 4)
                 }
             }
@@ -260,7 +437,7 @@ struct MemoriesSettingsView: View {
         }
     }
 
-    private func memoryRow(_ item: MemoryItem) -> some View {
+    private func memoryCardRow(_ item: MemoryItem) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Button {
                 editorState = .edit(item)
@@ -293,21 +470,15 @@ struct MemoriesSettingsView: View {
             .accessibilityLabel(NSLocalizedString("sidebar.action.delete", comment: ""))
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .contextMenu {
-            Button {
-                editorState = .edit(item)
-            } label: {
-                Label(NSLocalizedString("settings.memories.edit", comment: ""), systemImage: "pencil")
-            }
-
-            Button(role: .destructive) {
-                memoryToDelete = item
-            } label: {
-                Label(NSLocalizedString("sidebar.action.delete", comment: ""), systemImage: "trash")
-            }
-        }
+        .padding(.vertical, 13)
+        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(KorgiTheme.border.opacity(0.6), lineWidth: 0.6)
+        )
     }
+
+    // MARK: - API Operations
 
     private func loadMemories() async {
         isLoading = true
@@ -317,7 +488,13 @@ struct MemoriesSettingsView: View {
         for attempt in 0..<2 {
             let startVersion = mutationVersion
             do {
-                let fetched = try await controller.apiClient.listMemories()
+                let fetched: [MemoryItem]
+                switch scope {
+                case .regular:
+                    fetched = try await controller.apiClient.listMemories()
+                case .bot(let bot):
+                    fetched = try await controller.apiClient.listBotMemories(botId: bot.id)
+                }
                 if mutationVersion == startVersion {
                     memories = fetched
                     hasLoaded = true
@@ -340,7 +517,13 @@ struct MemoriesSettingsView: View {
 
     private func createMemory(content: String) async throws {
         do {
-            let created = try await controller.apiClient.createMemory(content: content)
+            let created: MemoryItem
+            switch scope {
+            case .regular:
+                created = try await controller.apiClient.createMemory(content: content)
+            case .bot(let bot):
+                created = try await controller.apiClient.createBotMemory(botId: bot.id, content: content)
+            }
             mutationVersion += 1
             memories.removeAll { $0.id == created.id }
             memories.insert(created, at: 0)
@@ -357,7 +540,17 @@ struct MemoriesSettingsView: View {
 
     private func updateMemory(id: String, content: String) async throws {
         do {
-            let updated = try await controller.apiClient.updateMemory(id: id, content: content)
+            let updated: MemoryItem
+            switch scope {
+            case .regular:
+                updated = try await controller.apiClient.updateMemory(id: id, content: content)
+            case .bot(let bot):
+                updated = try await controller.apiClient.updateBotMemory(
+                    botId: bot.id,
+                    memoryId: id,
+                    content: content
+                )
+            }
             mutationVersion += 1
             if let index = memories.firstIndex(where: { $0.id == id }) {
                 memories[index] = updated
@@ -373,7 +566,12 @@ struct MemoriesSettingsView: View {
     private func deleteMemory(_ item: MemoryItem) async {
         errorMessage = nil
         do {
-            _ = try await controller.apiClient.deleteMemory(id: item.id)
+            switch scope {
+            case .regular:
+                _ = try await controller.apiClient.deleteMemory(id: item.id)
+            case .bot(let bot):
+                _ = try await controller.apiClient.deleteBotMemory(botId: bot.id, memoryId: item.id)
+            }
             mutationVersion += 1
             memories.removeAll { $0.id == item.id }
         } catch let error {
@@ -387,7 +585,12 @@ struct MemoriesSettingsView: View {
     private func clearAllMemories() async {
         errorMessage = nil
         do {
-            _ = try await controller.apiClient.clearMemories()
+            switch scope {
+            case .regular:
+                _ = try await controller.apiClient.clearMemories()
+            case .bot(let bot):
+                _ = try await controller.apiClient.clearBotMemories(botId: bot.id)
+            }
             mutationVersion += 1
             memories.removeAll()
         } catch let error {
@@ -396,6 +599,11 @@ struct MemoriesSettingsView: View {
                 fallbackKey: "settings.memories.error.delete"
             )
         }
+    }
+
+    private func triggerHaptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
+        guard hapticsEnabled else { return }
+        UIImpactFeedbackGenerator(style: style).impactOccurred()
     }
 }
 

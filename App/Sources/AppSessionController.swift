@@ -97,6 +97,7 @@ final class AppSessionController {
     var pendingDeepLink: KorgiDeepLink?
     var pendingPushRoute: PendingPushRoute?
     var lastChatUpdatedSignal: ChatUpdatedSignal?
+    var lastBotUpdatedSignal: UUID?
     var lastRunStatusSignal: RealtimeRunStatusSignal?
     var lastGoalUpdatedSignal: RealtimeGoalUpdatedSignal?
     var lastRealtimeReconnectSignal: UUID?
@@ -129,6 +130,7 @@ final class AppSessionController {
     }
     private var pendingPinChatIds: Set<String> = []
     private var notificationMutationVersion: Int = 0
+    private var botMutationVersion: Int = 0
     private var chatListReloadSequence: Int = 0
     private var recentlyPresentedInAppNotifications: [String: Date] = [:]
     private var currentScenePhase: ScenePhase?
@@ -234,11 +236,13 @@ final class AppSessionController {
                     self.authSessionGeneration += 1
                     self.chatListReloadSequence += 1
                     self.notificationMutationVersion += 1
+                    self.botMutationVersion += 1
                     self.stopRealtimeEvents()
                     await self.quiescePushRegistration()
                     self.me = nil
                     self.cachedChatList = ChatList()
                     self.cachedBots = []
+                    self.lastBotUpdatedSignal = nil
                     self.lastBookmarkChangedSignal = nil
                     self.isOffline = false
                     self.notifications = []
@@ -455,10 +459,99 @@ final class AppSessionController {
     func refreshBots() async {
         guard let serverURL = activeSession?.serverURL else { return }
         let generation = authSessionGeneration
-        if let bots = try? await apiClient.listBots() {
-            guard authSessionGeneration == generation else { return }
-            cachedBots = bots
-            try? await offlineCache.saveBots(bots, for: serverURL)
+
+        for attempt in 0..<2 {
+            let startMutationVersion = botMutationVersion
+            do {
+                let bots = try await apiClient.listBots()
+                guard authSessionGeneration == generation else { return }
+                isOffline = false
+                if botMutationVersion == startMutationVersion || attempt == 1 {
+                    cachedBots = bots
+                    reconcileBotFilterAgainstCachedBots()
+                    try? await offlineCache.saveBots(bots, for: serverURL)
+                    lastBotUpdatedSignal = UUID()
+                    return
+                }
+            } catch let error {
+                guard authSessionGeneration == generation else { return }
+                if error.isOfflineError {
+                    isOffline = true
+                }
+                return
+            }
+        }
+    }
+
+    @discardableResult
+    func createBot(_ request: CreateBotRequest) async throws(KorgiAPIError) -> BotSummary {
+        let generation = authSessionGeneration
+        let created = try await apiClient.createBot(request)
+        if authSessionGeneration == generation {
+            isOffline = false
+            botMutationVersion += 1
+            cachedBots.removeAll { $0.id == created.id }
+            cachedBots.append(created)
+            if let serverURL = activeSession?.serverURL {
+                try? await offlineCache.saveBots(cachedBots, for: serverURL)
+            }
+            lastBotUpdatedSignal = UUID()
+        }
+        return created
+    }
+
+    @discardableResult
+    func updateBot(id: String, _ request: UpdateBotRequest) async throws(KorgiAPIError) -> BotSummary {
+        let generation = authSessionGeneration
+        let updated = try await apiClient.updateBot(id: id, request)
+        if authSessionGeneration == generation {
+            isOffline = false
+            botMutationVersion += 1
+            if let index = cachedBots.firstIndex(where: { $0.id == id }) {
+                cachedBots[index] = updated
+            } else {
+                cachedBots.append(updated)
+            }
+            if let serverURL = activeSession?.serverURL {
+                try? await offlineCache.saveBots(cachedBots, for: serverURL)
+            }
+            lastBotUpdatedSignal = UUID()
+            await reloadFilteredChats()
+        }
+        return updated
+    }
+
+    func deleteBot(id: String) async throws(KorgiAPIError) {
+        let generation = authSessionGeneration
+        _ = try await apiClient.deleteBot(id: id)
+        if authSessionGeneration == generation {
+            isOffline = false
+            botMutationVersion += 1
+            cachedBots.removeAll { $0.id == id }
+            if activeBotFilter == .bot(id: id) {
+                activeBotFilter = .all
+            }
+            if let serverURL = activeSession?.serverURL {
+                let botChatIds = cachedChatList.allItems
+                    .filter { $0.botId == id }
+                    .map(\.id)
+                for chatId in botChatIds {
+                    try? await offlineCache.deleteChat(id: chatId, for: serverURL)
+                    liveRunStatusByChatId.removeValue(forKey: chatId)
+                    liveGoalStatusByChatId.removeValue(forKey: chatId)
+                }
+                try? await offlineCache.saveBots(cachedBots, for: serverURL)
+            }
+            lastBotUpdatedSignal = UUID()
+            await reloadFilteredChats()
+        }
+    }
+
+    private func reconcileBotFilterAgainstCachedBots() {
+        if case .bot(let botId) = activeBotFilter,
+           !cachedBots.contains(where: { $0.id == botId })
+        {
+            activeBotFilter = .all
         }
     }
 
@@ -1257,6 +1350,8 @@ final class AppSessionController {
         }
         if let bots = snapshot.bots {
             self.cachedBots = bots
+            reconcileBotFilterAgainstCachedBots()
+            self.lastBotUpdatedSignal = UUID()
         }
         if let models = snapshot.models {
             self.models = models
@@ -1268,6 +1363,7 @@ final class AppSessionController {
         authSessionGeneration += 1
         chatListReloadSequence += 1
         notificationMutationVersion += 1
+        botMutationVersion += 1
         hasRequestedPushPermissionThisSession = false
         me = nil
         cachedChatList = ChatList()
@@ -1287,6 +1383,7 @@ final class AppSessionController {
         isOffline = false
         lastBookmarkChangedSignal = nil
         lastChatUpdatedSignal = nil
+        lastBotUpdatedSignal = nil
         lastRunStatusSignal = nil
         lastGoalUpdatedSignal = nil
         lastRealtimeReconnectSignal = nil

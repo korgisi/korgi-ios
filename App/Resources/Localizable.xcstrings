@@ -6416,13 +6416,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Each Korgi Bot has its own persona, preferred OpenRouter model, and isolated memory. Full bot creation and editing is coming soon."
+            "value": "Each Korgi Bot has its own persona, preferred OpenRouter model, conversations, and isolated memory, while sharing your server's MCP tools."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "У каждого бота Korgi своя персона, предпочтительная модель OpenRouter и изолированная память. Создание и редактирование ботов появится скоро."
+            "value": "У каждого бота Korgi своя персона, предпочтительная модель OpenRouter, диалоги и изолированная память при общих MCP-инструментах сервера."
           }
         }
       }
@@ -6467,13 +6467,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "You can use regular chats right away, and create specialized persistent bots once the Bots directory arrives."
+            "value": "Start a regular chat right away, or create specialized Korgi bots with their own persona, memory, and preferred model."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Вы можете сразу пользоваться обычными чатами, а специализированные боты станут доступны в ближайшем обновлении."
+            "value": "Вы можете сразу начать обычный чат или создать специализированных ботов Korgi со своей персоной, памятью и предпочтительной моделью."
           }
         }
       }
@@ -7086,6 +7086,1060 @@
           "stringUnit": {
             "state": "translated",
             "value": "Написать в поддержку"
+          }
+        }
+      }
+    },
+    "bots.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Korgi Bots"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Боты Korgi"
+          }
+        }
+      }
+    },
+    "bots.empty.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Korgi Bots yet"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ботов Korgi пока нет"
+          }
+        }
+      }
+    },
+    "bots.empty.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start a regular chat right away, or create specialized Korgi bots with their own personality, memory, preferred model, and conversations. Bots can also consult each other by name while sharing your server's MCP tools."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Начните обычный чат сразу или создайте специализированных ботов Korgi со своей персоной, изолированной памятью, предпочтительной моделью и диалогами. Боты также могут обращаться друг к другу по имени и использовать общие MCP-инструменты сервера."
+          }
+        }
+      }
+    },
+    "bots.empty.bullet.persona": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dedicated SOUL.md persona and preferred OpenRouter model per bot"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отдельная персона SOUL.md и предпочтительная модель OpenRouter для каждого бота"
+          }
+        }
+      }
+    },
+    "bots.empty.bullet.memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Isolated memory and conversation history separate from regular chats"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изолированная память и история диалогов, отдельные от обычных чатов"
+          }
+        }
+      }
+    },
+    "bots.empty.bullet.collaborate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bots can talk to each other by name and share your server's MCP tools"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Боты могут обращаться друг к другу по имени и делить общие MCP-инструменты сервера"
+          }
+        }
+      }
+    },
+    "bots.section.your_bots": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Bots"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваши боты"
+          }
+        }
+      }
+    },
+    "bots.directory.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap a bot to view its conversations or start a new chat. All bots share your server's configured MCP tools."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нажмите на бота, чтобы открыть его чаты или начать новый диалог. Все боты используют общие MCP-инструменты сервера."
+          }
+        }
+      }
+    },
+    "bots.search.placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter bots"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поиск ботов"
+          }
+        }
+      }
+    },
+    "bots.search.no_results": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching bots"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подходящих ботов не найдено"
+          }
+        }
+      }
+    },
+    "bots.model.server_default": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server default"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По умолчанию сервера"
+          }
+        }
+      }
+    },
+    "bots.model.server_default_subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow the server's default OpenRouter model"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Использовать модель OpenRouter по умолчанию на сервере"
+          }
+        }
+      }
+    },
+    "bots.action.edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit bot"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Редактировать бота"
+          }
+        }
+      }
+    },
+    "bots.action.edit_short": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изм."
+          }
+        }
+      }
+    },
+    "bots.action.manage_memory": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage memory"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Память бота"
+          }
+        }
+      }
+    },
+    "bots.action.delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete bot"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить бота"
+          }
+        }
+      }
+    },
+    "bots.action.more": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More actions"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ещё действия"
+          }
+        }
+      }
+    },
+    "bots.delete.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Bot?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить бота?"
+          }
+        }
+      }
+    },
+    "bots.delete.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete \"%@\"? This permanently removes the bot along with all of its chats and isolated memories. This cannot be undone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить «%@»? Бот, все его чаты и изолированная память будут удалены безвозвратно."
+          }
+        }
+      }
+    },
+    "bots.delete.confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Bot"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить бота"
+          }
+        }
+      }
+    },
+    "bots.toast.created": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бот «%@» создан"
+          }
+        }
+      }
+    },
+    "bots.toast.updated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бот «%@» сохранён"
+          }
+        }
+      }
+    },
+    "bots.toast.deleted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bot deleted"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бот удалён"
+          }
+        }
+      }
+    },
+    "bots.editor.create_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create Korgi Bot"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Создать бота Korgi"
+          }
+        }
+      }
+    },
+    "bots.editor.edit_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit Korgi Bot"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Редактировать бота"
+          }
+        }
+      }
+    },
+    "bots.editor.create_action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Создать"
+          }
+        }
+      }
+    },
+    "bots.editor.preview_name_fallback": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Untitled Bot"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бот без имени"
+          }
+        }
+      }
+    },
+    "bots.editor.section.avatar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avatar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аватар"
+          }
+        }
+      }
+    },
+    "bots.editor.avatar_custom_placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Or type any emoji or icon token"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Или введите любой эмодзи или символ"
+          }
+        }
+      }
+    },
+    "bots.editor.avatar_clear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить"
+          }
+        }
+      }
+    },
+    "bots.editor.section.identity": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identity"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Профиль"
+          }
+        }
+      }
+    },
+    "bots.editor.name_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unique Display Name"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уникальное имя"
+          }
+        }
+      }
+    },
+    "bots.editor.name_placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "e.g. Coder, Researcher, Chef"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Например: Программист, Аналитик, Шеф"
+          }
+        }
+      }
+    },
+    "bots.editor.description_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Specialty Description"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Специализация"
+          }
+        }
+      }
+    },
+    "bots.editor.description_placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Short summary of what this bot is great at…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Краткое описание задач, в которых бот силён…"
+          }
+        }
+      }
+    },
+    "bots.editor.description_footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Names are unique (case-insensitive). Other bots read the specialty description via list_bots to know when to consult this bot."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имена уникальны без учёта регистра. Другие боты видят описание специализации через list_bots, чтобы понимать, когда обращаться к этому боту."
+          }
+        }
+      }
+    },
+    "bots.editor.section.model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preferred Model"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Предпочтительная модель"
+          }
+        }
+      }
+    },
+    "bots.editor.model_footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used for this bot's chats unless a specific chat overrides the model. Leave on Server default to follow the server configuration."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется в чатах этого бота, если модель не переопределена вручную. Оставьте «По умолчанию сервера», чтобы следовать настройке сервера."
+          }
+        }
+      }
+    },
+    "bots.editor.section.persona": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona (SOUL.md)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Персона (SOUL.md)"
+          }
+        }
+      }
+    },
+    "bots.editor.persona.write": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Редактор"
+          }
+        }
+      }
+    },
+    "bots.editor.persona.preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Предпросмотр"
+          }
+        }
+      }
+    },
+    "bots.editor.persona_placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "# Role\nDescribe this bot's personality, communication style, domain rules, and when it should consult other bots…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "# Роль\nОпишите характер бота, стиль общения, правила работы и ситуации, когда стоит обращаться к другим ботам…"
+          }
+        }
+      }
+    },
+    "bots.editor.persona.preview_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write Markdown instructions to preview them here."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Введите инструкции в Markdown, чтобы увидеть предпросмотр."
+          }
+        }
+      }
+    },
+    "bots.editor.persona_footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown instructions loaded into every chat with this bot. Isolated from regular chats and other bots."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Инструкции в формате Markdown, применяемые в каждом чате с этим ботом. Изолированы от обычных чатов и других ботов."
+          }
+        }
+      }
+    },
+    "bots.validation.duplicate_name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A bot named \"%@\" already exists. Choose a unique name."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бот с именем «%@» уже существует. Выберите уникальное имя."
+          }
+        }
+      }
+    },
+    "bots.validation.name_too_long": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name must be %d characters or fewer."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имя должно содержать не более %d символов."
+          }
+        }
+      }
+    },
+    "bots.validation.avatar_too_long": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avatar must be %d characters or fewer."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Аватар должен содержать не более %d символов."
+          }
+        }
+      }
+    },
+    "bots.error.save": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not save bot."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось сохранить бота."
+          }
+        }
+      }
+    },
+    "bots.error.delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not delete bot."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось удалить бота."
+          }
+        }
+      }
+    },
+    "bots.error.delete_active_run": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop active runs in this bot's chats before deleting it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остановите активные запуски в чатах этого бота перед удалением."
+          }
+        }
+      }
+    },
+    "bots.error.not_found": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This bot no longer exists."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот бот больше не существует."
+          }
+        }
+      }
+    },
+    "bots.detail.persona.show_more": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show full persona"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать полностью"
+          }
+        }
+      }
+    },
+    "bots.detail.persona.show_less": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show less"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Свернуть"
+          }
+        }
+      }
+    },
+    "bots.detail.section.manage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bot Settings"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Управление ботом"
+          }
+        }
+      }
+    },
+    "bots.detail.section.conversations": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversations"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Диалоги"
+          }
+        }
+      }
+    },
+    "bots.detail.conversations.empty_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No conversations yet"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Диалогов пока нет"
+          }
+        }
+      }
+    },
+    "bots.detail.conversations.empty_subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start a chat with %@ to keep its history and memory separate from your other chats."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Начните чат с «%@» — его история и память будут храниться отдельно от остальных чатов."
+          }
+        }
+      }
+    },
+    "bots.memory.nav_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Memory"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Память: %@"
+          }
+        }
+      }
+    },
+    "bots.memory.isolated_badge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Isolated memory — separate from regular chats and other bots."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Изолированная память — отдельно от обычных чатов и других ботов."
+          }
+        }
+      }
+    },
+    "bots.memory.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loaded only into non-incognito chats with %@. Isolated from regular chats and other bots."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загружается только в обычных (не инкогнито) чатах с «%@». Изолирована от обычных чатов и других ботов."
+          }
+        }
+      }
+    },
+    "bots.memory.empty.subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Facts %@ learns during chats or that you add manually will appear here."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Факты, которые «%@» запомнит в диалогах или которые вы добавите вручную, появятся здесь."
+          }
+        }
+      }
+    },
+    "bots.memory.clear_all_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all memories for %@? This cannot be undone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить всю память бота «%@»? Это действие нельзя отменить."
           }
         }
       }

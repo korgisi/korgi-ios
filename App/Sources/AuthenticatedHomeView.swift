@@ -9,6 +9,7 @@ import SwiftUI
 /// `InAppNotificationBannerView`, and bottom `SettingsSheetView` drawer.
 private enum HomeDestination: Equatable {
     case chat
+    case bots
     case bookmarks
 }
 
@@ -28,6 +29,8 @@ struct AuthenticatedHomeView: View {
     @State private var isModelPickerPresented: Bool = false
     @State private var isNotificationsPresented: Bool = false
     @State private var isSettingsPresented: Bool = false
+    @State private var botEditorMode: BotEditorSheet.Mode?
+    @State private var botMemorySheetBot: BotSummary?
     @State private var comingSoonAlert: (title: String, message: String)?
 
     init(controller: AppSessionController, session: ActiveServerSession) {
@@ -73,7 +76,9 @@ struct AuthenticatedHomeView: View {
                 ModelPickerOverlay(
                     models: controller.models,
                     selectedModelId: activeChatViewModel.selectedModelId,
-                    defaultModelId: activeChatViewModel.activeBot?.defaultModelId ?? controller.effectiveDefaultModelId,
+                    defaultModelId: activeChatViewModel.activeBot != nil
+                        ? (activeChatViewModel.activeBot?.defaultModelId ?? controller.models?.defaultModel)
+                        : controller.effectiveDefaultModelId,
                     isBotDefault: activeChatViewModel.activeBot?.defaultModelId != nil,
                     onSelect: { modelId in
                         withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
@@ -103,8 +108,45 @@ struct AuthenticatedHomeView: View {
                 session: session,
                 onOpenNotifications: {
                     isNotificationsPresented = true
+                },
+                onStartNewChat: { bot in
+                    isSettingsPresented = false
+                    startNewChat(bot: bot)
+                },
+                onSelectChat: { chat in
+                    isSettingsPresented = false
+                    selectChat(chat)
                 }
             )
+        }
+        .sheet(item: $botEditorMode) { mode in
+            BotEditorSheet(
+                controller: controller,
+                mode: mode,
+                onSaved: { saved in
+                    if mode.existingBot == nil {
+                        startNewChat(bot: saved)
+                    }
+                }
+            )
+        }
+        .sheet(item: $botMemorySheetBot) { bot in
+            NavigationStack {
+                MemoriesSettingsView(controller: controller, scope: .bot(bot))
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                botMemorySheetBot = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(KorgiTheme.textPrimary)
+                            }
+                            .accessibilityLabel(NSLocalizedString("common.close", comment: ""))
+                        }
+                    }
+            }
+            .presentationCornerRadius(32)
         }
         .task(id: session.serverURL) {
             bookmarksViewModel.reset()
@@ -226,6 +268,7 @@ struct AuthenticatedHomeView: View {
             controller: controller,
             session: session,
             selectedChatId: activeDestination == .chat && activeChatViewModel.isExistingChat ? activeChatViewModel.chatId : nil,
+            isBotsSelected: activeDestination == .bots,
             isBookmarksSelected: activeDestination == .bookmarks,
             isDrawerOpen: horizontalSizeClass == .regular || isDrawerOpen,
             onRowSwipeActiveChange: { active in
@@ -238,15 +281,25 @@ struct AuthenticatedHomeView: View {
                 selectChat(chat)
             },
             onStartNewChat: { bot in
-                bookmarksViewModel.cancelPendingNavigation()
-                activeChatViewModel.resetForNewChat(bot: bot)
-                activeDestination = .chat
-                syncActiveChatId()
-                setDrawer(open: false)
+                startNewChat(bot: bot)
             },
             onDeletedActiveChat: { _ in
                 activeChatViewModel.resetForNewChat()
                 syncActiveChatId()
+            },
+            onOpenBots: {
+                activeChatViewModel.disconnectStream()
+                activeDestination = .bots
+                syncActiveChatId()
+                setDrawer(open: false)
+            },
+            onEditBot: { bot in
+                setDrawer(open: false)
+                botEditorMode = .edit(bot)
+            },
+            onManageBotMemory: { bot in
+                setDrawer(open: false)
+                botMemorySheetBot = bot
             },
             onOpenBookmarks: {
                 activeChatViewModel.disconnectStream()
@@ -273,9 +326,27 @@ struct AuthenticatedHomeView: View {
         switch activeDestination {
         case .chat:
             chatView(showDrawerButton: showDrawerButton)
+        case .bots:
+            botsView(showDrawerButton: showDrawerButton)
         case .bookmarks:
             bookmarksView(showDrawerButton: showDrawerButton)
         }
+    }
+
+    private func botsView(showDrawerButton: Bool) -> some View {
+        BotsDirectoryView(
+            controller: controller,
+            showDrawerButton: showDrawerButton,
+            isEmbeddedInSettings: false,
+            onOpenDrawer: { setDrawer(open: true) },
+            onOpenNotifications: { isNotificationsPresented = true },
+            onStartNewChat: { bot in
+                startNewChat(bot: bot)
+            },
+            onSelectChat: { chat in
+                selectChat(chat)
+            }
+        )
     }
 
     private func bookmarksView(showDrawerButton: Bool) -> some View {
@@ -299,10 +370,7 @@ struct AuthenticatedHomeView: View {
             onOpenDrawer: { setDrawer(open: true) },
             onOpenNotifications: { isNotificationsPresented = true },
             onCreateBotTapped: {
-                comingSoonAlert = (
-                    NSLocalizedString("chat.bots.coming_soon_title", comment: ""),
-                    NSLocalizedString("chat.bots.coming_soon_message", comment: "")
-                )
+                botEditorMode = .create
             },
             onTapModelPicker: {
                 withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
@@ -313,6 +381,14 @@ struct AuthenticatedHomeView: View {
     }
 
     // MARK: - Navigation & Deep-Link Routing
+
+    private func startNewChat(bot: BotSummary?) {
+        bookmarksViewModel.cancelPendingNavigation()
+        activeChatViewModel.resetForNewChat(bot: bot)
+        activeDestination = .chat
+        syncActiveChatId()
+        setDrawer(open: false)
+    }
 
     private func selectChat(_ chat: ChatListItem, scrollTarget: ChatScrollTarget? = nil) {
         bookmarksViewModel.cancelPendingNavigation()
