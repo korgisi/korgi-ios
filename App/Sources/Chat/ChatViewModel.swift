@@ -44,7 +44,13 @@ final class ChatViewModel {
     // MARK: - Messages & Live Stream State
 
     private(set) var storedMessages: [ChatMessage] = []
-    private(set) var streamingTurn: StreamingTurnState?
+    private(set) var streamingTurn: StreamingTurnState? {
+        didSet {
+            if streamingTurn == nil {
+                suppressedStoredRunId = nil
+            }
+        }
+    }
     private(set) var queuedMessages: [QueuedMessage] = []
     private(set) var todos: [TodoItem] = []
     private(set) var pendingRequests: [PendingRunRequest] = []
@@ -76,7 +82,71 @@ final class ChatViewModel {
     // MARK: - Computed Properties
 
     var hasMessages: Bool {
-        !storedMessages.isEmpty || streamingTurn != nil
+        !visibleStoredMessages.isEmpty || streamingTurn != nil
+    }
+
+    /// Stored messages filtered for rendering so an in-progress assistant message for the
+    /// active streaming run (or an empty tool-only assistant stub waiting on user input)
+    /// is never duplicated alongside the live streaming turn or pending request card.
+    var visibleStoredMessages: [ChatMessage] {
+        var activeStreamingRunIds: Set<String> = []
+        let activeStreamingMessageId = streamingTurn?.messageId
+        if let streamingTurn {
+            if let runId = streamingTurn.runId, !runId.isEmpty {
+                activeStreamingRunIds.insert(runId)
+            }
+            if let activeRunId, !activeRunId.isEmpty {
+                activeStreamingRunIds.insert(activeRunId)
+            }
+            if let suppressedStoredRunId, !suppressedStoredRunId.isEmpty {
+                activeStreamingRunIds.insert(suppressedStoredRunId)
+            }
+        }
+
+        let currentWaitingRunId = hasActivePendingRequests ? waitingInputRunId : nil
+
+        return storedMessages.filter { message in
+            guard message.role == .assistant else { return true }
+
+            if streamingTurn != nil {
+                if let activeStreamingMessageId, !activeStreamingMessageId.isEmpty,
+                   message.id == activeStreamingMessageId
+                {
+                    return false
+                }
+                if let runId = message.runId, !runId.isEmpty,
+                   activeStreamingRunIds.contains(runId)
+                {
+                    return false
+                }
+            }
+
+            let hasVisibleContent = !message.plainTextContent
+                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !ChatFileAttachment.extract(from: message.parts).isEmpty
+
+            if !hasVisibleContent {
+                if let currentWaitingRunId, message.runId == currentWaitingRunId {
+                    return false
+                }
+                if message.metadata?["stopReason"]?.stringValue == nil {
+                    return false
+                }
+            }
+
+            return true
+        }
+    }
+
+    func shouldShowAssistantActions(for message: ChatMessage) -> Bool {
+        guard message.role == .assistant else { return false }
+        if hasActivePendingRequests, let waitingRunId = waitingInputRunId, message.runId == waitingRunId {
+            return false
+        }
+        let hasVisibleContent = !message.plainTextContent
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !ChatFileAttachment.extract(from: message.parts).isEmpty
+        return hasVisibleContent
     }
 
     var hasUploadingAttachments: Bool {
@@ -262,6 +332,7 @@ final class ChatViewModel {
     private var goalMutationVersion: Int = 0
     private var streamAttachGeneration: Int = 0
     private var chatGeneration: Int = 0
+    private var suppressedStoredRunId: String?
 
     init(
         controller: AppSessionController,
@@ -1248,6 +1319,7 @@ final class ChatViewModel {
         )
         storedMessages.append(optimisticUser)
         activeRunId = previousWaitingRunId ?? freshMessageId
+        suppressedStoredRunId = previousWaitingRunId
         streamingTurnStartedAt = Date()
         streamingTurn = StreamingTurnState(
             runId: previousWaitingRunId ?? freshMessageId,
@@ -1486,6 +1558,7 @@ final class ChatViewModel {
             controller.updateLocalChatWaitingState(chatId: targetChatId, waitingRunId: nil)
             let effectiveRunId = connection.metadata.effectiveRunId ?? resolvedRunId
             activeRunId = effectiveRunId
+            suppressedStoredRunId = resolvedRunId
             streamingTurnStartedAt = Date()
             streamingTurn = StreamingTurnState(
                 runId: effectiveRunId,
@@ -1694,6 +1767,7 @@ final class ChatViewModel {
         guard let runId = interruptedRunId, !isStreaming, !isOffline else { return }
         inlineError = nil
         activeRunId = runId
+        suppressedStoredRunId = runId
         streamingTurnStartedAt = Date()
         streamingTurn = StreamingTurnState(
             runId: runId,
@@ -1932,6 +2006,7 @@ final class ChatViewModel {
                     return
                 }
                 self.activeRunId = attachedRunId
+                self.suppressedStoredRunId = preferredRunId ?? attachedRunId
                 self.isStreaming = true
                 self.streamingTurnStartedAt = Date()
                 self.streamingTurn = StreamingTurnState(

@@ -249,31 +249,23 @@ struct ChatComposerView: View {
             }
             viewModel.goalModeEnabled.toggle()
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "target")
-                    .font(.caption.weight(.semibold))
-                    .accessibilityHidden(true)
-                Text(NSLocalizedString("chat.composer.goal_toggle_short", comment: ""))
-                    .font(.caption.weight(isOn ? .semibold : .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(isOn ? KorgiTheme.primary : KorgiTheme.textSecondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(
-                isOn ? KorgiTheme.primarySoft : KorgiTheme.surfaceSubtle.opacity(0.85),
-                in: Capsule()
-            )
-            .overlay(
-                Capsule()
-                    .stroke(
-                        isOn ? KorgiTheme.primary.opacity(0.45) : Color.clear,
-                        lineWidth: 0.9
-                    )
-            )
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            Image(systemName: "target")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(isOn ? KorgiTheme.primary : KorgiTheme.textSecondary)
+                .frame(width: 30, height: 30)
+                .background(
+                    isOn ? KorgiTheme.primarySoft : KorgiTheme.surfaceSubtle.opacity(0.85),
+                    in: Circle()
+                )
+                .overlay(
+                    Circle()
+                        .stroke(
+                            isOn ? KorgiTheme.primary.opacity(0.45) : Color.clear,
+                            lineWidth: 0.9
+                        )
+                )
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(viewModel.isOffline)

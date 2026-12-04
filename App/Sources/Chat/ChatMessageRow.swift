@@ -2,9 +2,8 @@ import KorgiCore
 import SwiftUI
 
 /// Renders a stored `ChatMessage` (`user`, `assistant`, or `data`) with multi-bot attribution,
-/// collapsible Chain of Thought, rich tool/sub-agent/bot/follow-up/HTTP/MCP/todo cards,
-/// source citations, attachments, scheduled-trigger pills, compaction dividers, stop-reason
-/// footers, and per-message actions (Copy, Retry, Branch, Bookmark, Inspect Run).
+/// attachments, scheduled-trigger pills, compaction dividers, stop-reason footers, and a single
+/// per-message action row (Copy, Retry, Branch, Bookmark, More/Inspect Run, Sources).
 struct StoredMessageRow: View {
     let message: ChatMessage
     let transferManager: AttachmentTransferManager
@@ -100,32 +99,16 @@ struct StoredMessageRow: View {
 
     private var assistantMessageView: some View {
         let presentation = AssistantTurnPresentation.from(message: message, knownBots: knownBots)
-        let copyAllowed = !combinedText.isEmpty && onCopyMessage != nil
-        let retryAllowed = canRetry && onRetryMessage != nil
-        let branchAllowed = canBranch && !isIncognito && onBranchMessage != nil
-        let bookmarkAllowed = message.canBookmark(inIncognitoChat: isIncognito) && onToggleBookmark != nil
-        let inspectAllowed = canInspectRun && message.runId != nil && onInspectRun != nil
+        let copyAllowed = showAssistantActions && message.role == .assistant && !combinedText.isEmpty && onCopyMessage != nil
+        let retryAllowed = showAssistantActions && message.role == .assistant && canRetry && onRetryMessage != nil
+        let branchAllowed = showAssistantActions && message.role == .assistant && canBranch && !isIncognito && onBranchMessage != nil
+        let bookmarkAllowed = showAssistantActions && message.role == .assistant && message.canBookmark(inIncognitoChat: isIncognito) && onToggleBookmark != nil
+        let inspectAllowed = showAssistantActions && message.role == .assistant && canInspectRun && message.runId != nil && onInspectRun != nil
+        let sourcesAllowed = !presentation.sources.isEmpty && onOpenSources != nil
 
         return VStack(alignment: .leading, spacing: 8) {
             if let botName = speakingBotName {
                 BotAttributionHeader(name: botName, avatar: speakingBotAvatar)
-            }
-
-            if presentation.hasChainOfThoughtContent {
-                ChainOfThoughtView(
-                    presentation: presentation,
-                    isStreaming: false,
-                    thoughtDurationSeconds: thoughtDurationSeconds
-                )
-            }
-
-            if presentation.hasDedicatedCards {
-                AssistantDedicatedCardsView(
-                    presentation: presentation,
-                    showInlineTodos: showInlineTodos,
-                    canInspectRuns: inspectAllowed,
-                    onInspectRun: onInspectRun
-                )
             }
 
             if !combinedText.isEmpty {
@@ -142,23 +125,18 @@ struct StoredMessageRow: View {
                 )
             }
 
-            if !presentation.sources.isEmpty, let onOpenSources {
-                SourcesButtonStrip(sources: presentation.sources) {
-                    onOpenSources(presentation.sources)
-                }
-            }
-
             if let stopReason = stopReasonFooterText {
                 StopReasonFooterView(reason: stopReason)
             }
 
-            if showAssistantActions && message.role == .assistant {
+            if copyAllowed || retryAllowed || branchAllowed || bookmarkAllowed || inspectAllowed || sourcesAllowed {
                 assistantActionBar(
                     canCopy: copyAllowed,
                     canRetry: retryAllowed,
                     canBranch: branchAllowed,
                     canBookmark: bookmarkAllowed,
-                    canInspectRun: inspectAllowed
+                    canInspectRun: inspectAllowed,
+                    sources: sourcesAllowed ? presentation.sources : []
                 )
             }
         }
@@ -191,9 +169,11 @@ struct StoredMessageRow: View {
         canRetry: Bool,
         canBranch: Bool,
         canBookmark: Bool,
-        canInspectRun: Bool
+        canInspectRun: Bool,
+        sources: [SourceCitation]
     ) -> some View {
-        if canCopy || canRetry || canBranch || canBookmark || canInspectRun {
+        let hasSources = !sources.isEmpty && onOpenSources != nil
+        if canCopy || canRetry || canBranch || canBookmark || canInspectRun || hasSources {
             HStack(spacing: 2) {
                 if canCopy {
                     Button {
@@ -202,7 +182,7 @@ struct StoredMessageRow: View {
                         Image(systemName: "doc.on.doc")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(KorgiTheme.textMuted)
-                            .frame(minWidth: 40, minHeight: 40)
+                            .frame(minWidth: 36, minHeight: 40)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -217,7 +197,7 @@ struct StoredMessageRow: View {
                         Image(systemName: "arrow.clockwise")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(KorgiTheme.textMuted)
-                            .frame(minWidth: 40, minHeight: 40)
+                            .frame(minWidth: 36, minHeight: 40)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -241,7 +221,7 @@ struct StoredMessageRow: View {
                                     .foregroundStyle(KorgiTheme.textMuted)
                             }
                         }
-                        .frame(minWidth: 40, minHeight: 40)
+                        .frame(minWidth: 36, minHeight: 40)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -258,7 +238,7 @@ struct StoredMessageRow: View {
                         Image(systemName: message.isBookmarked ? "bookmark.fill" : "bookmark")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(message.isBookmarked ? KorgiTheme.primary : KorgiTheme.textMuted)
-                            .frame(minWidth: 40, minHeight: 40)
+                            .frame(minWidth: 36, minHeight: 40)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -336,14 +316,25 @@ struct StoredMessageRow: View {
                         Image(systemName: "ellipsis")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(KorgiTheme.textMuted)
-                            .frame(minWidth: 40, minHeight: 40)
+                            .frame(minWidth: 36, minHeight: 40)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel(NSLocalizedString("chat.action.more", comment: ""))
                     .accessibilityIdentifier("chat.message.action.more")
                 }
 
-                Spacer()
+                if hasSources, let onOpenSources {
+                    if canCopy || canRetry || canBranch || canBookmark || canInspectRun {
+                        Spacer(minLength: 6)
+                    }
+                    SourcesActionButton(sources: sources) {
+                        onOpenSources(sources)
+                    }
+                }
+
+                if !hasSources {
+                    Spacer()
+                }
             }
             .padding(.top, -6)
         }
@@ -405,37 +396,19 @@ struct StreamingAssistantRow: View {
 
     var body: some View {
         let presentation = AssistantTurnPresentation.from(streamingTurn: turn, knownBots: knownBots)
-        let showLiveChain = presentation.hasChainOfThoughtContent
+        let liveStatus = ChatStatusUpdateFormatter.resolve(from: presentation, turn: turn)
 
         VStack(alignment: .leading, spacing: 8) {
             if let botName = turn.speakingBotName {
                 BotAttributionHeader(name: botName, avatar: turn.speakingBotAvatar)
             }
 
-            if turn.isCompacting {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(NSLocalizedString("chat.compacting", comment: ""))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else if turn.compactionNoticeVisible {
+            if !turn.isCompacting && turn.compactionNoticeVisible {
                 CompactionDividerView()
             }
 
-            if showLiveChain {
-                ChainOfThoughtView(
-                    presentation: presentation,
-                    isStreaming: !turn.isFinished,
-                    thoughtDurationSeconds: turn.isFinished ? elapsedSeconds : nil
-                )
-            }
-
-            if presentation.hasDedicatedCards {
-                AssistantDedicatedCardsView(
-                    presentation: presentation,
-                    showInlineTodos: turn.hasReceivedTodos && !turn.todos.isEmpty
-                )
+            if let liveStatus {
+                LiveStatusTickerView(status: liveStatus)
             }
 
             if !turn.combinedText.isEmpty {
@@ -443,18 +416,6 @@ struct StreamingAssistantRow: View {
                     markdown: turn.combinedText,
                     isFinished: turn.isFinished
                 )
-            } else if !showLiveChain
-                && !presentation.hasDedicatedCards
-                && turn.fileAttachments.isEmpty
-                && !turn.isFinished
-                && turn.errorMessage == nil
-            {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text(NSLocalizedString("chat.thinking", comment: ""))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
             }
 
             if !turn.fileAttachments.isEmpty {
@@ -466,16 +427,20 @@ struct StreamingAssistantRow: View {
                 )
             }
 
-            if !presentation.sources.isEmpty, let onOpenSources {
-                SourcesButtonStrip(sources: presentation.sources) {
-                    onOpenSources(presentation.sources)
-                }
-            }
-
             if let stopReason = turn.stopReason,
                let footer = ChatStopReasonFormatter.localizedFooter(for: stopReason)
             {
                 StopReasonFooterView(reason: footer)
+            }
+
+            if turn.isFinished, !presentation.sources.isEmpty, let onOpenSources {
+                HStack {
+                    SourcesActionButton(sources: presentation.sources) {
+                        onOpenSources(presentation.sources)
+                    }
+                    Spacer()
+                }
+                .padding(.top, -4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

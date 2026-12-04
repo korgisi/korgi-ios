@@ -574,14 +574,14 @@ struct ChatScreenView: View {
                             .frame(height: 1)
                             .id(goalBannerAnchorID)
 
-                        ForEach(viewModel.storedMessages) { message in
+                        ForEach(viewModel.visibleStoredMessages) { message in
                             StoredMessageRow(
                                 message: message,
                                 transferManager: controller.attachmentTransferManager,
                                 attachmentActions: attachmentActions,
                                 knownBots: controller.cachedBots,
                                 isIncognito: viewModel.isIncognito,
-                                showAssistantActions: true,
+                                showAssistantActions: viewModel.shouldShowAssistantActions(for: message),
                                 isOffline: viewModel.isOffline,
                                 canRetry: viewModel.canRetry(message: message),
                                 canBranch: viewModel.canBranch(message: message),
@@ -649,9 +649,7 @@ struct ChatScreenView: View {
                             .id("streaming-assistant-turn")
                         }
 
-                        let streamingShowsTodos = viewModel.streamingTurn?.hasReceivedTodos == true
-                            && !(viewModel.streamingTurn?.todos.isEmpty ?? true)
-                        if !viewModel.todos.isEmpty && !viewModel.isIncognito && !streamingShowsTodos {
+                        if !viewModel.todos.isEmpty && !viewModel.isIncognito && !viewModel.hasVisibleGoalBanner {
                             TodoListCardView(todos: viewModel.todos)
                                 .id("chat-persisted-todos")
                         }

@@ -82,6 +82,10 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "chat.action.inspect_run", value: nil, table: nil) == "Инспектор запуска")
         #expect(enBundle.localizedString(forKey: "chat.run_inspector.title", value: nil, table: nil) == "Run Inspector")
         #expect(ruBundle.localizedString(forKey: "chat.run_inspector.title", value: nil, table: nil) == "Инспектор запуска")
+        #expect(enBundle.localizedString(forKey: "chat.status.processing", value: nil, table: nil) == "Processing…")
+        #expect(ruBundle.localizedString(forKey: "chat.status.processing", value: nil, table: nil) == "Обработка…")
+        #expect(enBundle.localizedString(forKey: "chat.status.fetching_skills", value: nil, table: nil) == "Fetching skills…")
+        #expect(ruBundle.localizedString(forKey: "chat.status.fetching_skills", value: nil, table: nil) == "Загрузка навыков…")
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
@@ -2113,6 +2117,183 @@ struct KorgiAppTests {
         #expect(presentation.botCalls.count == 1)
         #expect(presentation.botCalls[0].botName == "Ops")
         #expect(presentation.botCalls[0].answer == "All green")
+    }
+
+    @Test("ChatViewModel hides duplicate or empty waiting assistant rows and suppresses actions on mid-turn messages")
+    @MainActor
+    func visibleStoredMessagesPreventsDuplicateWaitingAssistantTurn() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let pendingQuestion = PendingRunRequest(
+            id: "req-news-1",
+            runId: "run-news-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q1",
+            toolName: "question",
+            payload: [
+                "questions": .array([
+                    .object([
+                        "header": "News topic",
+                        "question": "Which news?",
+                        "options": .array([.object(["label": "UK news"])]),
+                        "multiple": false,
+                    ]),
+                ]),
+            ],
+            createdAt: now
+        )
+
+        let userMsg = ChatMessage(
+            id: "u-news-1",
+            role: .user,
+            parts: [.text(.init(text: "Let's search for some news"))],
+            runId: "run-news-1",
+            createdAt: now
+        )
+        let partialWaitingAssistant = ChatMessage(
+            id: "a-news-1",
+            role: .assistant,
+            parts: [],
+            metadata: [
+                "runStatus": .string("waiting_input"),
+                "toolCalls": .array([
+                    .object([
+                        "toolCallId": .string("tc-q1"),
+                        "toolName": .string("question"),
+                        "input": .object(["header": .string("News topic")]),
+                    ]),
+                ]),
+            ],
+            runId: "run-news-1",
+            createdAt: now.addingTimeInterval(2)
+        )
+
+        let session = AppMockURLProtocol.makeSession { request in
+            Self.emptyOKResponse(for: request)
+        }
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let initialDetail = ChatDetail(
+            id: "chat-news",
+            title: "News",
+            modelId: "qwen/qwen4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now.addingTimeInterval(2),
+            messages: [userMsg, partialWaitingAssistant],
+            pendingRequests: [pendingQuestion]
+        )
+
+        let viewModel = ChatViewModel(controller: controller, initialDetail: initialDetail)
+        defer { viewModel.resetForNewChat() }
+
+        // Empty tool-only waiting assistant message is hidden so only user + pending question card appear
+        #expect(viewModel.visibleStoredMessages.map(\.id) == ["u-news-1"])
+        #expect(viewModel.shouldShowAssistantActions(for: partialWaitingAssistant) == false)
+
+        // Completed assistant message with real text IS shown and allows actions
+        let completedAssistant = ChatMessage(
+            id: "a-news-final",
+            role: .assistant,
+            parts: [.text(.init(text: "Here are today's UK news headlines."))],
+            metadata: ["runStatus": .string("completed"), "stopReason": .string("end_turn")],
+            runId: "run-news-2",
+            createdAt: now.addingTimeInterval(10)
+        )
+        #expect(viewModel.shouldShowAssistantActions(for: completedAssistant) == true)
+    }
+
+    @Test("ChatStatusUpdateFormatter produces concise plain-text live updates without JSON")
+    @MainActor
+    func liveStatusUpdateFormatterPlainTextOnly() throws {
+        defer { KorgiLocalization.resetToSystem() }
+        KorgiLocalization.setLanguage(.english)
+
+        var state = StreamingTurnState(runId: "run-1", runStatus: .running)
+        let initial = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(initial?.text == "Processing…")
+
+        // Skills tool -> plain-text "Fetching skills…"
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"tool-input-available","toolCallId":"tc-s1","toolName":"fetch_skills","input":{"scope":"all"}}"#
+            )
+        )
+        let skillsUpdate = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(skillsUpdate?.text == "Fetching skills…")
+        #expect(skillsUpdate?.text.contains("{") == false)
+
+        // Subagent with explicit description -> uses the human-readable description directly
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"data-subagent","id":"sub-1","data":{"id":"sub-1","runId":"sub-1","agentType":"research","description":"Fetch current UK news headlines","status":"running"}}"#
+            )
+        )
+        let subagentUpdate = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(subagentUpdate?.text == "Fetch current UK news headlines")
+
+        // Complete subagent, start HTTP fetch -> host name only
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"data-subagent","id":"sub-1","data":{"id":"sub-1","runId":"sub-1","agentType":"research","description":"Fetch current UK news headlines","status":"completed"}}"#
+            )
+        )
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"tool-output-available","toolCallId":"tc-s1","output":{"ok":true}}"#
+            )
+        )
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"tool-input-available","toolCallId":"tc-http","toolName":"generic_http_fetch","input":{"url":"https://feeds.bbci.co.uk/news/uk/rss.xml"}}"#
+            )
+        )
+        let httpUpdate = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(httpUpdate?.text == "Fetching feeds.bbci.co.uk…")
+
+        // Once tool finishes and final text streams -> ticker hides cleanly
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"tool-output-available","toolCallId":"tc-http","output":{"status":200,"ok":true}}"#
+            )
+        )
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"text-start","id":"t1"}"#
+            )
+        )
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"text-delta","id":"t1","delta":"Top UK headlines today..."}"#
+            )
+        )
+        let whileStreamingText = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(whileStreamingText == nil)
     }
 
     // MARK: - App Test Helpers

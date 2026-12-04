@@ -1,397 +1,296 @@
+import Foundation
 import KorgiCore
 import SwiftUI
-import UIKit
 
-/// Collapsible Chain of Thought displayed above assistant text.
-///
-/// Auto-expands while streaming ("Processing…"), auto-collapses when the turn finishes
-/// ("Thought for N s" / "Done"), and renders workflow step markers (`data-step`),
-/// streamed `reasoning` blocks, and expandable tool call rows with input/output JSON.
-struct ChainOfThoughtView: View {
-    let presentation: AssistantTurnPresentation
-    let isStreaming: Bool
-    var thoughtDurationSeconds: Int? = nil
+// MARK: - Live Single-Line Activity Status Ticker
+
+struct LiveStatusUpdate: Equatable, Hashable, Sendable {
+    let text: String
+
+    /// Keyed by the visible text so identical consecutive states never re-trigger animation,
+    /// while every distinct update pushes the previous line upward and fades in from below.
+    var id: String { text }
+}
+
+/// Borderless, single-line status slot that animates live assistant updates upward:
+/// each new update enters from the bottom (`opacity 0 -> 1`) and pushes the previous
+/// line upward out of view.
+struct LiveStatusTickerView: View {
+    let status: LiveStatusUpdate
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isExpanded: Bool
-    @State private var expandedToolIds: Set<String> = []
-    @State private var copiedBlockId: String?
-
-    init(
-        presentation: AssistantTurnPresentation,
-        isStreaming: Bool,
-        thoughtDurationSeconds: Int? = nil
-    ) {
-        self.presentation = presentation
-        self.isStreaming = isStreaming
-        self.thoughtDurationSeconds = thoughtDurationSeconds
-        self._isExpanded = State(initialValue: isStreaming)
-    }
-
-    private var effectiveDurationSeconds: Int? {
-        thoughtDurationSeconds ?? presentation.metadataDurationSeconds
-    }
-
-    private var headerTitle: String {
-        if isStreaming {
-            return NSLocalizedString("chat.cot.processing", comment: "")
-        }
-        if let seconds = effectiveDurationSeconds, seconds >= 1 {
-            return String(format: NSLocalizedString("chat.cot.thought_for_seconds", comment: ""), seconds)
-        }
-        return NSLocalizedString("chat.cot.done", comment: "")
-    }
-
-    private var headerSummaryBadge: String? {
-        let count = presentation.toolCalls.count
-        guard count > 0 else { return nil }
-        if count == 1 {
-            return NSLocalizedString("chat.cot.tool_count_one", comment: "")
-        }
-        return String(format: NSLocalizedString("chat.cot.tool_count_many", comment: ""), count)
-    }
+    @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 22
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.08)) {
-                    isExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    if isStreaming {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(KorgiTheme.primary)
-                    } else {
-                        Image(systemName: hasAnyError ? "exclamationmark.circle" : "sparkles")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(hasAnyError ? .orange : KorgiTheme.primary)
-                            .accessibilityHidden(true)
-                    }
-
-                    Text(headerTitle)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.textPrimary)
-
-                    if let badge = headerSummaryBadge {
-                        Text(badge)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(KorgiTheme.textSecondary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(KorgiTheme.surface, in: Capsule())
-                            .overlay(
-                                Capsule().stroke(KorgiTheme.border.opacity(0.6), lineWidth: 0.5)
-                            )
-                    }
-
-                    Spacer(minLength: 8)
-
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.textMuted)
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(headerTitle)
-            .accessibilityValue(
-                isExpanded
-                    ? NSLocalizedString("a11y.reasoning.expanded", comment: "")
-                    : NSLocalizedString("a11y.reasoning.collapsed", comment: "")
-            )
-            .accessibilityIdentifier("chat.cot.header")
-
-            if isExpanded {
-                Divider()
-                    .overlay(KorgiTheme.border.opacity(0.55))
-
-                VStack(alignment: .leading, spacing: 10) {
-                    if !presentation.steps.isEmpty {
-                        workflowStepsSection
-                    }
-
-                    if !presentation.reasoningBlocks.isEmpty {
-                        reasoningSection
-                    }
-
-                    if !presentation.toolCalls.isEmpty {
-                        toolCallsSection
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-            }
-        }
-        .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(KorgiTheme.border.opacity(0.7), lineWidth: 0.7)
-        )
-        .onChange(of: isStreaming) { wasStreaming, nowStreaming in
-            if wasStreaming && !nowStreaming {
-                withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.08)) {
-                    isExpanded = false
-                }
-            } else if !wasStreaming && nowStreaming {
-                withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.08)) {
-                    isExpanded = true
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("chat.cot.container")
-    }
-
-    private var hasAnyError: Bool {
-        presentation.toolCalls.contains { $0.status == .error }
-            || presentation.steps.contains { $0.status == .error }
-    }
-
-    // MARK: - Workflow Step Markers (`data-step`)
-
-    private var workflowStepsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(presentation.steps) { step in
-                HStack(spacing: 7) {
-                    stepStatusIcon(step.status)
-                    Text(ChatToolLocalizer.localizedStepName(step.step))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(KorgiTheme.textSecondary)
-                    Spacer(minLength: 4)
-                    Text(ChatToolLocalizer.localizedStepStatus(step.status))
-                        .font(.caption2)
-                        .foregroundStyle(stepStatusTint(step.status))
-                }
-                .accessibilityElement(children: .combine)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func stepStatusIcon(_ status: WorkflowStepStatus) -> some View {
-        switch status {
-        case .running:
+        HStack(spacing: 8) {
             ProgressView()
                 .controlSize(.mini)
-                .tint(KorgiTheme.primary)
-        case .complete:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.caption2)
-                .foregroundStyle(.green)
-        case .error:
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.caption2)
-                .foregroundStyle(.red)
-        case .unknown:
-            Image(systemName: "circle.fill")
-                .font(.system(size: 6))
-                .foregroundStyle(KorgiTheme.textMuted)
-        }
-    }
+                .tint(KorgiTheme.textMuted)
+                .accessibilityHidden(true)
 
-    private func stepStatusTint(_ status: WorkflowStepStatus) -> Color {
-        switch status {
-        case .running: KorgiTheme.primary
-        case .complete: .green
-        case .error: .red
-        case .unknown: KorgiTheme.textMuted
-        }
-    }
-
-    // MARK: - Streamed Reasoning Blocks
-
-    private var reasoningSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(presentation.reasoningBlocks.enumerated()), id: \.offset) { _, block in
-                HStack(alignment: .top, spacing: 8) {
-                    RoundedRectangle(cornerRadius: 1.5)
-                        .fill(KorgiTheme.border)
-                        .frame(width: 2.5)
-                        .padding(.vertical, 2)
-
-                    Text(block)
-                        .font(.caption)
-                        .foregroundStyle(KorgiTheme.textSecondary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-        }
-    }
-
-    // MARK: - Tool Call Rows
-
-    private var toolCallsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(presentation.toolCalls) { call in
-                toolCallRow(call)
-            }
-        }
-    }
-
-    private func toolCallRow(_ call: ToolCallRecord) -> some View {
-        let isOpen = expandedToolIds.contains(call.id)
-        let hasPayload = call.prettyInputJSON != nil || call.prettyOutputJSON != nil
-
-        return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                guard hasPayload else { return }
-                withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08)) {
-                    if isOpen {
-                        expandedToolIds.remove(call.id)
-                    } else {
-                        expandedToolIds.insert(call.id)
-                    }
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: call.kind.symbolName)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.textSecondary)
-                        .frame(width: 16, alignment: .center)
-                        .accessibilityHidden(true)
-
-                    Text(ChatToolLocalizer.localizedToolName(for: call.kind))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(KorgiTheme.textPrimary)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 6)
-
-                    toolStatusBadge(call.status)
-
-                    if hasPayload {
-                        Image(systemName: isOpen ? "chevron.up" : "chevron.down")
-                            .font(.caption2)
-                            .foregroundStyle(KorgiTheme.textMuted)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!hasPayload)
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(ChatToolLocalizer.localizedToolStatus(call.status))
-
-            if isOpen && hasPayload {
-                Divider()
-                    .overlay(KorgiTheme.border.opacity(0.5))
-
-                VStack(alignment: .leading, spacing: 8) {
-                    if let inputJSON = call.prettyInputJSON {
-                        jsonInspectorBlock(
-                            blockId: "\(call.id):in",
-                            title: NSLocalizedString("chat.tool.input", comment: ""),
-                            content: inputJSON
-                        )
-                    }
-
-                    if let outputJSON = call.prettyOutputJSON {
-                        jsonInspectorBlock(
-                            blockId: "\(call.id):out",
-                            title: NSLocalizedString("chat.tool.output", comment: ""),
-                            content: outputJSON
-                        )
-                    }
-                }
-                .padding(10)
-            }
-        }
-        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(
-                    call.status == .error
-                        ? Color.red.opacity(0.35)
-                        : KorgiTheme.border.opacity(0.6),
-                    lineWidth: 0.65
-                )
-        )
-    }
-
-    @ViewBuilder
-    private func toolStatusBadge(_ status: ToolCallStatus) -> some View {
-        switch status {
-        case .pending:
-            HStack(spacing: 4) {
-                ProgressView()
-                    .controlSize(.mini)
-                Text(ChatToolLocalizer.localizedToolStatus(.pending))
-                    .font(.caption2.weight(.medium))
-            }
-            .foregroundStyle(KorgiTheme.textSecondary)
-        case .complete:
-            Image(systemName: "checkmark.circle.fill")
-                .font(.caption)
-                .foregroundStyle(.green)
-                .accessibilityLabel(ChatToolLocalizer.localizedToolStatus(.complete))
-        case .error:
-            HStack(spacing: 3) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.caption2)
-                Text(ChatToolLocalizer.localizedToolStatus(.error))
-                    .font(.caption2.weight(.semibold))
-            }
-            .foregroundStyle(.red)
-        }
-    }
-
-    private func jsonInspectorBlock(blockId: String, title: String, content: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(KorgiTheme.textMuted)
-                Spacer()
-                Button {
-                    UIPasteboard.general.string = content
-                    copiedBlockId = blockId
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(1.5))
-                        if copiedBlockId == blockId {
-                            copiedBlockId = nil
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: copiedBlockId == blockId ? "checkmark" : "doc.on.doc")
-                            .font(.caption2)
-                        Text(
-                            copiedBlockId == blockId
-                                ? NSLocalizedString("chat.code.copied", comment: "")
-                                : NSLocalizedString("chat.code.copy", comment: "")
-                        )
-                        .font(.caption2.weight(.medium))
-                    }
-                    .foregroundStyle(copiedBlockId == blockId ? .green : KorgiTheme.textMuted)
-                }
-                .buttonStyle(.plain)
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(content)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(KorgiTheme.textPrimary)
-                    .textSelection(.enabled)
+            ZStack(alignment: .leading) {
+                Text(status.text)
+                    .font(.subheadline)
+                    .foregroundStyle(KorgiTheme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
+                    .id(status.id)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .move(edge: .bottom).combined(with: .opacity),
+                                removal: .move(edge: .top).combined(with: .opacity)
+                            )
+                    )
             }
-            .frame(maxHeight: 200)
-            .background(KorgiTheme.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(KorgiTheme.border.opacity(0.55), lineWidth: 0.6)
+            .frame(maxWidth: .infinity, minHeight: lineHeight, maxHeight: lineHeight, alignment: .leading)
+            .clipped()
+        }
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88),
+            value: status.id
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(status.text)
+        .accessibilityIdentifier("chat.live_status_ticker")
+    }
+}
+
+// MARK: - Human-Readable Status Formatter (Plain Text Only, No JSON)
+
+enum ChatStatusUpdateFormatter {
+    static func resolve(
+        from presentation: AssistantTurnPresentation,
+        turn: StreamingTurnState
+    ) -> LiveStatusUpdate? {
+        guard !turn.isFinished, turn.errorMessage == nil else {
+            return nil
+        }
+
+        if turn.isCompacting {
+            return LiveStatusUpdate(text: NSLocalizedString("chat.compacting", comment: ""))
+        }
+
+        if let runningSubagent = presentation.subagents.last(where: { $0.status.isRunning }) {
+            return LiveStatusUpdate(text: formatSubagentStatus(runningSubagent))
+        }
+
+        if let runningBotCall = presentation.botCalls.last(where: { $0.status.isRunning }) {
+            return LiveStatusUpdate(text: formatBotCallStatus(runningBotCall))
+        }
+
+        if let pendingTool = presentation.toolCalls.last(where: { $0.status == .pending }) {
+            return LiveStatusUpdate(text: formatToolCallStatus(pendingTool))
+        }
+
+        // Once final prose has started streaming and no tool/subagent/bot is actively running,
+        // hide the status line so the response flows cleanly without a stuck banner.
+        guard turn.combinedText.isEmpty else {
+            return nil
+        }
+
+        if case .reasoning = turn.segments.last {
+            return LiveStatusUpdate(text: NSLocalizedString("chat.status.thinking", comment: ""))
+        }
+
+        if let runningStep = presentation.steps.last(where: { $0.status == .running }) {
+            return LiveStatusUpdate(text: formatStepStatus(runningStep.step))
+        }
+
+        if !presentation.reasoningBlocks.isEmpty {
+            return LiveStatusUpdate(text: NSLocalizedString("chat.status.thinking", comment: ""))
+        }
+
+        return LiveStatusUpdate(text: NSLocalizedString("chat.status.processing", comment: ""))
+    }
+
+    static func formatSubagentStatus(_ card: SubagentCardData) -> String {
+        if let desc = cleanSingleLine(card.description) {
+            return desc
+        }
+        switch card.agentType {
+        case .research:
+            return NSLocalizedString("chat.status.researching", comment: "")
+        case .analyst:
+            return NSLocalizedString("chat.status.analyzing", comment: "")
+        case .general, .unknown:
+            return NSLocalizedString("chat.status.running_task", comment: "")
+        }
+    }
+
+    static func formatBotCallStatus(_ card: BotCallCardData) -> String {
+        if let name = cleanSingleLine(card.botName) {
+            return String(format: NSLocalizedString("chat.status.asking_bot", comment: ""), name)
+        }
+        return NSLocalizedString("chat.status.consulting_bot", comment: "")
+    }
+
+    static func formatToolCallStatus(_ call: ToolCallRecord) -> String {
+        switch call.kind {
+        case .httpFetch:
+            if let rawURL = call.input["url"]?.stringValue,
+               let host = cleanHost(from: rawURL)
+            {
+                return String(format: NSLocalizedString("chat.status.fetching_host", comment: ""), host)
+            }
+            return NSLocalizedString("chat.status.fetching_web", comment: "")
+
+        case .task:
+            if let desc = cleanSingleLine(call.input["description"]?.stringValue) {
+                return desc
+            }
+            let rawType = call.input["agent_type"]?.stringValue ?? call.input["agentType"]?.stringValue ?? "general"
+            switch SubagentKind(rawValue: rawType) {
+            case .research:
+                return NSLocalizedString("chat.status.researching", comment: "")
+            case .analyst:
+                return NSLocalizedString("chat.status.analyzing", comment: "")
+            case .general, .unknown:
+                return NSLocalizedString("chat.status.running_task", comment: "")
+            }
+
+        case .askBot:
+            if let name = cleanSingleLine(call.input["bot_name"]?.stringValue ?? call.input["botName"]?.stringValue) {
+                return String(format: NSLocalizedString("chat.status.asking_bot", comment: ""), name)
+            }
+            return NSLocalizedString("chat.status.consulting_bot", comment: "")
+
+        case .handOffToBot:
+            if let name = cleanSingleLine(call.input["bot_name"]?.stringValue ?? call.input["botName"]?.stringValue) {
+                return String(format: NSLocalizedString("chat.status.handing_off_bot", comment: ""), name)
+            }
+            return NSLocalizedString("chat.status.consulting_bot", comment: "")
+
+        case .question, .askParent:
+            return NSLocalizedString("chat.status.asking_question", comment: "")
+
+        case .memory:
+            return NSLocalizedString("chat.status.checking_memory", comment: "")
+
+        case .searchChats:
+            if let query = extractSearchQuery(from: call.input) {
+                return String(format: NSLocalizedString("chat.status.searching_query", comment: ""), query)
+            }
+            return NSLocalizedString("chat.status.searching_chats", comment: "")
+
+        case .todoWrite, .todoRead:
+            return NSLocalizedString("chat.status.updating_plan", comment: "")
+
+        case .scheduleFollowUp:
+            return NSLocalizedString("chat.status.scheduling_follow_up", comment: "")
+
+        case .retrieveAttachment:
+            return NSLocalizedString("chat.status.reading_attachment", comment: "")
+
+        case .calculate:
+            return NSLocalizedString("chat.status.calculating", comment: "")
+
+        case .currentDatetime:
+            return NSLocalizedString("chat.status.checking_time", comment: "")
+
+        case .listBots:
+            return NSLocalizedString("chat.status.checking_bots", comment: "")
+
+        case .goalComplete:
+            return NSLocalizedString("chat.status.completing_goal", comment: "")
+
+        case .mcp(let parsed):
+            return formatMcpOrCustomToolStatus(
+                toolName: parsed.toolName,
+                input: call.input
+            )
+
+        case .unknown(let raw):
+            return formatMcpOrCustomToolStatus(
+                toolName: raw,
+                input: call.input
             )
         }
+    }
+
+    private static func formatMcpOrCustomToolStatus(toolName: String, input: JSONValue) -> String {
+        let lower = toolName.lowercased()
+
+        if lower.contains("skill") {
+            return NSLocalizedString("chat.status.fetching_skills", comment: "")
+        }
+
+        if let query = extractSearchQuery(from: input),
+           lower.contains("search") || lower.contains("find") || lower.contains("query")
+        {
+            return String(format: NSLocalizedString("chat.status.searching_query", comment: ""), query)
+        }
+
+        if let rawURL = input["url"]?.stringValue,
+           let host = cleanHost(from: rawURL),
+           lower.contains("fetch") || lower.contains("extract") || lower.contains("scrape") || lower.contains("read") || lower.contains("get")
+        {
+            return String(format: NSLocalizedString("chat.status.fetching_host", comment: ""), host)
+        }
+
+        if lower.contains("search") {
+            return NSLocalizedString("chat.status.searching", comment: "")
+        }
+
+        if lower.contains("fetch") || lower.contains("extract") || lower.contains("scrape") {
+            return NSLocalizedString("chat.status.fetching_web", comment: "")
+        }
+
+        let readable = toolName
+            .replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard let first = readable.first else {
+            return NSLocalizedString("chat.status.processing", comment: "")
+        }
+        return "\(String(first).uppercased())\(readable.dropFirst())…"
+    }
+
+    private static func formatStepStatus(_ step: String) -> String {
+        switch step.lowercased() {
+        case "plan", "planning":
+            return NSLocalizedString("chat.status.planning", comment: "")
+        default:
+            return NSLocalizedString("chat.status.processing", comment: "")
+        }
+    }
+
+    private static func extractSearchQuery(from input: JSONValue) -> String? {
+        let keys = ["query", "q", "search_query", "searchQuery", "topic", "keywords"]
+        for key in keys {
+            if let value = cleanSingleLine(input[key]?.stringValue, maxLength: 48) {
+                return value
+            }
+        }
+        return nil
+    }
+
+    private static func cleanHost(from rawURL: String) -> String? {
+        guard let url = URL(string: rawURL.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = url.host?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !host.isEmpty
+        else {
+            return nil
+        }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    private static func cleanSingleLine(_ raw: String?, maxLength: Int = 72) -> String? {
+        guard let raw else { return nil }
+        let collapsed = raw
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !collapsed.isEmpty, collapsed.first != "{", collapsed.first != "[" else {
+            return nil
+        }
+        if collapsed.count <= maxLength {
+            return collapsed
+        }
+        return String(collapsed.prefix(maxLength - 1)) + "…"
     }
 }
 
