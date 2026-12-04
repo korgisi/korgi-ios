@@ -1444,6 +1444,7 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
 
     private static let sessionHeaderKey = "X-Korgi-AppMock-Session-ID"
     private static let handlersLock = OSAllocatedUnfairLock<[String: Handler]>(initialState: [:])
+    private let cancellationLock = OSAllocatedUnfairLock<Bool>(initialState: false)
 
     static func makeSession(handler: @escaping Handler) -> URLSession {
         let id = UUID().uuidString
@@ -1472,24 +1473,38 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
             nil
         }
         guard let handler else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            cancellationLock.withLock { isCancelled in
+                guard !isCancelled else { return }
+                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            }
             return
         }
         let client = self.client
         let protocolInstance = self
         DispatchQueue.global(qos: .userInitiated).async {
+            let outcome: Result<(HTTPURLResponse, Data), Error>
             do {
-                let (response, data) = try handler(request)
-                client?.urlProtocol(protocolInstance, didReceive: response, cacheStoragePolicy: .notAllowed)
-                client?.urlProtocol(protocolInstance, didLoad: data)
-                client?.urlProtocolDidFinishLoading(protocolInstance)
+                outcome = .success(try handler(request))
             } catch {
-                client?.urlProtocol(protocolInstance, didFailWithError: error)
+                outcome = .failure(error)
+            }
+            protocolInstance.cancellationLock.withLock { isCancelled in
+                guard !isCancelled else { return }
+                switch outcome {
+                case .success(let (response, data)):
+                    client?.urlProtocol(protocolInstance, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(protocolInstance, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(protocolInstance)
+                case .failure(let error):
+                    client?.urlProtocol(protocolInstance, didFailWithError: error)
+                }
             }
         }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        cancellationLock.withLock { $0 = true }
+    }
 }
 
 @MainActor

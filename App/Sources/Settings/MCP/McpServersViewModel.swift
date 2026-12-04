@@ -56,6 +56,9 @@ final class McpServersViewModel {
 
     private var mutationVersion: Int = 0
     private var toolResetEpochByServerId: [String: Int] = [:]
+    private var toolWriteVersionByServerId: [String: Int] = [:]
+    private var serverMutationEpochById: [String: Int] = [:]
+    private var inFlightToolLoadsByServerId: [String: (id: UUID, epoch: Int)] = [:]
 
     private enum SilentRefreshResult {
         case updated([McpServerResponse])
@@ -136,6 +139,7 @@ final class McpServersViewModel {
         do {
             let updated = try await apiClient.updateMcpServer(id: id, request)
             mutationVersion += 1
+            serverMutationEpochById[id, default: 0] += 1
             upsertServer(updated, insertAtTop: false)
             listErrorMessage = nil
             statusBannerByServerId[id] = bannerAfterSave(for: updated, isCreate: false)
@@ -155,6 +159,7 @@ final class McpServersViewModel {
     func toggleServerEnabled(_ server: McpServerResponse, enabled: Bool) async {
         guard !togglingServerIds.contains(server.id) else { return }
         togglingServerIds.insert(server.id)
+        let startServerEpoch = serverMutationEpochById[server.id, default: 0]
         defer { togglingServerIds.remove(server.id) }
 
         do {
@@ -162,13 +167,26 @@ final class McpServersViewModel {
                 id: server.id,
                 UpdateMcpServerRequest(enabled: enabled)
             )
+            guard serverMutationEpochById[server.id, default: 0] == startServerEpoch,
+                  self.server(id: server.id) != nil
+            else {
+                return
+            }
             mutationVersion += 1
+            serverMutationEpochById[server.id, default: 0] += 1
             upsertServer(updated, insertAtTop: false)
             statusBannerByServerId[server.id] = nil
             if enabled && updated.status == .connected {
                 await loadTools(for: server.id)
+            } else if !enabled || updated.status == .needsAuth || updated.status == .disabled {
+                resetToolsCache(for: server.id, keepEmptyArray: true)
             }
         } catch let error {
+            guard serverMutationEpochById[server.id, default: 0] == startServerEpoch,
+                  self.server(id: server.id) != nil
+            else {
+                return
+            }
             statusBannerByServerId[server.id] = McpBannerMessage(
                 text: Self.formatError(error, fallbackKey: "settings.mcp.error.save"),
                 tone: .error
@@ -184,6 +202,7 @@ final class McpServersViewModel {
         do {
             _ = try await apiClient.deleteMcpServer(id: id)
             mutationVersion += 1
+            serverMutationEpochById[id, default: 0] += 1
             servers.removeAll { $0.id == id }
             clearState(for: id)
             listErrorMessage = nil
@@ -199,14 +218,29 @@ final class McpServersViewModel {
     // MARK: - Tools & Test Connection
 
     func loadTools(for serverId: String) async {
-        guard !loadingToolsServerIds.contains(serverId) else { return }
+        let currentEpoch = toolResetEpochByServerId[serverId, default: 0]
+        if let existingLoad = inFlightToolLoadsByServerId[serverId],
+           existingLoad.epoch == currentEpoch
+        {
+            return
+        }
+
+        let loadId = UUID()
+        inFlightToolLoadsByServerId[serverId] = (loadId, currentEpoch)
         loadingToolsServerIds.insert(serverId)
-        let startEpoch = toolResetEpochByServerId[serverId, default: 0]
-        defer { loadingToolsServerIds.remove(serverId) }
+        let startWriteVersion = toolWriteVersionByServerId[serverId, default: 0]
+        defer {
+            if inFlightToolLoadsByServerId[serverId]?.id == loadId {
+                inFlightToolLoadsByServerId.removeValue(forKey: serverId)
+                loadingToolsServerIds.remove(serverId)
+            }
+        }
 
         do {
             let fetchedTools = try await apiClient.listMcpServerTools(id: serverId)
-            guard toolResetEpochByServerId[serverId, default: 0] == startEpoch,
+            guard inFlightToolLoadsByServerId[serverId]?.id == loadId,
+                  toolResetEpochByServerId[serverId, default: 0] == currentEpoch,
+                  toolWriteVersionByServerId[serverId, default: 0] == startWriteVersion,
                   server(id: serverId) != nil
             else {
                 return
@@ -215,7 +249,8 @@ final class McpServersViewModel {
             loadedToolsServerIds.insert(serverId)
             syncServerToolCounts(serverId: serverId, tools: fetchedTools)
         } catch let error {
-            guard toolResetEpochByServerId[serverId, default: 0] == startEpoch,
+            guard inFlightToolLoadsByServerId[serverId]?.id == loadId,
+                  toolResetEpochByServerId[serverId, default: 0] == currentEpoch,
                   let existing = server(id: serverId)
             else {
                 return
@@ -241,6 +276,7 @@ final class McpServersViewModel {
         defer { togglingToolKeys.remove(key) }
 
         let startEpoch = toolResetEpochByServerId[serverId, default: 0]
+        toolWriteVersionByServerId[serverId, default: 0] += 1
         let previousTools = toolsByServerId[serverId] ?? []
         let previousEnabled = previousTools.first(where: { $0.name == toolName })?.enabled
 
@@ -269,6 +305,7 @@ final class McpServersViewModel {
             else {
                 return
             }
+            toolWriteVersionByServerId[serverId, default: 0] += 1
             var latest = toolsByServerId[serverId] ?? previousTools
             if let index = latest.firstIndex(where: { $0.name == updatedTool.name }) {
                 latest[index] = updatedTool
@@ -283,6 +320,7 @@ final class McpServersViewModel {
             else {
                 return
             }
+            toolWriteVersionByServerId[serverId, default: 0] += 1
             // Roll back only the failed tool in the current tool array so concurrent toggles
             // on other tools are preserved.
             var currentTools = toolsByServerId[serverId] ?? previousTools
@@ -309,14 +347,23 @@ final class McpServersViewModel {
     func testConnection(for serverId: String) async {
         guard !testingServerIds.contains(serverId) else { return }
         testingServerIds.insert(serverId)
+        let startResetEpoch = toolResetEpochByServerId[serverId, default: 0]
+        let startServerEpoch = serverMutationEpochById[serverId, default: 0]
         statusBannerByServerId[serverId] = nil
         defer { testingServerIds.remove(serverId) }
 
         do {
             let result = try await apiClient.testMcpServer(id: serverId)
+            guard toolResetEpochByServerId[serverId, default: 0] == startResetEpoch,
+                  serverMutationEpochById[serverId, default: 0] == startServerEpoch,
+                  server(id: serverId) != nil
+            else {
+                return
+            }
             mutationVersion += 1
             lastTestResultByServerId[serverId] = result
             if result.status == .connected {
+                toolWriteVersionByServerId[serverId, default: 0] += 1
                 toolsByServerId[serverId] = result.tools
                 loadedToolsServerIds.insert(serverId)
                 statusBannerByServerId[serverId] = McpBannerMessage(
@@ -339,6 +386,12 @@ final class McpServersViewModel {
             }
             await refreshSingleServerListSilently()
         } catch let error {
+            guard toolResetEpochByServerId[serverId, default: 0] == startResetEpoch,
+                  serverMutationEpochById[serverId, default: 0] == startServerEpoch,
+                  server(id: serverId) != nil
+            else {
+                return
+            }
             statusBannerByServerId[serverId] = McpBannerMessage(
                 text: Self.formatError(error, fallbackKey: "settings.mcp.test.failed"),
                 tone: .error
@@ -409,6 +462,7 @@ final class McpServersViewModel {
         do {
             let updated = try await apiClient.revokeMcpServerAuth(id: serverId)
             mutationVersion += 1
+            serverMutationEpochById[serverId, default: 0] += 1
             upsertServer(updated, insertAtTop: false)
             resetToolsCache(for: serverId, keepEmptyArray: true)
             lastTestResultByServerId[serverId] = nil
@@ -463,23 +517,34 @@ final class McpServersViewModel {
         switch outcome {
         case .success(let serverId):
             let targetId = fallbackServerId ?? serverId
-            let refreshResult = await refreshSingleServerListSilently()
             guard let targetId else {
+                _ = await refreshSingleServerListSilently()
                 let message = NSLocalizedString("settings.mcp.oauth.error.verify", comment: "")
                 listErrorMessage = message
                 return .failed(message)
             }
 
-            let refreshedServer: McpServerResponse?
-            switch refreshResult {
-            case .updated(let fetched):
-                refreshedServer = fetched.first { $0.id == targetId }
-            case .skippedDueToConcurrentMutation:
+            var refreshedServer: McpServerResponse?
+            var didVerifyFromNetwork = false
+            for _ in 0..<3 {
+                switch await refreshSingleServerListSilently() {
+                case .updated(let fetched):
+                    refreshedServer = fetched.first { $0.id == targetId }
+                    didVerifyFromNetwork = true
+                case .skippedDueToConcurrentMutation:
+                    continue
+                case .failed:
+                    let message = NSLocalizedString("settings.mcp.oauth.error.verify", comment: "")
+                    statusBannerByServerId[targetId] = McpBannerMessage(text: message, tone: .error)
+                    return .failed(message)
+                }
+                if didVerifyFromNetwork {
+                    break
+                }
+            }
+
+            if !didVerifyFromNetwork {
                 refreshedServer = server(id: targetId)
-            case .failed:
-                let message = NSLocalizedString("settings.mcp.oauth.error.verify", comment: "")
-                statusBannerByServerId[targetId] = McpBannerMessage(text: message, tone: .error)
-                return .failed(message)
             }
 
             guard let refreshedServer, refreshedServer.authState == .authenticated else {
@@ -490,7 +555,19 @@ final class McpServersViewModel {
                 return .failed(message)
             }
 
+            let postAuthEpoch = toolResetEpochByServerId[targetId, default: 0]
             await loadTools(for: targetId)
+
+            guard toolResetEpochByServerId[targetId, default: 0] == postAuthEpoch,
+                  server(id: targetId)?.authState == .authenticated
+            else {
+                let message = NSLocalizedString("settings.mcp.oauth.error.verify", comment: "")
+                if server(id: targetId) != nil && statusBannerByServerId[targetId] == nil {
+                    statusBannerByServerId[targetId] = McpBannerMessage(text: message, tone: .error)
+                }
+                return .failed(message)
+            }
+
             statusBannerByServerId[targetId] = McpBannerMessage(
                 text: NSLocalizedString("settings.mcp.oauth.signed_in", comment: ""),
                 tone: .success

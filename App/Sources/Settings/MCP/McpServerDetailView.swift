@@ -21,7 +21,10 @@ struct McpServerDetailView: View {
     }
 
     private var tools: [McpToolInfo] {
-        viewModel.tools(for: serverId)
+        guard let server, server.authState != .needsAuth, server.status != .needsAuth else {
+            return []
+        }
+        return viewModel.tools(for: serverId)
     }
 
     private var isLoadingTools: Bool {
