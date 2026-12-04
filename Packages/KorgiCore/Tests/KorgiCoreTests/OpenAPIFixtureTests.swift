@@ -116,7 +116,9 @@ struct OpenAPIFixtureTests {
             #expect(decoded.rawValue == raw)
             if case .unknown = decoded { Issue.record("RunTrigger missing '\(raw)'") }
         }
-        #expect(try decoder.decode(RunTrigger.self, from: Data("\"goal\"".utf8)) == .unknown("goal"))
+        #expect(try decoder.decode(RunTrigger.self, from: Data("\"goal\"".utf8)) == .goal)
+        #expect(try decoder.decode(RunTrigger.self, from: Data("\"bot_consult\"".utf8)) == .botConsult)
+        #expect(try decoder.decode(RunTrigger.self, from: Data("\"future_trigger\"".utf8)) == .unknown("future_trigger"))
 
         for raw in try enumValues(schema: "Device", property: "environment") {
             let decoded = try decoder.decode(DeviceEnvironment.self, from: Data("\"\(raw)\"".utf8))

@@ -72,6 +72,8 @@ public struct StreamingTurnState: Equatable, Hashable, Sendable {
     public var compactionNoticeVisible: Bool
     public var queuedMessages: [QueuedMessage]
     public var todos: [TodoItem]
+    public var hasReceivedTodos: Bool
+    public var activeGoal: GoalDetail?
     public var pendingQuestions: [StreamingDataEvent]
     public var pendingPermissions: [StreamingDataEvent]
     public var speakingBotName: String?
@@ -90,6 +92,8 @@ public struct StreamingTurnState: Equatable, Hashable, Sendable {
         compactionNoticeVisible: Bool = false,
         queuedMessages: [QueuedMessage] = [],
         todos: [TodoItem] = [],
+        hasReceivedTodos: Bool = false,
+        activeGoal: GoalDetail? = nil,
         pendingQuestions: [StreamingDataEvent] = [],
         pendingPermissions: [StreamingDataEvent] = [],
         speakingBotName: String? = nil,
@@ -107,6 +111,8 @@ public struct StreamingTurnState: Equatable, Hashable, Sendable {
         self.compactionNoticeVisible = compactionNoticeVisible
         self.queuedMessages = queuedMessages
         self.todos = todos
+        self.hasReceivedTodos = hasReceivedTodos
+        self.activeGoal = activeGoal
         self.pendingQuestions = pendingQuestions
         self.pendingPermissions = pendingPermissions
         self.speakingBotName = speakingBotName
@@ -299,8 +305,16 @@ public enum ChatStreamReducer {
                let decoded = try? KorgiCoding.makeDecoder().decode([TodoItem].self, from: encoded)
             {
                 state.todos = decoded
+                state.hasReceivedTodos = true
             }
             upsertDataSegment(&state, type: type, id: id ?? "todo", data: data)
+
+        case "data-goal":
+            if let parsedGoal = GoalDetail.fromStreamData(data) {
+                state.activeGoal = parsedGoal
+            }
+            let eventId = id ?? data["id"]?.stringValue ?? data["goalId"]?.stringValue ?? "goal"
+            upsertDataSegment(&state, type: type, id: eventId, data: data)
 
         case "data-question":
             let event = StreamingDataEvent(id: id ?? data["requestId"]?.stringValue ?? UUID().uuidString, type: type, data: data)

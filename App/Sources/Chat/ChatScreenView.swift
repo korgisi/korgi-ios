@@ -29,6 +29,7 @@ struct ChatScreenView: View {
     let onOpenNotifications: () -> Void
     let onCreateBotTapped: () -> Void
     let onTapModelPicker: () -> Void
+    let onOpenGoalLimitsSettings: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -66,7 +67,7 @@ struct ChatScreenView: View {
     private var hasTopStatusBanners: Bool {
         viewModel.isOffline
             || (viewModel.isIncognito && !viewModel.canToggleIncognito)
-            || !(viewModel.activeGoalStatus?.isEmpty ?? true)
+            || viewModel.hasVisibleGoalBanner
     }
 
     var body: some View {
@@ -91,8 +92,33 @@ struct ChatScreenView: View {
                         incognitoLockedBar
                     }
 
-                    if let goalStatus = viewModel.activeGoalStatus, !goalStatus.isEmpty {
-                        activeGoalBanner(status: goalStatus)
+                    if viewModel.hasVisibleGoalBanner {
+                        GoalProgressBannerView(
+                            goal: viewModel.visibleGoalBannerGoal,
+                            fallbackStatus: viewModel.activeGoalStatus,
+                            todos: viewModel.todos,
+                            todoProgress: viewModel.goalTodoProgress,
+                            isHighlighted: viewModel.isGoalBannerHighlighted,
+                            isActionInFlight: viewModel.isGoalActionInFlight,
+                            isOffline: viewModel.isOffline,
+                            actionError: viewModel.goalActionError,
+                            onPause: {
+                                Task { await viewModel.pauseActiveGoal() }
+                            },
+                            onResume: { extendBudget in
+                                Task { await viewModel.resumeActiveGoal(extendBudget: extendBudget) }
+                            },
+                            onCancel: { goalId in
+                                Task { await viewModel.cancelGoal(id: goalId) }
+                            },
+                            onDismissTerminal: {
+                                viewModel.dismissTerminalGoalBanner()
+                            },
+                            onDismissError: {
+                                viewModel.dismissGoalActionError()
+                            },
+                            onOpenGoalLimitsSettings: onOpenGoalLimitsSettings
+                        )
                     }
                 }
             }
@@ -848,65 +874,7 @@ struct ChatScreenView: View {
         }
     }
 
-    // MARK: - Goal, Run Status & Error Banners
-
-    private func activeGoalBanner(status: String) -> some View {
-        let normalized = status.lowercased()
-        let iconName: String = switch normalized {
-        case "completed": "checkmark.circle.fill"
-        case "paused": "pause.circle.fill"
-        case "failed": "exclamationmark.triangle.fill"
-        default: "target"
-        }
-        let tintColor: Color = switch normalized {
-        case "completed": .green
-        case "paused", "failed": .orange
-        default: KorgiTheme.primary
-        }
-
-        return HStack(spacing: 8) {
-            Image(systemName: iconName)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(tintColor)
-            Text(NSLocalizedString("chat.goal.banner_prefix", comment: ""))
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(KorgiTheme.textPrimary)
-            Text(localizedGoalStatus(status))
-                .font(.caption.weight(.medium))
-                .foregroundStyle(tintColor)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .background(tintColor.opacity(0.14), in: Capsule())
-            Spacer()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(
-            viewModel.isGoalBannerHighlighted
-                ? tintColor.opacity(0.16)
-                : Color.clear
-        )
-        .background(.ultraThinMaterial)
-        .overlay(alignment: .bottom) {
-            Divider()
-        }
-        .animation(.easeInOut(duration: 0.25), value: viewModel.isGoalBannerHighlighted)
-    }
-
-    private func localizedGoalStatus(_ raw: String) -> String {
-        switch raw.lowercased() {
-        case "active", "running":
-            NSLocalizedString("goal.status.active", comment: "")
-        case "completed":
-            NSLocalizedString("goal.status.completed", comment: "")
-        case "paused":
-            NSLocalizedString("goal.status.paused", comment: "")
-        case "failed":
-            NSLocalizedString("goal.status.failed", comment: "")
-        default:
-            raw.capitalized
-        }
-    }
+    // MARK: - Run Status & Error Banners
 
     @ViewBuilder
     private func pendingRequestCard(_ request: PendingRunRequest) -> some View {

@@ -126,6 +126,58 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
         try await http.send(APIEndpoint(method: .post, path: "/api/v1/runs/\(escapePath(id))/stop"))
     }
 
+    // MARK: - Goals
+
+    public func createGoal(
+        chatId: String,
+        request: CreateGoalRequest
+    ) async throws(KorgiAPIError) -> GoalDetail {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/chats/\(escapePath(chatId))/goals"),
+            body: request
+        )
+    }
+
+    public func listGoals(
+        status: GoalStatus? = nil,
+        botId: String? = nil,
+        chatId: String? = nil
+    ) async throws(KorgiAPIError) -> [GoalDetail] {
+        var queryItems: [URLQueryItem] = []
+        if let status {
+            queryItems.append(URLQueryItem(name: "status", value: status.rawValue))
+        }
+        if let botId, !botId.isEmpty {
+            queryItems.append(URLQueryItem(name: "botId", value: botId))
+        }
+        if let chatId, !chatId.isEmpty {
+            queryItems.append(URLQueryItem(name: "chatId", value: chatId))
+        }
+        return try await http.send(APIEndpoint(method: .get, path: "/api/v1/goals", queryItems: queryItems))
+    }
+
+    public func getGoal(id: String) async throws(KorgiAPIError) -> GoalDetail {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/goals/\(escapePath(id))"))
+    }
+
+    public func pauseGoal(id: String) async throws(KorgiAPIError) -> GoalDetail {
+        try await http.send(APIEndpoint(method: .post, path: "/api/v1/goals/\(escapePath(id))/pause"))
+    }
+
+    public func resumeGoal(
+        id: String,
+        request: ResumeGoalRequest = ResumeGoalRequest()
+    ) async throws(KorgiAPIError) -> GoalDetail {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/goals/\(escapePath(id))/resume"),
+            body: request
+        )
+    }
+
+    public func cancelGoal(id: String) async throws(KorgiAPIError) -> GoalDetail {
+        try await http.send(APIEndpoint(method: .post, path: "/api/v1/goals/\(escapePath(id))/cancel"))
+    }
+
     // MARK: - Bots
 
     /// Fetches the user's Korgi bots without swallowing `404 not_found`.

@@ -39,6 +39,7 @@
 		9DE78E6B0E25EF809344807E /* NotificationsSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF3D6111A2F528D2A8A1A753 /* NotificationsSheetView.swift */; };
 		9FBD319E4B50DF02C93B7252 /* ChatMessageRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99DC601C53B62A99FCC58F63 /* ChatMessageRow.swift */; };
 		9FE35799B7BBAB745E4EFFC8 /* ChatComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BAA9FDD8D7246E171BE0ED1 /* ChatComposerView.swift */; };
+		A8C8071858BF92AFB0CB5056 /* GoalProgressBannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C1D4B32DC71974789388F5B /* GoalProgressBannerView.swift */; };
 		AD86A213B0ADFF3131916169 /* NotificationSettingsSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AC5D114C03B0EC80DEF0415 /* NotificationSettingsSheetView.swift */; };
 		AE235C3843BEAB7358AAF58A /* PushNotificationBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28432E786B31EAEE575F9D94 /* PushNotificationBridge.swift */; };
 		AFFBC07A24AE3C7A56EFFB29 /* KorgiNotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -124,6 +125,7 @@
 		462545F8D6F9DA6B85E60245 /* AuthenticatedHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticatedHomeView.swift; sourceTree = "<group>"; };
 		479976CA21122B7D3C9C4FD1 /* AttachmentPreprocessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentPreprocessor.swift; sourceTree = "<group>"; };
 		4C0D7750898FD83265C629C3 /* AppSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSessionController.swift; sourceTree = "<group>"; };
+		4C1D4B32DC71974789388F5B /* GoalProgressBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoalProgressBannerView.swift; sourceTree = "<group>"; };
 		4C39A702B7A3D7BE5F0C564D /* MemoriesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoriesSettingsView.swift; sourceTree = "<group>"; };
 		53FF7048F9AE398B2D457C63 /* PersonaSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonaSettingsView.swift; sourceTree = "<group>"; };
 		563388F78C7EE04D32C9D6DF /* PendingAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingAttachment.swift; sourceTree = "<group>"; };
@@ -239,6 +241,7 @@
 				99DC601C53B62A99FCC58F63 /* ChatMessageRow.swift */,
 				DD8EE19A07F4CF342649B8BE /* ChatScreenView.swift */,
 				94AC6824A7C642FF7A5A4E91 /* ChatViewModel.swift */,
+				4C1D4B32DC71974789388F5B /* GoalProgressBannerView.swift */,
 				CE98A2F9270E6A5E8055569B /* MarkdownMessageView.swift */,
 				19067D958BAA96CFE0CEB177 /* ModelPickerOverlay.swift */,
 				BB9503AEE1A85A3047182990 /* PendingRequestCardsView.swift */,
@@ -587,6 +590,7 @@
 				E098F5CF0A13EDDA9AF3A242 /* ChatViewModel.swift in Sources */,
 				E5FA4420BBF824DB1CA63246 /* DefaultModelSettingsView.swift in Sources */,
 				64D7CA977C2921B3434BDE89 /* GoalLimitsSettingsView.swift in Sources */,
+				A8C8071858BF92AFB0CB5056 /* GoalProgressBannerView.swift in Sources */,
 				23051F15E9D3B14A25A00A5A /* InAppNotificationBannerView.swift in Sources */,
 				3216A7C1ACE3249F662BF1BF /* InlineErrorBanner.swift in Sources */,
 				F7B5C93CB57259703E258AF2 /* KorgiApp.swift in Sources */,

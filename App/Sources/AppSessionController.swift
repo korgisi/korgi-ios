@@ -38,6 +38,7 @@ struct RealtimeGoalUpdatedSignal: Equatable {
     let chatId: String
     let goalId: String?
     let status: String?
+    let goal: GoalDetail?
     let nonce: UUID
 }
 
@@ -1279,23 +1280,33 @@ final class AppSessionController {
             await refreshBots()
             await reloadFilteredChats()
 
-        case .goalUpdated(let chatId, let goalId, let status):
-            if let chatId {
+        case .goalUpdated(let chatId, let goalId, let status, let goal):
+            let resolvedChatId = goal?.chatId ?? chatId
+            if let resolvedChatId {
                 chatListReloadSequence += 1
-                let normalizedStatus = status?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolvedGoalId = goal?.id ?? goalId
+                let normalizedStatus = (goal?.status.rawValue ?? status)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let parsedStatus = normalizedStatus.flatMap { $0.isEmpty ? nil : GoalStatus(rawValue: $0) }
+                let sidebarStatus: String? = if let parsedStatus, parsedStatus.isNonTerminal {
+                    parsedStatus.rawValue
+                } else {
+                    nil
+                }
                 let signal = RealtimeGoalUpdatedSignal(
-                    chatId: chatId,
-                    goalId: goalId,
+                    chatId: resolvedChatId,
+                    goalId: resolvedGoalId,
                     status: normalizedStatus,
+                    goal: goal,
                     nonce: UUID()
                 )
-                if let normalizedStatus, !normalizedStatus.isEmpty {
-                    liveGoalStatusByChatId[chatId] = signal
+                if sidebarStatus != nil {
+                    liveGoalStatusByChatId[resolvedChatId] = signal
                 } else {
-                    liveGoalStatusByChatId.removeValue(forKey: chatId)
+                    liveGoalStatusByChatId.removeValue(forKey: resolvedChatId)
                 }
-                cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
-                    item.updating(activeGoalStatus: .some(normalizedStatus))
+                cachedChatList = cachedChatList.updatingItem(id: resolvedChatId) { item in
+                    item.updating(activeGoalStatus: .some(sidebarStatus))
                 }
                 lastGoalUpdatedSignal = signal
             }
@@ -1354,10 +1365,43 @@ final class AppSessionController {
     }
 
     func effectiveGoalStatus(for chat: ChatListItem) -> String? {
-        if let serverStatus = chat.activeGoalStatus, !serverStatus.isEmpty {
-            return serverStatus
+        if let liveRaw = liveGoalStatusByChatId[chat.id]?.status?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !liveRaw.isEmpty
+        {
+            let liveStatus = GoalStatus(rawValue: liveRaw)
+            if liveStatus.isNonTerminal {
+                return liveStatus.rawValue
+            }
         }
-        return liveGoalStatusByChatId[chat.id]?.status
+        if let serverStatus = chat.activeGoalStatusEnum,
+           serverStatus.isNonTerminal
+        {
+            return serverStatus.rawValue
+        }
+        return nil
+    }
+
+    func updateLocalChatGoalStatus(chatId: String, goal: GoalDetail?) {
+        chatListReloadSequence += 1
+        let sidebarStatus: String? = if let goal, goal.status.isNonTerminal {
+            goal.status.rawValue
+        } else {
+            nil
+        }
+        if let goal, let sidebarStatus {
+            liveGoalStatusByChatId[chatId] = RealtimeGoalUpdatedSignal(
+                chatId: chatId,
+                goalId: goal.id,
+                status: sidebarStatus,
+                goal: goal,
+                nonce: UUID()
+            )
+        } else {
+            liveGoalStatusByChatId.removeValue(forKey: chatId)
+        }
+        cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
+            item.updating(activeGoalStatus: .some(sidebarStatus))
+        }
     }
 
     func isChatRunning(_ chatId: String) -> Bool {
@@ -1397,7 +1441,9 @@ final class AppSessionController {
     private func reconcileLiveStatuses(against list: ChatList) {
         let itemsById = Dictionary(uniqueKeysWithValues: list.allItems.map { ($0.id, $0) })
         for (chatId, goalSignal) in liveGoalStatusByChatId {
-            if let item = itemsById[chatId], item.activeGoalStatus == goalSignal.status {
+            if let item = itemsById[chatId],
+               item.activeGoalStatus == goalSignal.status || item.activeGoalStatus == nil
+            {
                 liveGoalStatusByChatId.removeValue(forKey: chatId)
             }
         }

@@ -21,13 +21,23 @@ final class ChatViewModel {
     private(set) var chatId: String
     private(set) var isExistingChat: Bool
     var title: String
-    var isIncognito: Bool
+    var isIncognito: Bool {
+        didSet {
+            if isIncognito {
+                goalModeEnabled = false
+            }
+        }
+    }
     var selectedModelId: String?
     var activeBot: BotSummary?
     private(set) var activeBotId: String?
     var goalModeEnabled: Bool = false
+    private(set) var activeGoal: GoalDetail?
     private(set) var activeGoalId: String?
     private(set) var activeGoalStatus: String?
+    private(set) var isGoalActionInFlight: Bool = false
+    private(set) var goalActionError: String?
+    private(set) var dismissedTerminalGoalId: String?
     var pendingScrollTarget: ChatScrollTarget?
     private(set) var highlightedRequestId: String?
     private(set) var isGoalBannerHighlighted: Bool = false
@@ -51,6 +61,7 @@ final class ChatViewModel {
     private(set) var toast: KorgiToast?
     private(set) var lastFailedPrompt: String?
     private var lastFailedFileParts: [MessagePart] = []
+    private var lastFailedGoalMode: Bool = false
 
     // MARK: - Composer & Attachments
 
@@ -77,9 +88,55 @@ final class ChatViewModel {
         max(0, AttachmentPolicy.maxUploadFiles - pendingAttachments.count)
     }
 
+    var hasActiveOrWaitingGoal: Bool {
+        if let activeGoal {
+            return activeGoal.status.isActiveOrWaiting
+        }
+        if let raw = activeGoalStatus, !raw.isEmpty {
+            return GoalStatus(rawValue: raw).isActiveOrWaiting
+        }
+        return false
+    }
+
+    /// Shows the one-tap Goal toggle when starting a new objective is valid (not incognito,
+    /// not currently streaming, not waiting on a pending question/permission, and no goal is
+    /// already active or waiting for input).
+    var showsGoalModeToggle: Bool {
+        !isIncognito && !isStreaming && waitingInputRunId == nil && !hasActiveOrWaitingGoal
+    }
+
+    /// Whether sending the current composer message will start a new Goal run.
+    var isGoalModeActiveForSend: Bool {
+        goalModeEnabled && showsGoalModeToggle
+    }
+
+    /// The goal to display in the pinned chat banner, hiding a terminal goal once dismissed.
+    var visibleGoalBannerGoal: GoalDetail? {
+        guard let activeGoal else { return nil }
+        if activeGoal.status.isTerminal && dismissedTerminalGoalId == activeGoal.id {
+            return nil
+        }
+        return activeGoal
+    }
+
+    var hasVisibleGoalBanner: Bool {
+        if visibleGoalBannerGoal != nil {
+            return true
+        }
+        guard activeGoal == nil else { return false }
+        return !(activeGoalStatus?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    }
+
+    var goalTodoProgress: GoalTodoProgress {
+        GoalTodoProgress.from(todos: todos)
+    }
+
     var canSendCurrentMessage: Bool {
         let hasText = !composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasUploadedFiles = !uploadedAttachments.isEmpty
+        if isGoalModeActiveForSend {
+            return !isOffline && !hasUploadingAttachments && hasText
+        }
         return !isOffline && !hasUploadingAttachments && (hasText || hasUploadedFiles)
     }
 
@@ -168,6 +225,7 @@ final class ChatViewModel {
     private var pendingBookmarkMessageIds: Set<String> = []
     private var bookmarkMutationVersion: Int = 0
     private var requestMutationVersion: Int = 0
+    private var goalMutationVersion: Int = 0
     private var streamAttachGeneration: Int = 0
     private var chatGeneration: Int = 0
 
@@ -180,6 +238,7 @@ final class ChatViewModel {
         botId: String? = nil,
         bot: BotSummary? = nil,
         initialDetail: ChatDetail? = nil,
+        initialGoalDetail: GoalDetail? = nil,
         initialGoalStatus: String? = nil,
         initialGoalId: String? = nil,
         initialScrollTarget: ChatScrollTarget? = nil
@@ -199,6 +258,7 @@ final class ChatViewModel {
             self.queuedMessages = initialDetail.queuedMessages
             self.todos = initialDetail.todos
             self.pendingRequests = initialDetail.pendingRequests
+            self.activeGoal = initialDetail.activeGoal ?? initialGoalDetail
         } else {
             self.chatId = chatId ?? ClientIDGenerator.makeID()
             self.isExistingChat = chatId != nil
@@ -209,9 +269,10 @@ final class ChatViewModel {
             self.activeBot = bot ?? self.activeBotId.flatMap { id in
                 controller.cachedBots.first { $0.id == id }
             }
+            self.activeGoal = initialGoalDetail
         }
-        self.activeGoalStatus = initialGoalStatus
-        self.activeGoalId = initialGoalId
+        self.activeGoalId = self.activeGoal?.id ?? initialGoalId
+        self.activeGoalStatus = self.activeGoal?.status.rawValue ?? initialGoalStatus
         self.pendingScrollTarget = initialScrollTarget
         self.isOffline = controller.isOffline
     }
@@ -261,8 +322,13 @@ final class ChatViewModel {
         activeBot = bot
         activeBotId = bot?.id
         selectedModelId = nil
+        goalModeEnabled = false
+        activeGoal = nil
         activeGoalId = nil
         activeGoalStatus = nil
+        isGoalActionInFlight = false
+        goalActionError = nil
+        dismissedTerminalGoalId = nil
         pendingScrollTarget = nil
         highlightedRequestId = nil
         isGoalBannerHighlighted = false
@@ -280,12 +346,14 @@ final class ChatViewModel {
         toast = nil
         lastFailedPrompt = nil
         lastFailedFileParts = []
+        lastFailedGoalMode = false
         composerText = ""
         pendingAttachments = []
         attachmentError = nil
         pendingBookmarkMessageIds = []
         bookmarkMutationVersion += 1
         requestMutationVersion += 1
+        goalMutationVersion += 1
         streamAttachGeneration += 1
         chatGeneration += 1
     }
@@ -335,13 +403,41 @@ final class ChatViewModel {
 
     func applyGoalUpdated(_ signal: RealtimeGoalUpdatedSignal) {
         guard signal.chatId == chatId else { return }
+        if let goal = signal.goal {
+            let previousStatus = activeGoal?.status
+            let shouldAttachNextSegment = goal.status == .active && !isStreaming && isExistingChat
+            let shouldRefreshCompletedTurn = previousStatus?.isActiveOrWaiting == true
+                && !goal.status.isActiveOrWaiting
+                && !isStreaming
+                && isExistingChat
+            applyLiveGoalDetail(goal)
+            if shouldAttachNextSegment {
+                Task { @MainActor [weak self] in
+                    await self?.attachIfActiveRun()
+                }
+            } else if shouldRefreshCompletedTurn {
+                Task { @MainActor [weak self] in
+                    await self?.fetchStoredChat(keepStreamingErrorOnFailure: false)
+                }
+            }
+            return
+        }
+
+        goalMutationVersion += 1
         if let goalId = signal.goalId, !goalId.isEmpty {
             activeGoalId = goalId
         }
         if let status = signal.status, !status.isEmpty {
             activeGoalStatus = status
-        } else {
+        } else if activeGoal?.status.isTerminal != true {
             activeGoalStatus = nil
+            activeGoal = nil
+        }
+
+        if let goalId = signal.goalId, !goalId.isEmpty {
+            Task { @MainActor [weak self] in
+                await self?.refreshGoalDetail(id: goalId)
+            }
         }
     }
 
@@ -372,8 +468,246 @@ final class ChatViewModel {
         }
     }
 
+    // MARK: - Goal Mode Controls & Sync
+
+    func pauseActiveGoal() async {
+        guard let goalId = activeGoal?.id ?? activeGoalId, !goalId.isEmpty else { return }
+        guard !isGoalActionInFlight else { return }
+        guard !isOffline else {
+            goalActionError = NSLocalizedString("offline.banner", comment: "")
+            return
+        }
+
+        let startGeneration = chatGeneration
+        let targetChatId = chatId
+        let startGoalVersion = goalMutationVersion
+        isGoalActionInFlight = true
+        goalActionError = nil
+        defer {
+            if chatGeneration == startGeneration {
+                isGoalActionInFlight = false
+            }
+        }
+
+        do {
+            let updated = try await controller.apiClient.pauseGoal(id: goalId)
+            guard chatGeneration == startGeneration, chatId == targetChatId else { return }
+            isOffline = false
+            if goalMutationVersion == startGoalVersion {
+                applyLiveGoalDetail(updated)
+            } else {
+                await refreshGoalDetail(id: goalId)
+            }
+        } catch let error {
+            guard chatGeneration == startGeneration, chatId == targetChatId else { return }
+            if error.isOfflineError {
+                isOffline = true
+            }
+            if error.errorCode == .conflict {
+                await refreshGoalDetail(id: goalId)
+                guard chatGeneration == startGeneration, chatId == targetChatId else { return }
+                await fetchStoredChat(keepStreamingErrorOnFailure: false)
+                guard chatGeneration == startGeneration, chatId == targetChatId else { return }
+            }
+            if error.errorCode != .unauthorized && error.errorCode != .appOutdated {
+                goalActionError = localizedGoalActionError(for: error)
+            }
+        }
+    }
+
+    func resumeActiveGoal(extendBudget: Bool) async {
+        guard let goalId = activeGoal?.id ?? activeGoalId, !goalId.isEmpty else { return }
+        guard !isGoalActionInFlight else { return }
+        guard !isOffline else {
+            goalActionError = NSLocalizedString("offline.banner", comment: "")
+            return
+        }
+
+        let startGeneration = chatGeneration
+        let targetChatId = chatId
+        let startGoalVersion = goalMutationVersion
+        isGoalActionInFlight = true
+        goalActionError = nil
+        defer {
+            if chatGeneration == startGeneration {
+                isGoalActionInFlight = false
+            }
+        }
+
+        do {
+            let updated = try await controller.apiClient.resumeGoal(
+                id: goalId,
+                request: ResumeGoalRequest(extendBudget: extendBudget)
+            )
+            guard chatGeneration == startGeneration, chatId == targetChatId else { return }
+            isOffline = false
+            if goalMutationVersion == startGoalVersion {
+                applyLiveGoalDetail(updated)
+                if updated.status == .active && !isStreaming {
+                    await attachIfActiveRun()
+                }
+            } else {
+                await refreshGoalDetail(id: goalId)
+            }
+        } catch let error {
+            guard chatGeneration == startGeneration, chatId == targetChatId else { return }
+            if error.isOfflineError {
+                isOffline = true
+            }
+            if error.errorCode == .conflict {
+                await refreshGoalDetail(id: goalId)
+                guard chatGeneration == startGeneration, chatId == targetChatId else { return }
+                await fetchStoredChat(keepStreamingErrorOnFailure: false)
+                guard chatGeneration == startGeneration, chatId == targetChatId else { return }
+            }
+            if error.errorCode != .unauthorized && error.errorCode != .appOutdated {
+                goalActionError = localizedGoalActionError(for: error)
+            }
+        }
+    }
+
+    func cancelActiveGoal() async {
+        guard let goalId = activeGoal?.id ?? activeGoalId, !goalId.isEmpty else { return }
+        await cancelGoal(id: goalId)
+    }
+
+    /// Cancels a specific goal captured when the user opened confirmation so a concurrent
+    /// goal transition can never accidentally cancel a newer goal.
+    func cancelGoal(id goalId: String) async {
+        guard !goalId.isEmpty else { return }
+        let currentGoalId = activeGoal?.id ?? activeGoalId
+        guard currentGoalId == goalId else { return }
+        guard !isGoalActionInFlight else { return }
+        guard !isOffline else {
+            goalActionError = NSLocalizedString("offline.banner", comment: "")
+            return
+        }
+
+        let startGeneration = chatGeneration
+        let targetChatId = chatId
+        let startGoalVersion = goalMutationVersion
+        isGoalActionInFlight = true
+        goalActionError = nil
+        defer {
+            if chatGeneration == startGeneration {
+                isGoalActionInFlight = false
+            }
+        }
+
+        do {
+            let updated = try await controller.apiClient.cancelGoal(id: goalId)
+            guard chatGeneration == startGeneration, chatId == targetChatId else { return }
+            isOffline = false
+            if goalMutationVersion == startGoalVersion {
+                applyLiveGoalDetail(updated)
+            } else {
+                await refreshGoalDetail(id: goalId)
+            }
+        } catch let error {
+            guard chatGeneration == startGeneration, chatId == targetChatId else { return }
+            if error.isOfflineError {
+                isOffline = true
+            }
+            if error.errorCode == .conflict {
+                await refreshGoalDetail(id: goalId)
+                guard chatGeneration == startGeneration, chatId == targetChatId else { return }
+                await fetchStoredChat(keepStreamingErrorOnFailure: false)
+                guard chatGeneration == startGeneration, chatId == targetChatId else { return }
+            }
+            if error.errorCode != .unauthorized && error.errorCode != .appOutdated {
+                goalActionError = localizedGoalActionError(for: error)
+            }
+        }
+    }
+
+    func dismissTerminalGoalBanner() {
+        if let activeGoal, activeGoal.status.isTerminal {
+            dismissedTerminalGoalId = activeGoal.id
+        } else {
+            activeGoalStatus = nil
+            activeGoalId = nil
+        }
+        goalActionError = nil
+    }
+
+    func dismissGoalActionError() {
+        goalActionError = nil
+    }
+
+    private func applyLiveGoalDetail(_ goal: GoalDetail) {
+        guard goal.chatId == chatId else { return }
+        goalMutationVersion += 1
+        if activeGoal?.id != goal.id || !goal.status.isTerminal {
+            dismissedTerminalGoalId = nil
+        }
+        if activeGoal?.status != goal.status {
+            goalActionError = nil
+        }
+        activeGoal = goal
+        activeGoalId = goal.id
+        activeGoalStatus = goal.status.rawValue
+        if goal.status.isActiveOrWaiting {
+            goalModeEnabled = false
+        }
+        controller.updateLocalChatGoalStatus(chatId: chatId, goal: goal)
+    }
+
+    private func refreshGoalDetail(id goalId: String) async {
+        let startGeneration = chatGeneration
+        let targetChatId = chatId
+        let startGoalVersion = goalMutationVersion
+        do {
+            let fetched = try await controller.apiClient.getGoal(id: goalId)
+            guard chatGeneration == startGeneration,
+                  chatId == targetChatId,
+                  goalMutationVersion == startGoalVersion
+            else {
+                return
+            }
+            let currentGoalId = activeGoal?.id ?? activeGoalId
+            if let currentGoalId, !currentGoalId.isEmpty, currentGoalId != goalId {
+                return
+            }
+            applyLiveGoalDetail(fetched)
+        } catch {
+            // Best-effort hydration; leave existing state intact on transient failures.
+        }
+    }
+
+    private func localizedGoalActionError(for error: KorgiAPIError) -> String {
+        switch error {
+        case .transport where error.isOfflineError:
+            return NSLocalizedString("offline.banner", comment: "")
+        case .serverError(_, let body):
+            switch body.code {
+            case .conflict:
+                return NSLocalizedString("chat.goal.error.conflict", comment: "")
+            case .notFound:
+                return NSLocalizedString("chat.goal.error.not_found", comment: "")
+            default:
+                return body.message.isEmpty
+                    ? NSLocalizedString("chat.goal.error.action_failed", comment: "")
+                    : body.message
+            }
+        case .rateLimited:
+            return NSLocalizedString("chat.error.rate_limited", comment: "")
+        case .unauthorized:
+            return NSLocalizedString("login.session_expired", comment: "")
+        case .appOutdated:
+            return NSLocalizedString("update.message", comment: "")
+        default:
+            return NSLocalizedString("chat.goal.error.action_failed", comment: "")
+        }
+    }
+
     private func syncGoalStatusFromController() {
         if let live = controller.liveGoalStatusByChatId[chatId] {
+            if let goal = live.goal {
+                activeGoal = goal
+                activeGoalId = goal.id
+                activeGoalStatus = goal.status.rawValue
+                return
+            }
             if let goalId = live.goalId {
                 activeGoalId = goalId
             }
@@ -386,7 +720,7 @@ final class ChatViewModel {
             let trimmed = item.activeGoalStatus?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let trimmed, !trimmed.isEmpty {
                 activeGoalStatus = trimmed
-            } else {
+            } else if activeGoal?.status.isTerminal != true {
                 activeGoalStatus = nil
                 activeGoalId = nil
             }
@@ -683,14 +1017,35 @@ final class ChatViewModel {
         guard lastFailedPrompt != nil || !lastFailedFileParts.isEmpty else { return }
         let prompt = lastFailedPrompt ?? ""
         let files = lastFailedFileParts
+        let retryAsGoal = lastFailedGoalMode
         // Retry always generates a fresh message.id
-        await sendPrompt(prompt, fileParts: files)
+        await sendPrompt(prompt, fileParts: files, startAsGoal: retryAsGoal)
     }
 
-    func sendPrompt(_ text: String, fileParts: [MessagePart] = [], mode: QueueMode? = nil) async {
+    func sendPrompt(
+        _ text: String,
+        fileParts: [MessagePart] = [],
+        mode: QueueMode? = nil,
+        startAsGoal: Bool? = nil
+    ) async {
+        let trimmedObjective = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isGoalEligible = !isStreaming
+            && !isIncognito
+            && waitingInputRunId == nil
+            && !hasActiveOrWaitingGoal
+            && !trimmedObjective.isEmpty
+
+        // If the caller explicitly requested a goal start (e.g. retrying a failed goal send)
+        // and the chat is no longer eligible, report why instead of sending it as an ordinary message.
+        if startAsGoal == true && !isGoalEligible {
+            inlineError = NSLocalizedString("chat.goal.error.cannot_start_retry", comment: "")
+            return
+        }
+
         inlineError = nil
         lastFailedPrompt = nil
         lastFailedFileParts = []
+        lastFailedGoalMode = false
 
         let resolvedMode = mode ?? queueMode
         let freshMessageId = ClientIDGenerator.makeID()
@@ -700,6 +1055,8 @@ final class ChatViewModel {
         }
         parts.append(contentsOf: fileParts)
         guard !parts.isEmpty else { return }
+
+        let shouldStartGoal = (startAsGoal ?? isGoalModeActiveForSend) && isGoalEligible
 
         let uiMessage = UiMessage(id: freshMessageId, role: "user", parts: parts)
         let resolvedBotId = activeBotId ?? activeBot?.id
@@ -716,12 +1073,18 @@ final class ChatViewModel {
             isIncognito: isIncognito,
             mode: resolvedMode,
             botId: resolvedBotId,
-            goalMode: goalModeEnabled ? true : nil
+            goal: shouldStartGoal ? true : nil
         )
 
         if isStreaming {
             await enqueueOntoActiveRun(request: request, text: text)
             return
+        }
+
+        if shouldStartGoal {
+            goalModeEnabled = false
+            dismissedTerminalGoalId = nil
+            goalActionError = nil
         }
 
         let wasNewChat = !isExistingChat
@@ -786,6 +1149,20 @@ final class ChatViewModel {
                 if let effectiveRunId = connection.metadata.effectiveRunId {
                     self.activeRunId = effectiveRunId
                 }
+                if let goalId = connection.metadata.goalId, !goalId.isEmpty {
+                    if self.activeGoal?.id != goalId {
+                        self.goalMutationVersion += 1
+                        self.activeGoal = nil
+                        self.dismissedTerminalGoalId = nil
+                        self.activeGoalId = goalId
+                        self.activeGoalStatus = GoalStatus.active.rawValue
+                        Task { @MainActor [weak self] in
+                            await self?.refreshGoalDetail(id: goalId)
+                        }
+                    } else {
+                        self.activeGoalId = goalId
+                    }
+                }
                 if let queuedId = connection.metadata.queuedMessageId {
                     self.recordOptimisticQueuedMessage(
                         id: queuedId,
@@ -806,7 +1183,12 @@ final class ChatViewModel {
                     self.questionDrafts = previousQuestionDrafts
                     self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
                 }
-                self.handleStreamError(error, failedPrompt: text, failedFileParts: fileParts)
+                self.handleStreamError(
+                    error,
+                    failedPrompt: text,
+                    failedFileParts: fileParts,
+                    failedGoalMode: shouldStartGoal
+                )
             } catch {
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
@@ -822,6 +1204,7 @@ final class ChatViewModel {
                 self.inlineError = error.localizedDescription
                 self.lastFailedPrompt = text
                 self.lastFailedFileParts = fileParts
+                self.lastFailedGoalMode = shouldStartGoal
                 self.isStreaming = false
             }
         }
@@ -1255,10 +1638,17 @@ final class ChatViewModel {
             }
             return
         }
-        if let detail = try? await controller.apiClient.getChat(id: chatId) {
+        let requestedChatId = chatId
+        let startChatGeneration = chatGeneration
+        let startGoalVersion = goalMutationVersion
+        if let detail = try? await controller.apiClient.getChat(id: requestedChatId) {
+            guard chatId == requestedChatId, chatGeneration == startChatGeneration else { return }
             title = detail.title
             if pendingModelOverride == nil {
                 selectedModelId = detail.modelId
+            }
+            if !isGoalActionInFlight && goalMutationVersion == startGoalVersion {
+                reconcileGoal(with: detail.activeGoal)
             }
         }
     }
@@ -1289,7 +1679,7 @@ final class ChatViewModel {
         }
 
         // On [DONE], refetch GET /api/v1/chats/{id} to replace streamed turn with stored rows
-        // carrying full metadata (toolCalls, usage, cost).
+        // carrying full metadata (toolCalls, usage, cost) and latest activeGoal counters.
         if receivedAnyChunk || isExistingChat {
             await fetchStoredChat(keepStreamingErrorOnFailure: streamErrorMessage != nil)
         }
@@ -1299,6 +1689,16 @@ final class ChatViewModel {
             scheduleTitleRefresh()
         } else if let serverURL = controller.activeSession?.serverURL {
             await controller.refreshAuthenticatedSession(for: serverURL)
+        }
+
+        // If a multi-segment goal is still active, probe /stream in case the next segment
+        // already started while we were reconciling the finished segment.
+        if !Task.isCancelled,
+           activeGoal?.status == .active,
+           !isStreaming,
+           !isOffline
+        {
+            await attachIfActiveRun()
         }
     }
 
@@ -1312,6 +1712,7 @@ final class ChatViewModel {
         staging.queuedMessages = queuedMessages
         var lastCommitTime = DispatchTime.now().uptimeNanoseconds
         var hasUncommittedDelta = false
+        var hasPendingGoalUpdate = false
         var receivedAnyChunk = false
 
         do {
@@ -1320,12 +1721,15 @@ final class ChatViewModel {
                 receivedAnyChunk = true
                 ChatStreamReducer.reduce(&staging, chunk: chunk)
                 hasUncommittedDelta = true
+                if case .data(let type, _, _) = chunk, type == "data-goal" {
+                    hasPendingGoalUpdate = true
+                }
 
                 let shouldFlushImmediately: Bool
                 switch chunk {
                 case .finish, .error, .start, .toolInputAvailable, .toolOutputAvailable:
                     shouldFlushImmediately = true
-                case .data(let type, _, _) where type == "data-run-status" || type == "data-queued-message" || type == "data-compaction" || type == "data-question" || type == "data-permission" || type == "data-file":
+                case .data(let type, _, _) where type == "data-run-status" || type == "data-queued-message" || type == "data-compaction" || type == "data-question" || type == "data-permission" || type == "data-file" || type == "data-goal" || type == "data-todo":
                     shouldFlushImmediately = true
                 default:
                     let now = DispatchTime.now().uptimeNanoseconds
@@ -1333,14 +1737,15 @@ final class ChatViewModel {
                 }
 
                 if shouldFlushImmediately {
-                    commitStagingState(staging)
+                    commitStagingState(staging, applyGoalUpdate: hasPendingGoalUpdate)
                     lastCommitTime = DispatchTime.now().uptimeNanoseconds
                     hasUncommittedDelta = false
+                    hasPendingGoalUpdate = false
                 }
             }
 
             if hasUncommittedDelta {
-                commitStagingState(staging)
+                commitStagingState(staging, applyGoalUpdate: hasPendingGoalUpdate)
             }
         } catch {
             if !Task.isCancelled {
@@ -1351,14 +1756,17 @@ final class ChatViewModel {
         return receivedAnyChunk
     }
 
-    private func commitStagingState(_ staging: StreamingTurnState) {
+    private func commitStagingState(_ staging: StreamingTurnState, applyGoalUpdate: Bool) {
         streamingTurn = staging
         if let runId = staging.runId {
             activeRunId = runId
         }
         queuedMessages = staging.queuedMessages
-        if !staging.todos.isEmpty {
+        if staging.hasReceivedTodos || !staging.todos.isEmpty {
             todos = staging.todos
+        }
+        if applyGoalUpdate, let streamedGoal = staging.activeGoal {
+            applyLiveGoalDetail(streamedGoal)
         }
         mergeStreamedPendingRequests(from: staging)
     }
@@ -1411,6 +1819,7 @@ final class ChatViewModel {
             let startChatGeneration = chatGeneration
             let startBookmarkVersion = bookmarkMutationVersion
             let startRequestVersion = requestMutationVersion
+            let startGoalVersion = goalMutationVersion
             let startStreamGeneration = streamAttachGeneration
             do {
                 let detail = try await controller.apiClient.getChat(id: requestedChatId)
@@ -1453,6 +1862,10 @@ final class ChatViewModel {
                     pendingRequests = detail.pendingRequests
                     reconcilePendingRequestStates(with: detail.pendingRequests)
                 }
+                let goalSnapshotStale = goalMutationVersion != startGoalVersion || isGoalActionInFlight
+                if !goalSnapshotStale {
+                    reconcileGoal(with: detail.activeGoal)
+                }
                 let canClearStreamingTurn = streamAttachGeneration == startStreamGeneration && !isStreaming
                 if canClearStreamingTurn {
                     if !keepStreamingErrorOnFailure {
@@ -1469,7 +1882,28 @@ final class ChatViewModel {
                     return
                 }
                 if let serverURL = controller.activeSession?.serverURL, !detail.isIncognito {
-                    _ = try? await controller.offlineCache.saveChatDetail(detail, for: serverURL)
+                    let detailToCache: ChatDetail
+                    if goalSnapshotStale {
+                        let currentNonTerminalGoal = (activeGoal?.status.isNonTerminal == true) ? activeGoal : nil
+                        detailToCache = ChatDetail(
+                            id: detail.id,
+                            botId: detail.botId,
+                            title: detail.title,
+                            modelId: detail.modelId,
+                            isIncognito: detail.isIncognito,
+                            pinnedAt: detail.pinnedAt,
+                            createdAt: detail.createdAt,
+                            updatedAt: detail.updatedAt,
+                            messages: detail.messages,
+                            pendingRequests: detail.pendingRequests,
+                            queuedMessages: detail.queuedMessages,
+                            todos: detail.todos,
+                            activeGoal: currentNonTerminalGoal
+                        )
+                    } else {
+                        detailToCache = detail
+                    }
+                    _ = try? await controller.offlineCache.saveChatDetail(detailToCache, for: serverURL)
                 }
                 return
             } catch let error {
@@ -1478,6 +1912,45 @@ final class ChatViewModel {
                     await loadFromCacheIfAllowed()
                 }
                 return
+            }
+        }
+    }
+
+    private func reconcileGoal(with serverGoal: GoalDetail?) {
+        goalMutationVersion += 1
+        if let serverGoal {
+            if activeGoal?.id != serverGoal.id || !serverGoal.status.isTerminal {
+                dismissedTerminalGoalId = nil
+            }
+            activeGoal = serverGoal
+            activeGoalId = serverGoal.id
+            activeGoalStatus = serverGoal.status.rawValue
+            if serverGoal.status.isActiveOrWaiting {
+                goalModeEnabled = false
+            }
+            controller.updateLocalChatGoalStatus(chatId: chatId, goal: serverGoal)
+            return
+        }
+
+        // `ChatDetail.activeGoal` only returns non-terminal goals (`active`, `waiting_input`, `paused`).
+        // If we already have a terminal goal detail on screen, keep it visible until dismissed.
+        if let current = activeGoal, current.status.isTerminal {
+            controller.updateLocalChatGoalStatus(chatId: chatId, goal: current)
+            return
+        }
+
+        // Server no longer reports a non-terminal goal: clear live status/controls immediately so
+        // stale Pause/Cancel buttons cannot linger if terminal hydration fails, while still fetching
+        // the known goal ID to display its completion summary when available.
+        let knownGoalId = activeGoal?.id ?? activeGoalId
+        activeGoal = nil
+        activeGoalId = nil
+        activeGoalStatus = nil
+        controller.updateLocalChatGoalStatus(chatId: chatId, goal: nil)
+
+        if let knownGoalId, !knownGoalId.isEmpty {
+            Task { @MainActor [weak self] in
+                await self?.refreshGoalDetail(id: knownGoalId)
             }
         }
     }
@@ -1501,6 +1974,11 @@ final class ChatViewModel {
             queuedMessages = cached.queuedMessages
             todos = cached.todos
             pendingRequests = cached.pendingRequests
+            if activeGoal == nil, let cachedGoal = cached.activeGoal {
+                activeGoal = cachedGoal
+                activeGoalId = cachedGoal.id
+                activeGoalStatus = cachedGoal.status.rawValue
+            }
         }
     }
 
@@ -1539,7 +2017,12 @@ final class ChatViewModel {
         )
     }
 
-    private func handleStreamError(_ error: KorgiAPIError, failedPrompt: String?, failedFileParts: [MessagePart] = []) {
+    private func handleStreamError(
+        _ error: KorgiAPIError,
+        failedPrompt: String?,
+        failedFileParts: [MessagePart] = [],
+        failedGoalMode: Bool = false
+    ) {
         isStreaming = false
         streamTask = nil
         if error.isOfflineError {
@@ -1548,6 +2031,7 @@ final class ChatViewModel {
         inlineError = localizedError(for: error)
         lastFailedPrompt = failedPrompt
         lastFailedFileParts = failedFileParts
+        lastFailedGoalMode = failedGoalMode
         if streamingTurn?.combinedText.isEmpty == true {
             streamingTurn = nil
         }
