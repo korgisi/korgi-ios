@@ -410,6 +410,15 @@ public struct ChatListItem: Equatable, Hashable, Sendable, Codable, Identifiable
 
     public var isPinned: Bool { pinnedAt != nil }
 
+    public var activeGoalStatusEnum: GoalStatus? {
+        guard let raw = activeGoalStatus?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty
+        else {
+            return nil
+        }
+        return GoalStatus(rawValue: raw)
+    }
+
     public init(
         id: String,
         title: String,
@@ -754,6 +763,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let pendingRequests: [PendingRunRequest]
     public let queuedMessages: [QueuedMessage]
     public let todos: [TodoItem]
+    public let activeGoal: GoalDetail?
 
     public init(
         id: String,
@@ -767,7 +777,8 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         messages: [ChatMessage],
         pendingRequests: [PendingRunRequest] = [],
         queuedMessages: [QueuedMessage] = [],
-        todos: [TodoItem] = []
+        todos: [TodoItem] = [],
+        activeGoal: GoalDetail? = nil
     ) {
         self.id = id
         self.botId = botId
@@ -781,6 +792,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.pendingRequests = pendingRequests
         self.queuedMessages = queuedMessages
         self.todos = todos
+        self.activeGoal = activeGoal
     }
 
     public init(from decoder: any Decoder) throws {
@@ -797,6 +809,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.pendingRequests = try container.decodeIfPresent([PendingRunRequest].self, forKey: .pendingRequests) ?? []
         self.queuedMessages = try container.decodeIfPresent([QueuedMessage].self, forKey: .queuedMessages) ?? []
         self.todos = try container.decodeIfPresent([TodoItem].self, forKey: .todos) ?? []
+        self.activeGoal = try container.decodeIfPresent(GoalDetail.self, forKey: .activeGoal)
     }
 }
 
@@ -818,7 +831,7 @@ public struct SendMessageRequest: Equatable, Hashable, Sendable, Codable {
     public let isIncognito: Bool
     public let mode: QueueMode
     public let botId: String?
-    public let goalMode: Bool?
+    public let goal: Bool?
 
     public init(
         message: UiMessage,
@@ -826,14 +839,14 @@ public struct SendMessageRequest: Equatable, Hashable, Sendable, Codable {
         isIncognito: Bool = false,
         mode: QueueMode = .steer,
         botId: String? = nil,
-        goalMode: Bool? = nil
+        goal: Bool? = nil
     ) {
         self.message = message
         self.modelId = modelId
         self.isIncognito = isIncognito
         self.mode = mode
         self.botId = botId
-        self.goalMode = goalMode
+        self.goal = goal
     }
 }
 

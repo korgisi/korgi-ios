@@ -34,7 +34,8 @@ public enum SignedURLSanitizer {
             messages: chat.messages.map(sanitize),
             pendingRequests: chat.pendingRequests.map(sanitize),
             queuedMessages: chat.queuedMessages.map(sanitize),
-            todos: chat.todos
+            todos: chat.todos,
+            activeGoal: chat.activeGoal
         )
     }
 

@@ -49,7 +49,8 @@ public actor OfflineCacheStore {
                         createdAt: item.createdAt,
                         updatedAt: item.updatedAt,
                         unreadNotificationCount: item.unreadNotificationCount,
-                        waitingRunId: item.waitingRunId
+                        waitingRunId: item.waitingRunId,
+                        activeGoalStatus: item.activeGoalStatus
                     )
                 )
             }
@@ -78,7 +79,8 @@ public actor OfflineCacheStore {
                 updatedAt: row.updatedAt,
                 unreadNotificationCount: row.unreadNotificationCount,
                 waitingRunId: row.waitingRunId,
-                botId: row.botId
+                botId: row.botId,
+                activeGoalStatus: row.activeGoalStatus
             )
             switch row.bucket {
             case .pinned: pinned.append(item)

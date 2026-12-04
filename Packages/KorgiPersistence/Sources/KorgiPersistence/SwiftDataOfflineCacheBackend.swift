@@ -56,7 +56,8 @@ public actor SwiftDataOfflineCacheBackend: OfflineCacheBackend {
                 createdAt: record.createdAt,
                 updatedAt: record.updatedAt,
                 unreadNotificationCount: record.unreadNotificationCount,
-                waitingRunId: record.waitingRunId
+                waitingRunId: record.waitingRunId,
+                activeGoalStatus: record.activeGoalStatus
             )
             modelContext.insert(row)
         }
@@ -81,7 +82,8 @@ public actor SwiftDataOfflineCacheBackend: OfflineCacheBackend {
                 createdAt: row.createdAt,
                 updatedAt: row.updatedAt,
                 unreadNotificationCount: row.unreadNotificationCount,
-                waitingRunId: row.waitingRunId
+                waitingRunId: row.waitingRunId,
+                activeGoalStatus: row.activeGoalStatus
             )
         }
     }

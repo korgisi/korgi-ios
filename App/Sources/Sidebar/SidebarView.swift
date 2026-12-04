@@ -556,10 +556,8 @@ struct SidebarView: View {
                         .background(KorgiTheme.surface.opacity(0.75), in: Capsule())
                     }
 
-                    if let goalStatus = controller.effectiveGoalStatus(for: chat), !goalStatus.isEmpty {
-                        Label(goalStatus, systemImage: "target")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(KorgiTheme.primary)
+                    if let goalStatusRaw = controller.effectiveGoalStatus(for: chat), !goalStatusRaw.isEmpty {
+                        sidebarGoalStatusBadge(rawStatus: goalStatusRaw, chatId: chat.id)
                     }
                 }
             }
@@ -597,6 +595,39 @@ struct SidebarView: View {
                 .fill(isSelected || isConfirmingDelete ? KorgiTheme.surfaceSubtle : Color.clear)
         )
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func sidebarGoalStatusBadge(rawStatus: String, chatId: String) -> some View {
+        let status = GoalStatus(rawValue: rawStatus.lowercased())
+        let icon: String = switch status {
+        case .paused: "pause.circle.fill"
+        case .waitingInput: "hand.raised.fill"
+        default: "target"
+        }
+        let tint: Color = switch status {
+        case .paused, .waitingInput: .orange
+        default: KorgiTheme.primary
+        }
+        let bg: Color = switch status {
+        case .paused, .waitingInput: Color.orange.opacity(0.14)
+        default: KorgiTheme.primarySoft
+        }
+        let label = GoalProgressBannerView.localizedStatusLabel(status)
+
+        return HStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.caption2.weight(.semibold))
+                .accessibilityHidden(true)
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 1.5)
+        .background(bg, in: Capsule())
+        .accessibilityLabel("\(NSLocalizedString("chat.goal.banner_prefix", comment: "")): \(label)")
+        .accessibilityIdentifier("sidebar.chat.\(chatId).goal_badge")
     }
 
     // MARK: - Floating Bottom Dock (Settings + Crisp Search + New Chat)

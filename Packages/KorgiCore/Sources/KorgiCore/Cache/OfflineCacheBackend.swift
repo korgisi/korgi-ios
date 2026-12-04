@@ -22,6 +22,7 @@ public struct StoredChatSummaryRecord: Equatable, Sendable {
     public let updatedAt: Date
     public let unreadNotificationCount: Int
     public let waitingRunId: String?
+    public let activeGoalStatus: String?
 
     public init(
         serverURL: String,
@@ -35,7 +36,8 @@ public struct StoredChatSummaryRecord: Equatable, Sendable {
         createdAt: Date,
         updatedAt: Date,
         unreadNotificationCount: Int,
-        waitingRunId: String?
+        waitingRunId: String?,
+        activeGoalStatus: String? = nil
     ) {
         self.serverURL = serverURL
         self.chatId = chatId
@@ -49,6 +51,7 @@ public struct StoredChatSummaryRecord: Equatable, Sendable {
         self.updatedAt = updatedAt
         self.unreadNotificationCount = unreadNotificationCount
         self.waitingRunId = waitingRunId
+        self.activeGoalStatus = activeGoalStatus
     }
 }
 
