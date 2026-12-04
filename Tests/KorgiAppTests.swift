@@ -52,6 +52,12 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "chat.hitl.permission.deny", value: nil, table: nil) == "Отклонить")
         #expect(enBundle.localizedString(forKey: "chat.composer.placeholder_waiting_input", value: nil, table: nil) == "Reply in chat instead…")
         #expect(ruBundle.localizedString(forKey: "chat.composer.placeholder_waiting_input", value: nil, table: nil) == "Ответить сообщением в чат…")
+        #expect(enBundle.localizedString(forKey: "settings.mcp.action.add", value: nil, table: nil) == "Add MCP Server")
+        #expect(ruBundle.localizedString(forKey: "settings.mcp.action.add", value: nil, table: nil) == "Добавить MCP-сервер")
+        #expect(enBundle.localizedString(forKey: "settings.mcp.action.test", value: nil, table: nil) == "Test Connection")
+        #expect(ruBundle.localizedString(forKey: "settings.mcp.action.test", value: nil, table: nil) == "Проверить подключение")
+        #expect(enBundle.localizedString(forKey: "settings.mcp.oauth.action.sign_in", value: nil, table: nil) == "Sign In")
+        #expect(ruBundle.localizedString(forKey: "settings.mcp.oauth.action.sign_in", value: nil, table: nil) == "Войти")
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
@@ -847,6 +853,291 @@ struct KorgiAppTests {
         #expect(controller.liveRunStatusByChatId[newChatId] == nil)
     }
 
+    // MARK: - MCP Servers ViewModel Tests
+
+    @Test("McpServersViewModel adds Tavily preset with API key header, verifies masked reload, tests connection, toggles tools, and deletes")
+    @MainActor
+    func mcpHeaderPresetLifecycleAndToolToggles() async throws {
+        let state = OSAllocatedUnfairLock(
+            initialState: (
+                serverExists: false,
+                extractEnabled: true,
+                failNextToggle: false
+            )
+        )
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            func respond(_ status: Int, _ json: String) -> (HTTPURLResponse, Data) {
+                (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: status,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(json.utf8)
+                )
+            }
+
+            func serverJSON(extractEnabled: Bool) -> String {
+                let enabledCount = extractEnabled ? 2 : 1
+                return """
+                {
+                  "id": "srv-tavily",
+                  "name": "Tavily",
+                  "slug": "tavily",
+                  "transport": "streamable_http",
+                  "url": "https://mcp.tavily.com/mcp/",
+                  "headers": { "Authorization": "Bearer tvly-…a91f" },
+                  "enabled": true,
+                  "authType": "headers",
+                  "authState": "none",
+                  "status": "connected",
+                  "error": null,
+                  "toolCount": 2,
+                  "enabledToolCount": \(enabledCount),
+                  "createdAt": "2026-12-04T10:00:00Z",
+                  "updatedAt": "2026-12-04T10:00:00Z"
+                }
+                """
+            }
+
+            switch (method, path) {
+            case ("POST", "/api/v1/mcp-servers"):
+                let body = String(data: Self.readRequestBody(request), encoding: .utf8) ?? ""
+                #expect(body.contains("https://mcp.tavily.com/mcp/"))
+                #expect(body.contains("Bearer tvly-secret-1234a91f"))
+                state.withLock { $0.serverExists = true }
+                return respond(201, serverJSON(extractEnabled: true))
+
+            case ("GET", "/api/v1/mcp-servers"):
+                let snapshot = state.withLock { $0 }
+                if !snapshot.serverExists {
+                    return respond(200, "[]")
+                }
+                return respond(200, "[\(serverJSON(extractEnabled: snapshot.extractEnabled))]")
+
+            case ("POST", "/api/v1/mcp-servers/srv-tavily/test"):
+                let extractEnabled = state.withLock { $0.extractEnabled }
+                return respond(200, """
+                {
+                  "status": "connected",
+                  "error": null,
+                  "toolCount": 2,
+                  "tools": [
+                    { "name": "search", "namespacedName": "mcp__tavily__search", "description": "Search web", "enabled": true },
+                    { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract page", "enabled": \(extractEnabled ? "true" : "false") }
+                  ]
+                }
+                """)
+
+            case ("PUT", "/api/v1/mcp-servers/srv-tavily/tools/extract"):
+                let shouldFail = state.withLock { s -> Bool in
+                    if s.failNextToggle {
+                        s.failNextToggle = false
+                        return true
+                    }
+                    return false
+                }
+                if shouldFail {
+                    return respond(500, #"{"error":{"code":"internal_error","message":"Temporary error"}}"#)
+                }
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    SetMcpToolEnabledRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                state.withLock { $0.extractEnabled = decoded.enabled }
+                return respond(200, """
+                { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract page", "enabled": \(decoded.enabled ? "true" : "false") }
+                """)
+
+            case ("DELETE", "/api/v1/mcp-servers/srv-tavily"):
+                state.withLock { $0.serverExists = false }
+                return respond(200, #"{"ok":true}"#)
+
+            default:
+                return Self.emptyOKResponse(for: request)
+            }
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let viewModel = McpServersViewModel(
+            apiClient: controller.apiClient,
+            webAuthStarter: MockMcpWebAuthStarter()
+        )
+
+        let created = try await viewModel.createServer(
+            CreateMcpServerRequest(
+                name: McpServerPreset.tavily.name,
+                url: McpServerPreset.tavily.url,
+                authType: McpServerPreset.tavily.authType,
+                headers: ["Authorization": "Bearer tvly-secret-1234a91f"]
+            )
+        )
+        #expect(created.headers["Authorization"] == "Bearer tvly-…a91f")
+        #expect(viewModel.servers.count == 1)
+
+        // Reload and verify masked header stays masked
+        await viewModel.loadServers()
+        #expect(viewModel.server(id: "srv-tavily")?.headers["Authorization"] == "Bearer tvly-…a91f")
+
+        // Test connection discovers tools
+        await viewModel.testConnection(for: "srv-tavily")
+        #expect(viewModel.tools(for: "srv-tavily").count == 2)
+        #expect(viewModel.statusBannerByServerId["srv-tavily"]?.tone == .success)
+
+        // Disable `extract` tool and verify server enabledToolCount updates immediately
+        await viewModel.toggleTool(serverId: "srv-tavily", toolName: "extract", enabled: false)
+        #expect(viewModel.tools(for: "srv-tavily").first(where: { $0.name == "extract" })?.enabled == false)
+        #expect(viewModel.server(id: "srv-tavily")?.enabledToolCount == 1)
+
+        // Failed tool toggle rolls back optimistic change cleanly
+        state.withLock { $0.failNextToggle = true }
+        await viewModel.toggleTool(serverId: "srv-tavily", toolName: "extract", enabled: true)
+        #expect(viewModel.tools(for: "srv-tavily").first(where: { $0.name == "extract" })?.enabled == false)
+        #expect(viewModel.statusBannerByServerId["srv-tavily"]?.tone == .error)
+
+        // Delete removes server and clears local state
+        let deleted = await viewModel.deleteServer(id: "srv-tavily")
+        #expect(deleted == true)
+        #expect(viewModel.servers.isEmpty)
+        #expect(viewModel.tools(for: "srv-tavily").isEmpty)
+    }
+
+    @Test("McpServersViewModel handles OAuth DCR fallback, ASWebAuthenticationSession callback, cancellation, and sign out")
+    @MainActor
+    func mcpOAuthFlowDCRFallbackAndSignOut() async throws {
+        let authState = OSAllocatedUnfairLock(initialState: false)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            func respond(_ status: Int, _ json: String) -> (HTTPURLResponse, Data) {
+                (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: status,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(json.utf8)
+                )
+            }
+
+            func linearJSON(signedIn: Bool) -> String {
+                """
+                {
+                  "id": "srv-linear",
+                  "name": "Linear",
+                  "slug": "linear",
+                  "transport": "streamable_http",
+                  "url": "https://mcp.linear.app/mcp",
+                  "headers": {},
+                  "enabled": true,
+                  "authType": "oauth",
+                  "authState": "\(signedIn ? "authenticated" : "needs_auth")",
+                  "status": "\(signedIn ? "connected" : "needs_auth")",
+                  "error": null,
+                  "toolCount": \(signedIn ? 1 : 0),
+                  "enabledToolCount": \(signedIn ? 1 : 0),
+                  "createdAt": "2026-12-04T10:00:00Z",
+                  "updatedAt": "2026-12-04T10:00:00Z"
+                }
+                """
+            }
+
+            switch (method, path) {
+            case ("GET", "/api/v1/mcp-servers"):
+                return respond(200, "[\(linearJSON(signedIn: authState.withLock { $0 }))]")
+
+            case ("POST", "/api/v1/mcp-servers/srv-linear/auth"):
+                let bodyText = String(data: Self.readRequestBody(request), encoding: .utf8) ?? ""
+                if !bodyText.contains("custom-client-id") {
+                    return respond(
+                        400,
+                        #"{"error":{"code":"bad_request","message":"Provider requires a pre-registered OAuth client ID"}}"#
+                    )
+                }
+                return respond(200, """
+                {
+                  "authorizationUrl": "https://linear.app/oauth/authorize?client_id=custom-client-id&state=st-1",
+                  "callbackUrl": "https://korgi.example.com/api/v1/mcp-oauth/callback",
+                  "expiresAt": "2026-12-04T10:20:00Z"
+                }
+                """)
+
+            case ("GET", "/api/v1/mcp-servers/srv-linear/tools"):
+                if authState.withLock({ $0 }) {
+                    return respond(200, """
+                    [
+                      { "name": "list_issues", "namespacedName": "mcp__linear__list_issues", "description": "List issues", "enabled": true }
+                    ]
+                    """)
+                }
+                return respond(200, "[]")
+
+            case ("DELETE", "/api/v1/mcp-servers/srv-linear/auth"):
+                authState.withLock { $0 = false }
+                return respond(200, linearJSON(signedIn: false))
+
+            default:
+                return Self.emptyOKResponse(for: request)
+            }
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let mockAuth = MockMcpWebAuthStarter()
+        let viewModel = McpServersViewModel(
+            apiClient: controller.apiClient,
+            webAuthStarter: mockAuth
+        )
+
+        await viewModel.loadServers()
+        #expect(viewModel.server(id: "srv-linear")?.status == .needsAuth)
+
+        // 1. Without clientId, server returns 400 bad_request → ViewModel signals .needsClientCredentials
+        let dcrOutcome = await viewModel.startOAuthSignIn(for: "srv-linear")
+        #expect(dcrOutcome == .needsClientCredentials(serverMessage: "Provider requires a pre-registered OAuth client ID"))
+
+        // 2. User cancels ASWebAuthenticationSession → .cancelled with no error banner
+        mockAuth.nextResult = .cancelled
+        let cancelOutcome = await viewModel.startOAuthSignIn(
+            for: "srv-linear",
+            credentials: StartMcpOAuthRequest(clientId: "custom-client-id")
+        )
+        #expect(cancelOutcome == .cancelled)
+        #expect(mockAuth.lastCallbackScheme == AppConstants.urlScheme)
+        #expect(viewModel.statusBannerByServerId["srv-linear"] == nil)
+
+        // 3. Successful callback via korgi://mcp-auth refreshes server status + tools
+        authState.withLock { $0 = true }
+        mockAuth.nextResult = .callback(
+            try #require(URL(string: "korgi://mcp-auth?status=success&serverId=srv-linear"))
+        )
+        let successOutcome = await viewModel.startOAuthSignIn(
+            for: "srv-linear",
+            credentials: StartMcpOAuthRequest(clientId: "custom-client-id", clientSecret: "secret-123")
+        )
+        #expect(successOutcome == .authenticated)
+        #expect(viewModel.server(id: "srv-linear")?.authState == .authenticated)
+        #expect(viewModel.tools(for: "srv-linear").map(\.name) == ["list_issues"])
+        #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .success)
+
+        // 4. Sign out revokes tokens and clears discovered tools
+        await viewModel.signOutOAuth(for: "srv-linear")
+        #expect(viewModel.server(id: "srv-linear")?.authState == .needsAuth)
+        #expect(viewModel.tools(for: "srv-linear").isEmpty)
+        #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .info)
+    }
+
     // MARK: - App Test Helpers
 
     @MainActor
@@ -1008,4 +1299,20 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
+}
+
+@MainActor
+private final class MockMcpWebAuthStarter: McpWebAuthSessionStarting {
+    var nextResult: McpWebAuthSessionResult = .cancelled
+    var lastURL: URL?
+    var lastCallbackScheme: String?
+
+    func authenticate(
+        url: URL,
+        callbackURLScheme: String
+    ) async throws -> McpWebAuthSessionResult {
+        lastURL = url
+        lastCallbackScheme = callbackURLScheme
+        return nextResult
+    }
 }

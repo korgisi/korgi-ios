@@ -250,6 +250,77 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
         try await http.send(APIEndpoint(method: .get, path: "/api/v1/mcp-servers"))
     }
 
+    public func createMcpServer(
+        _ request: CreateMcpServerRequest
+    ) async throws(KorgiAPIError) -> McpServerResponse {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/mcp-servers"),
+            body: request
+        )
+    }
+
+    public func updateMcpServer(
+        id: String,
+        _ request: UpdateMcpServerRequest
+    ) async throws(KorgiAPIError) -> McpServerResponse {
+        try await http.send(
+            APIEndpoint(method: .patch, path: "/api/v1/mcp-servers/\(escapePath(id))"),
+            body: request
+        )
+    }
+
+    public func deleteMcpServer(id: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(
+            APIEndpoint(method: .delete, path: "/api/v1/mcp-servers/\(escapePath(id))")
+        )
+    }
+
+    public func listMcpServerTools(id: String) async throws(KorgiAPIError) -> [McpToolInfo] {
+        try await http.send(
+            APIEndpoint(method: .get, path: "/api/v1/mcp-servers/\(escapePath(id))/tools")
+        )
+    }
+
+    public func setMcpServerToolEnabled(
+        serverId: String,
+        toolName: String,
+        enabled: Bool
+    ) async throws(KorgiAPIError) -> McpToolInfo {
+        try await http.send(
+            APIEndpoint(
+                method: .put,
+                path: "/api/v1/mcp-servers/\(escapePath(serverId))/tools/\(escapePath(toolName))"
+            ),
+            body: SetMcpToolEnabledRequest(enabled: enabled)
+        )
+    }
+
+    public func testMcpServer(id: String) async throws(KorgiAPIError) -> McpTestResponse {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/mcp-servers/\(escapePath(id))/test")
+        )
+    }
+
+    public func startMcpServerAuth(
+        id: String,
+        _ request: StartMcpOAuthRequest? = nil
+    ) async throws(KorgiAPIError) -> McpOAuthStartResponse {
+        let endpoint = APIEndpoint(
+            method: .post,
+            path: "/api/v1/mcp-servers/\(escapePath(id))/auth"
+        )
+        if let request {
+            return try await http.send(endpoint, body: request)
+        }
+        return try await http.send(endpoint)
+    }
+
+    public func revokeMcpServerAuth(id: String) async throws(KorgiAPIError) -> McpServerResponse {
+        try await http.send(
+            APIEndpoint(method: .delete, path: "/api/v1/mcp-servers/\(escapePath(id))/auth")
+        )
+    }
+
     public func listMemories() async throws(KorgiAPIError) -> [MemoryItem] {
         try await http.send(APIEndpoint(method: .get, path: "/api/v1/memory"))
     }
