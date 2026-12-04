@@ -80,6 +80,11 @@ struct McpServersTests {
             McpServerValidator.validateRemoteURL("https://mcp.example.com/mcp?version=2")
                 == .success("https://mcp.example.com/mcp?version=2")
         )
+
+        #expect(McpServerValidator.isSameOrigin("https://mcp.example.com/v1", "HTTPS://MCP.EXAMPLE.COM:443/v2") == true)
+        #expect(McpServerValidator.isSameOrigin("http://localhost:80/mcp", "http://localhost/other") == true)
+        #expect(McpServerValidator.isSameOrigin("https://mcp.example.com/mcp", "https://evil.example.com/mcp") == false)
+        #expect(McpServerValidator.isSameOrigin("https://mcp.example.com:8443/mcp", "https://mcp.example.com/mcp") == false)
     }
 
     @Test("Write-only header patch builder never re-sends masked previews and encodes removals as null")

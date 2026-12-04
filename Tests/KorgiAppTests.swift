@@ -1136,6 +1136,192 @@ struct KorgiAppTests {
         #expect(viewModel.server(id: "srv-linear")?.authState == .needsAuth)
         #expect(viewModel.tools(for: "srv-linear").isEmpty)
         #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .info)
+
+        // 5. Unrecognized or mismatched OAuth callbacks are rejected instead of reporting success
+        mockAuth.nextResult = .callback(try #require(URL(string: "korgi://unrelated")))
+        let unrelatedOutcome = await viewModel.startOAuthSignIn(
+            for: "srv-linear",
+            credentials: StartMcpOAuthRequest(clientId: "custom-client-id")
+        )
+        if case .failed = unrelatedOutcome {
+            #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .error)
+        } else {
+            Issue.record("Expected .failed for unrecognized callback, got \(unrelatedOutcome)")
+        }
+
+        mockAuth.nextResult = .callback(
+            try #require(URL(string: "korgi://mcp-auth?status=success&serverId=srv-other"))
+        )
+        let mismatchedOutcome = await viewModel.startOAuthSignIn(
+            for: "srv-linear",
+            credentials: StartMcpOAuthRequest(clientId: "custom-client-id")
+        )
+        if case .failed = mismatchedOutcome {
+            #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .error)
+            #expect(viewModel.statusBannerByServerId["srv-other"] == nil)
+        } else {
+            Issue.record("Expected .failed for mismatched serverId callback, got \(mismatchedOutcome)")
+        }
+
+        // 6. Success callback must verify server authState == .authenticated after refresh
+        authState.withLock { $0 = false }
+        mockAuth.nextResult = .callback(
+            try #require(URL(string: "korgi://mcp-auth?status=success&serverId=srv-linear"))
+        )
+        let unconfirmedOutcome = await viewModel.startOAuthSignIn(
+            for: "srv-linear",
+            credentials: StartMcpOAuthRequest(clientId: "custom-client-id")
+        )
+        if case .failed = unconfirmedOutcome {
+            #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .error)
+        } else {
+            Issue.record("Expected .failed when server still reports needs_auth, got \(unconfirmedOutcome)")
+        }
+    }
+
+    @Test("McpServersViewModel isolates concurrent tool rollbacks and prevents testConnection refresh from restoring deleted servers")
+    @MainActor
+    func mcpConcurrentToolRollbackAndDeleteRaceSafety() async throws {
+        let searchToggleEntered = AsyncTestSignal()
+        let releaseSearchToggle = DispatchSemaphore(value: 0)
+        let staleListEntered = AsyncTestSignal()
+        let releaseStaleList = DispatchSemaphore(value: 0)
+        let listCallCount = OSAllocatedUnfairLock(initialState: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            func respond(_ status: Int, _ json: String) -> (HTTPURLResponse, Data) {
+                (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: status,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(json.utf8)
+                )
+            }
+
+            let srvJSON = """
+            {
+              "id": "srv-1",
+              "name": "Tavily",
+              "slug": "tavily",
+              "transport": "streamable_http",
+              "url": "https://mcp.tavily.com/mcp/",
+              "headers": {},
+              "enabled": true,
+              "authType": "none",
+              "authState": "none",
+              "status": "connected",
+              "error": null,
+              "toolCount": 2,
+              "enabledToolCount": 2,
+              "createdAt": "2026-12-04T10:00:00Z",
+              "updatedAt": "2026-12-04T10:00:00Z"
+            }
+            """
+
+            switch (method, path) {
+            case ("GET", "/api/v1/mcp-servers"):
+                let callNumber = listCallCount.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if callNumber == 2 {
+                    // Simulate slow list refresh inside testConnection while deleteServer runs concurrently
+                    staleListEntered.signal()
+                    _ = releaseStaleList.wait(timeout: .now() + 2.0)
+                }
+                return respond(200, "[\(srvJSON)]")
+
+            case ("GET", "/api/v1/mcp-servers/srv-1/tools"):
+                return respond(200, """
+                [
+                  { "name": "search", "namespacedName": "mcp__tavily__search", "description": "Search", "enabled": true },
+                  { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract", "enabled": true }
+                ]
+                """)
+
+            case ("PUT", "/api/v1/mcp-servers/srv-1/tools/search"):
+                searchToggleEntered.signal()
+                _ = releaseSearchToggle.wait(timeout: .now() + 2.0)
+                return respond(500, #"{"error":{"code":"internal_error","message":"Search toggle failed"}}"#)
+
+            case ("PUT", "/api/v1/mcp-servers/srv-1/tools/extract"):
+                return respond(200, """
+                { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract", "enabled": false }
+                """)
+
+            case ("POST", "/api/v1/mcp-servers/srv-1/test"):
+                return respond(200, """
+                {
+                  "status": "connected",
+                  "error": null,
+                  "toolCount": 2,
+                  "tools": [
+                    { "name": "search", "namespacedName": "mcp__tavily__search", "description": "Search", "enabled": true },
+                    { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract", "enabled": false }
+                  ]
+                }
+                """)
+
+            case ("DELETE", "/api/v1/mcp-servers/srv-1"):
+                return respond(200, #"{"ok":true}"#)
+
+            default:
+                return Self.emptyOKResponse(for: request)
+            }
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer {
+            releaseSearchToggle.signal()
+            releaseStaleList.signal()
+            cleanup()
+        }
+
+        let viewModel = McpServersViewModel(
+            apiClient: controller.apiClient,
+            webAuthStarter: MockMcpWebAuthStarter()
+        )
+        await viewModel.loadServers()
+        await viewModel.loadTools(for: "srv-1")
+
+        // Start toggling `search` (will hold and fail), then concurrently toggle `extract` (succeeds)
+        let searchTask = Task {
+            await viewModel.toggleTool(serverId: "srv-1", toolName: "search", enabled: false)
+        }
+        await searchToggleEntered.wait()
+
+        await viewModel.toggleTool(serverId: "srv-1", toolName: "extract", enabled: false)
+        #expect(viewModel.tools(for: "srv-1").first(where: { $0.name == "extract" })?.enabled == false)
+
+        releaseSearchToggle.signal()
+        await searchTask.value
+
+        // `search` rolled back to true, while confirmed `extract == false` and count == 1 were preserved
+        #expect(viewModel.tools(for: "srv-1").first(where: { $0.name == "search" })?.enabled == true)
+        #expect(viewModel.tools(for: "srv-1").first(where: { $0.name == "extract" })?.enabled == false)
+        #expect(viewModel.server(id: "srv-1")?.enabledToolCount == 1)
+
+        // Start testConnection, pause its silent list refresh, delete the server, then let the stale list return
+        let testTask = Task {
+            await viewModel.testConnection(for: "srv-1")
+        }
+        await staleListEntered.wait()
+
+        let deleted = await viewModel.deleteServer(id: "srv-1")
+        #expect(deleted == true)
+        #expect(viewModel.servers.isEmpty)
+
+        releaseStaleList.signal()
+        await testTask.value
+
+        // Deleted server must stay deleted
+        #expect(viewModel.servers.isEmpty)
     }
 
     // MARK: - App Test Helpers
@@ -1279,6 +1465,7 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        let request = self.request
         let handler: Handler? = if let id = request.value(forHTTPHeaderField: Self.sessionHeaderKey) {
             Self.handlersLock.withLock { $0[id] }
         } else {
@@ -1288,13 +1475,17 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
-        do {
-            let (response, data) = try handler(request)
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: data)
-            client?.urlProtocolDidFinishLoading(self)
-        } catch {
-            client?.urlProtocol(self, didFailWithError: error)
+        let client = self.client
+        let protocolInstance = self
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let (response, data) = try handler(request)
+                client?.urlProtocol(protocolInstance, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(protocolInstance, didLoad: data)
+                client?.urlProtocolDidFinishLoading(protocolInstance)
+            } catch {
+                client?.urlProtocol(protocolInstance, didFailWithError: error)
+            }
         }
     }
 

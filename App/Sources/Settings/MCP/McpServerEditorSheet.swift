@@ -18,6 +18,8 @@ struct McpServerEditorSheet: View {
     let onCreate: (CreateMcpServerRequest) async throws -> Void
     let onUpdate: (String, UpdateMcpServerRequest) async throws -> Void
 
+    private let originalUnknownAuthType: McpAuthType?
+
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedPresetId: String?
@@ -40,6 +42,7 @@ struct McpServerEditorSheet: View {
 
         switch mode {
         case .create(let preset):
+            self.originalUnknownAuthType = nil
             if let preset {
                 self._selectedPresetId = State(initialValue: preset.id)
                 self._name = State(initialValue: preset.name)
@@ -57,22 +60,20 @@ struct McpServerEditorSheet: View {
                 self._headerRows = State(initialValue: [])
             }
         case .edit(let server):
+            if case .unknown = server.authType {
+                self.originalUnknownAuthType = server.authType
+            } else {
+                self.originalUnknownAuthType = nil
+            }
             self._selectedPresetId = State(initialValue: nil)
             self._name = State(initialValue: server.name)
             self._url = State(initialValue: server.url)
-            self._authType = State(initialValue: Self.editableAuthType(from: server.authType))
+            self._authType = State(initialValue: server.authType)
             self._enabled = State(initialValue: server.enabled)
             let existingRows = server.headers.keys.sorted().map { key in
                 McpHeaderDraftRow.existing(key: key, maskedPreview: server.headers[key] ?? "")
             }
             self._headerRows = State(initialValue: existingRows)
-        }
-    }
-
-    private static func editableAuthType(from type: McpAuthType) -> McpAuthType {
-        switch type {
-        case .none, .headers, .oauth: type
-        case .unknown: .none
         }
     }
 
@@ -345,11 +346,18 @@ struct McpServerEditorSheet: View {
                     Text(NSLocalizedString("settings.mcp.auth_type.none", comment: "")).tag(McpAuthType.none)
                     Text(NSLocalizedString("settings.mcp.auth_type.headers", comment: "")).tag(McpAuthType.headers)
                     Text(NSLocalizedString("settings.mcp.auth_type.oauth", comment: "")).tag(McpAuthType.oauth)
+                    if let originalUnknownAuthType, case .unknown(let raw) = originalUnknownAuthType {
+                        Text(raw).tag(originalUnknownAuthType)
+                    }
                 }
                 .pickerStyle(.segmented)
             }
             .padding(14)
         }
+    }
+
+    private var activeHeaderRowCount: Int {
+        headerRows.count(where: { !$0.isMarkedForRemoval })
     }
 
     // MARK: - Write-Only Headers Editor
@@ -386,7 +394,7 @@ struct McpServerEditorSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(headerRows.count >= McpServerLimits.maxHeaderCount)
+            .disabled(activeHeaderRowCount >= McpServerLimits.maxHeaderCount)
         }
     }
 
@@ -530,6 +538,19 @@ struct McpServerEditorSheet: View {
                 dismiss()
 
             case .edit(let existing):
+                let originChanged = !McpServerValidator.isSameOrigin(existing.url, validatedURL)
+                if originChanged && authType == .headers {
+                    let hasUntouchedExistingHeader = headerRows.contains { row in
+                        row.isExisting
+                            && !row.isMarkedForRemoval
+                            && row.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    }
+                    if hasUntouchedExistingHeader {
+                        errorMessage = NSLocalizedString("settings.mcp.validation.origin_change_headers", comment: "")
+                        return
+                    }
+                }
+
                 let headersPatch: [String: String?]?
                 if authType == .headers {
                     switch McpServerValidator.buildUpdateHeadersPatch(from: headerRows) {

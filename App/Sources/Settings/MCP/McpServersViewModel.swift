@@ -55,6 +55,13 @@ final class McpServersViewModel {
     var statusBannerByServerId: [String: McpBannerMessage] = [:]
 
     private var mutationVersion: Int = 0
+    private var toolResetEpochByServerId: [String: Int] = [:]
+
+    private enum SilentRefreshResult {
+        case updated([McpServerResponse])
+        case skippedDueToConcurrentMutation
+        case failed
+    }
 
     init(
         apiClient: KorgiAPIClient,
@@ -135,8 +142,7 @@ final class McpServersViewModel {
             if updated.status == .connected {
                 await loadTools(for: id)
             } else if updated.status == .needsAuth || updated.status == .disabled {
-                toolsByServerId[id] = []
-                loadedToolsServerIds.remove(id)
+                resetToolsCache(for: id, keepEmptyArray: true)
             }
             return updated
         } catch let error {
@@ -195,20 +201,29 @@ final class McpServersViewModel {
     func loadTools(for serverId: String) async {
         guard !loadingToolsServerIds.contains(serverId) else { return }
         loadingToolsServerIds.insert(serverId)
+        let startEpoch = toolResetEpochByServerId[serverId, default: 0]
         defer { loadingToolsServerIds.remove(serverId) }
 
         do {
             let fetchedTools = try await apiClient.listMcpServerTools(id: serverId)
+            guard toolResetEpochByServerId[serverId, default: 0] == startEpoch,
+                  server(id: serverId) != nil
+            else {
+                return
+            }
             toolsByServerId[serverId] = fetchedTools
             loadedToolsServerIds.insert(serverId)
             syncServerToolCounts(serverId: serverId, tools: fetchedTools)
         } catch let error {
+            guard toolResetEpochByServerId[serverId, default: 0] == startEpoch,
+                  let existing = server(id: serverId)
+            else {
+                return
+            }
             // Avoid clobbering an explicit OAuth or test banner with a secondary tool load error
             // if the server is disabled or awaiting authentication.
-            if let existing = server(id: serverId),
-               existing.status == .needsAuth || existing.status == .disabled
-            {
-                toolsByServerId[serverId] = []
+            if existing.status == .needsAuth || existing.status == .disabled {
+                resetToolsCache(for: serverId, keepEmptyArray: true)
                 loadedToolsServerIds.insert(serverId)
                 return
             }
@@ -225,7 +240,10 @@ final class McpServersViewModel {
         togglingToolKeys.insert(key)
         defer { togglingToolKeys.remove(key) }
 
+        let startEpoch = toolResetEpochByServerId[serverId, default: 0]
         let previousTools = toolsByServerId[serverId] ?? []
+        let previousEnabled = previousTools.first(where: { $0.name == toolName })?.enabled
+
         if let index = previousTools.firstIndex(where: { $0.name == toolName }) {
             var optimistic = previousTools
             let current = optimistic[index]
@@ -246,6 +264,11 @@ final class McpServersViewModel {
                 enabled: enabled
             )
             mutationVersion += 1
+            guard toolResetEpochByServerId[serverId, default: 0] == startEpoch,
+                  server(id: serverId) != nil
+            else {
+                return
+            }
             var latest = toolsByServerId[serverId] ?? previousTools
             if let index = latest.firstIndex(where: { $0.name == updatedTool.name }) {
                 latest[index] = updatedTool
@@ -255,9 +278,27 @@ final class McpServersViewModel {
             toolsByServerId[serverId] = latest
             syncServerToolCounts(serverId: serverId, tools: latest)
         } catch let error {
-            // Roll back optimistic state on failure
-            toolsByServerId[serverId] = previousTools
-            syncServerToolCounts(serverId: serverId, tools: previousTools)
+            guard toolResetEpochByServerId[serverId, default: 0] == startEpoch,
+                  server(id: serverId) != nil
+            else {
+                return
+            }
+            // Roll back only the failed tool in the current tool array so concurrent toggles
+            // on other tools are preserved.
+            var currentTools = toolsByServerId[serverId] ?? previousTools
+            if let previousEnabled,
+               let index = currentTools.firstIndex(where: { $0.name == toolName })
+            {
+                let current = currentTools[index]
+                currentTools[index] = McpToolInfo(
+                    name: current.name,
+                    namespacedName: current.namespacedName,
+                    description: current.description,
+                    enabled: previousEnabled
+                )
+            }
+            toolsByServerId[serverId] = currentTools
+            syncServerToolCounts(serverId: serverId, tools: currentTools)
             statusBannerByServerId[serverId] = McpBannerMessage(
                 text: Self.formatError(error, fallbackKey: "settings.mcp.error.toggle_tool"),
                 tone: .error
@@ -369,8 +410,7 @@ final class McpServersViewModel {
             let updated = try await apiClient.revokeMcpServerAuth(id: serverId)
             mutationVersion += 1
             upsertServer(updated, insertAtTop: false)
-            toolsByServerId[serverId] = []
-            loadedToolsServerIds.remove(serverId)
+            resetToolsCache(for: serverId, keepEmptyArray: true)
             lastTestResultByServerId[serverId] = nil
             statusBannerByServerId[serverId] = McpBannerMessage(
                 text: NSLocalizedString("settings.mcp.oauth.signed_out", comment: ""),
@@ -398,14 +438,20 @@ final class McpServersViewModel {
         guard let deepLink = KorgiURLRouter.parse(callbackURL),
               let outcome = McpOAuthCallbackOutcome(deepLink: deepLink)
         else {
-            await refreshSingleServerListSilently()
-            await loadTools(for: fallbackServerId)
-            statusBannerByServerId[fallbackServerId] = McpBannerMessage(
-                text: NSLocalizedString("settings.mcp.oauth.signed_in", comment: ""),
-                tone: .success
-            )
-            return .authenticated
+            let message = NSLocalizedString("settings.mcp.oauth.error.callback", comment: "")
+            statusBannerByServerId[fallbackServerId] = McpBannerMessage(text: message, tone: .error)
+            return .failed(message)
         }
+
+        switch outcome {
+        case .success(let callbackServerId), .failure(let callbackServerId, _, _):
+            if let callbackServerId, callbackServerId != fallbackServerId {
+                let message = NSLocalizedString("settings.mcp.oauth.error.callback", comment: "")
+                statusBannerByServerId[fallbackServerId] = McpBannerMessage(text: message, tone: .error)
+                return .failed(message)
+            }
+        }
+
         return await applyOAuthCallbackOutcome(outcome, fallbackServerId: fallbackServerId)
     }
 
@@ -416,24 +462,48 @@ final class McpServersViewModel {
     ) async -> McpOAuthSignInOutcome {
         switch outcome {
         case .success(let serverId):
-            let targetId = serverId ?? fallbackServerId
-            await refreshSingleServerListSilently()
-            if let targetId {
-                await loadTools(for: targetId)
-                statusBannerByServerId[targetId] = McpBannerMessage(
-                    text: NSLocalizedString("settings.mcp.oauth.signed_in", comment: ""),
-                    tone: .success
-                )
+            let targetId = fallbackServerId ?? serverId
+            let refreshResult = await refreshSingleServerListSilently()
+            guard let targetId else {
+                let message = NSLocalizedString("settings.mcp.oauth.error.verify", comment: "")
+                listErrorMessage = message
+                return .failed(message)
             }
+
+            let refreshedServer: McpServerResponse?
+            switch refreshResult {
+            case .updated(let fetched):
+                refreshedServer = fetched.first { $0.id == targetId }
+            case .skippedDueToConcurrentMutation:
+                refreshedServer = server(id: targetId)
+            case .failed:
+                let message = NSLocalizedString("settings.mcp.oauth.error.verify", comment: "")
+                statusBannerByServerId[targetId] = McpBannerMessage(text: message, tone: .error)
+                return .failed(message)
+            }
+
+            guard let refreshedServer, refreshedServer.authState == .authenticated else {
+                let detail = refreshedServer?.error?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let message = (detail?.isEmpty == false ? detail : nil)
+                    ?? NSLocalizedString("settings.mcp.oauth.error.verify", comment: "")
+                statusBannerByServerId[targetId] = McpBannerMessage(text: message, tone: .error)
+                return .failed(message)
+            }
+
+            await loadTools(for: targetId)
+            statusBannerByServerId[targetId] = McpBannerMessage(
+                text: NSLocalizedString("settings.mcp.oauth.signed_in", comment: ""),
+                tone: .success
+            )
             return .authenticated
 
         case .failure(let serverId, let error, let errorDescription):
-            let targetId = serverId ?? fallbackServerId
+            let targetId = fallbackServerId ?? serverId
             let detail = [errorDescription, error]
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty }
             let message = detail ?? NSLocalizedString("settings.mcp.oauth.error.callback", comment: "")
-            await refreshSingleServerListSilently()
+            _ = await refreshSingleServerListSilently()
             if let targetId {
                 statusBannerByServerId[targetId] = McpBannerMessage(text: message, tone: .error)
             } else {
@@ -443,15 +513,22 @@ final class McpServersViewModel {
         }
     }
 
-    private func refreshSingleServerListSilently() async {
+    @discardableResult
+    private func refreshSingleServerListSilently() async -> SilentRefreshResult {
+        let startVersion = mutationVersion
         do {
             let fetched = try await apiClient.listMcpServers()
+            guard mutationVersion == startVersion else {
+                return .skippedDueToConcurrentMutation
+            }
             mutationVersion += 1
             servers = fetched
             hasLoaded = true
             pruneRemovedServerState(keeping: Set(fetched.map(\.id)))
+            return .updated(fetched)
         } catch {
             // Keep existing local state if refresh fails after a completed action.
+            return .failed
         }
     }
 
@@ -470,9 +547,18 @@ final class McpServersViewModel {
         servers[index] = servers[index].updatingToolCounts(from: tools)
     }
 
-    private func clearState(for serverId: String) {
-        toolsByServerId.removeValue(forKey: serverId)
+    private func resetToolsCache(for serverId: String, keepEmptyArray: Bool) {
+        toolResetEpochByServerId[serverId, default: 0] += 1
+        if keepEmptyArray {
+            toolsByServerId[serverId] = []
+        } else {
+            toolsByServerId.removeValue(forKey: serverId)
+        }
         loadedToolsServerIds.remove(serverId)
+    }
+
+    private func clearState(for serverId: String) {
+        resetToolsCache(for: serverId, keepEmptyArray: false)
         lastTestResultByServerId.removeValue(forKey: serverId)
         statusBannerByServerId.removeValue(forKey: serverId)
     }

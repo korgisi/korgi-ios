@@ -287,6 +287,30 @@ public enum McpServerValidator {
         return .success(trimmed)
     }
 
+    /// Returns `true` when two HTTP/HTTPS URLs share the same normalized scheme, host, and effective port.
+    public static func isSameOrigin(_ lhs: String, _ rhs: String) -> Bool {
+        guard let left = normalizedOrigin(for: lhs),
+              let right = normalizedOrigin(for: rhs)
+        else {
+            return false
+        }
+        return left == right
+    }
+
+    private static func normalizedOrigin(for rawURL: String) -> (scheme: String, host: String, port: Int)? {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let components = URLComponents(string: trimmed),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host?.lowercased(),
+              !host.isEmpty
+        else {
+            return nil
+        }
+        let defaultPort = scheme == "https" ? 443 : 80
+        return (scheme, host, components.port ?? defaultPort)
+    }
+
     public static func buildCreateHeaders(
         from rows: [McpHeaderDraftRow]
     ) -> Result<[String: String], McpServerValidationError> {

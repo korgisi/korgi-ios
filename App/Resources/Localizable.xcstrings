@@ -7617,6 +7617,23 @@
         }
       }
     },
+    "settings.mcp.oauth.error.verify": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not verify OAuth sign-in status with the server."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось подтвердить статус входа OAuth на сервере."
+          }
+        }
+      }
+    },
     "settings.mcp.oauth.error.sign_out": {
       "extractionState": "manual",
       "localizations": {
@@ -8514,6 +8531,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Дублирующееся имя заголовка «%@»."
+          }
+        }
+      }
+    },
+    "settings.mcp.validation.origin_change_headers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changing the server origin requires re-entering or removing existing secret headers."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "При смене адреса сервера нужно заново ввести или удалить сохранённые секретные заголовки."
           }
         }
       }
