@@ -214,11 +214,13 @@ public struct McpServerResponse: Equatable, Hashable, Sendable, Codable, Identif
     }
 }
 
-public struct McpToolInfo: Equatable, Hashable, Sendable, Codable {
+public struct McpToolInfo: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let name: String
     public let namespacedName: String
     public let description: String?
     public let enabled: Bool
+
+    public var id: String { name }
 
     public init(
         name: String,

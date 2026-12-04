@@ -183,7 +183,7 @@ struct SettingsSheetView: View {
                 case .memories:
                     MemoriesSettingsView(controller: controller)
                 case .mcpServers:
-                    McpServersEntryView(controller: controller)
+                    McpServersView(controller: controller)
                 case .usage:
                     UsageSettingsView(controller: controller)
                 }
@@ -334,7 +334,12 @@ struct SettingsSheetView: View {
         let showMCP = isMcpEnabled && matchesSearch(
             NSLocalizedString("settings.row.mcp", comment: ""),
             "mcp",
-            "tools"
+            "tools",
+            "web search",
+            "parallel",
+            "tavily",
+            "exa",
+            "oauth"
         )
 
         if showModels || showGoalLimits || showMCP {
