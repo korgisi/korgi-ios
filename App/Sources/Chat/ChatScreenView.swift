@@ -70,7 +70,7 @@ struct ChatScreenView: View {
 
     var body: some View {
         Group {
-            if viewModel.hasMessages {
+            if viewModel.hasMessages || !viewModel.displayPendingRequests.isEmpty {
                 messagesScrollView
             } else {
                 emptyStateView
@@ -565,9 +565,9 @@ struct ChatScreenView: View {
                             .id("streaming-assistant-turn")
                         }
 
-                        let activePendingRequests = viewModel.pendingRequests.filter { $0.status == .pending }
-                        if !activePendingRequests.isEmpty {
-                            ForEach(activePendingRequests) { request in
+                        let visiblePendingRequests = viewModel.displayPendingRequests
+                        if !visiblePendingRequests.isEmpty {
+                            ForEach(visiblePendingRequests) { request in
                                 pendingRequestCard(request)
                                     .id(Self.pendingRequestAnchorID(for: request.id))
                             }
@@ -659,7 +659,7 @@ struct ChatScreenView: View {
                         scrollToBottom(proxy: proxy, animated: alreadyInitialized)
                     }
                 }
-                .onChange(of: viewModel.pendingRequests.count) { _, _ in
+                .onChange(of: viewModel.displayPendingRequests.map(\.id)) { _, _ in
                     if viewModel.pendingScrollTarget != nil {
                         performPendingScrollIfReady(proxy: proxy)
                     }
@@ -810,23 +810,32 @@ struct ChatScreenView: View {
                 proxy.scrollTo(goalBannerAnchorID, anchor: .top)
             }
         case .pendingRequest(let requestId):
-            let activeRequests = viewModel.pendingRequests.filter { $0.status == .pending }
-            if let requestId, activeRequests.contains(where: { $0.id == requestId }) {
+            let visibleRequests = viewModel.displayPendingRequests
+            if let requestId, visibleRequests.contains(where: { $0.id == requestId }) {
                 _ = viewModel.consumePendingScrollTarget()
+                viewModel.highlightPendingRequest(requestId)
                 initialScrolledChatId = viewModel.chatId
                 shouldAutoFollowStream = false
-                withAnimation(.easeOut(duration: 0.25)) {
+                if reduceMotion {
                     proxy.scrollTo(Self.pendingRequestAnchorID(for: requestId), anchor: .center)
+                } else {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        proxy.scrollTo(Self.pendingRequestAnchorID(for: requestId), anchor: .center)
+                    }
                 }
             } else if viewModel.hasLoadedChatFromServer && !viewModel.isLoadingChat {
                 _ = viewModel.consumePendingScrollTarget()
                 initialScrolledChatId = viewModel.chatId
-                let anchor = activeRequests.first.map { Self.pendingRequestAnchorID(for: $0.id) }
+                let anchor = visibleRequests.first.map { Self.pendingRequestAnchorID(for: $0.id) }
                     ?? (viewModel.waitingInputRunId != nil ? waitingInputAnchorID : bottomAnchorID)
                 shouldAutoFollowStream = anchor == bottomAnchorID
                 guard anchor != bottomAnchorID || isContentOverflowing else { return }
-                withAnimation(.easeOut(duration: 0.25)) {
+                if reduceMotion {
                     proxy.scrollTo(anchor, anchor: .bottom)
+                } else {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        proxy.scrollTo(anchor, anchor: .bottom)
+                    }
                 }
             }
         }
@@ -892,39 +901,88 @@ struct ChatScreenView: View {
         }
     }
 
+    @ViewBuilder
     private func pendingRequestCard(_ request: PendingRunRequest) -> some View {
         let isHighlighted = viewModel.highlightedRequestId == request.id
+        let state = viewModel.submissionState(for: request.id)
+
+        switch request.kind {
+        case .permission:
+            PendingPermissionCardView(
+                request: request,
+                payload: PermissionRequestPayload.parse(from: request),
+                submissionState: state,
+                isHighlighted: isHighlighted,
+                isOffline: viewModel.isOffline,
+                onDecide: { decision in
+                    if hapticsEnabled {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    }
+                    Task {
+                        await viewModel.submitPermissionDecision(decision, for: request)
+                    }
+                }
+            )
+        case .question:
+            let payload = QuestionRequestPayload.parse(from: request.payload)
+            let draftBinding = Binding<QuestionAnswerDraft>(
+                get: { viewModel.questionDraft(for: request) },
+                set: { viewModel.updateQuestionDraft($0, for: request.id) }
+            )
+            PendingQuestionCardView(
+                request: request,
+                payload: payload,
+                draft: draftBinding,
+                submissionState: state,
+                isHighlighted: isHighlighted,
+                isOffline: viewModel.isOffline,
+                onSubmit: {
+                    if hapticsEnabled {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    }
+                    Task {
+                        await viewModel.submitQuestionAnswer(for: request)
+                    }
+                }
+            )
+        case .unknown:
+            readOnlyUnknownRequestCard(request, isHighlighted: isHighlighted)
+        }
+    }
+
+    private func readOnlyUnknownRequestCard(_ request: PendingRunRequest, isHighlighted: Bool) -> some View {
         let promptText = request.payload["prompt"]?.stringValue
             ?? request.payload["title"]?.stringValue
             ?? request.payload["question"]?.stringValue
+            ?? request.payload["reason"]?.stringValue
             ?? NSLocalizedString("chat.waiting_input", comment: "")
 
         return HStack(alignment: .top, spacing: 10) {
-            Image(systemName: request.kind == .permission ? "lock.shield.fill" : "hand.raised.fill")
+            Image(systemName: "hand.raised.fill")
                 .foregroundStyle(.orange)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 4) {
-                Text(
-                    request.kind == .permission
-                        ? NSLocalizedString("chat.pending_request.permission_title", comment: "")
-                        : NSLocalizedString("chat.pending_request.question_title", comment: "")
-                )
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.orange)
+                Text(NSLocalizedString("chat.waiting_input", comment: ""))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
                 Text(promptText)
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(KorgiTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
         }
-        .padding(12)
+        .padding(14)
         .background(
-            Color.orange.opacity(isHighlighted ? 0.24 : 0.14),
-            in: RoundedRectangle(cornerRadius: 12)
+            isHighlighted ? Color.orange.opacity(0.18) : KorgiTheme.surface,
+            in: RoundedRectangle(cornerRadius: 16, style: .continuous)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.orange.opacity(isHighlighted ? 0.75 : 0.25), lineWidth: isHighlighted ? 1.5 : 0.75)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(
+                    isHighlighted ? Color.orange.opacity(0.85) : KorgiTheme.border.opacity(0.85),
+                    lineWidth: isHighlighted ? 1.75 : 0.9
+                )
         )
         .animation(.easeInOut(duration: 0.25), value: isHighlighted)
     }

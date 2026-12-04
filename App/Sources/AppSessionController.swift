@@ -150,7 +150,9 @@ final class AppSessionController {
                 accessGroup: AppConstants.resolvedKeychainAccessGroup()
             )
         ),
-        offlineCache: OfflineCacheStore? = nil
+        offlineCache: OfflineCacheStore? = nil,
+        urlSession: URLSession = .shared,
+        streamURLSession: URLSession = KorgiStreamClient.makeDefaultStreamSession()
     ) {
         self.sessionStore = sessionStore
         self.preferencesStore = preferencesStore
@@ -173,7 +175,7 @@ final class AppSessionController {
         self.coordinator = coordinator
 
         let httpClient = KorgiHTTPClient(
-            session: .shared,
+            session: urlSession,
             sessionStore: sessionStore,
             credentialStore: credentialStore,
             environment: ClientEnvironment(
@@ -193,6 +195,7 @@ final class AppSessionController {
         self.signedURLCache = signedURLCache
         self.attachmentTransferManager = AttachmentTransferManager(signedURLCache: signedURLCache)
         self.streamClient = KorgiStreamClient(
+            streamSession: streamURLSession,
             httpClient: httpClient,
             sessionStore: sessionStore,
             credentialStore: credentialStore,
@@ -997,6 +1000,29 @@ final class AppSessionController {
             return true
         }
         return chat.waitingRunId != nil
+    }
+
+    func updateLocalChatWaitingState(chatId: String, waitingRunId: String?) {
+        let normalized = waitingRunId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let normalized, !normalized.isEmpty {
+            liveRunStatusByChatId[chatId] = RealtimeRunStatusSignal(
+                runId: normalized,
+                chatId: chatId,
+                status: .waitingInput,
+                stopReason: nil,
+                nonce: UUID()
+            )
+            cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
+                item.updating(waitingRunId: .some(normalized))
+            }
+        } else {
+            if liveRunStatusByChatId[chatId]?.status == .waitingInput {
+                liveRunStatusByChatId.removeValue(forKey: chatId)
+            }
+            cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
+                item.updating(waitingRunId: .some(nil))
+            }
+        }
     }
 
     private func reconcileLiveStatuses(against list: ChatList) {
