@@ -309,6 +309,7 @@ struct KorgiAppTests {
             pendingRequests: [pendingRequest]
         )
         let viewModel = ChatViewModel(controller: controller, initialDetail: initialDetail)
+        defer { viewModel.resetForNewChat() }
 
         #expect(viewModel.waitingInputRunId == "run-hitl-1")
         #expect(controller.isChatWaitingInput(controller.cachedChatList.today[0]))
@@ -462,6 +463,7 @@ struct KorgiAppTests {
             pendingRequests: [reqA, reqB]
         )
         let viewModel = ChatViewModel(controller: controller, initialDetail: initialDetail)
+        defer { viewModel.resetForNewChat() }
 
         var draftA = viewModel.questionDraft(for: reqA)
         draftA.setCustomText("One", forQuestionAt: 0)
@@ -631,6 +633,7 @@ struct KorgiAppTests {
                 pendingRequests: [permReq]
             )
         )
+        defer { permVM.resetForNewChat() }
         await permVM.submitPermissionDecision(.allow, for: permReq)
         #expect(permVM.submissionState(for: "req-perm").answeredRecord?.permissionDecision == .allow)
         await permVM.waitForActiveStream()
@@ -655,6 +658,7 @@ struct KorgiAppTests {
                 pendingRequests: [qReq]
             )
         )
+        defer { qVM.resetForNewChat() }
         qVM.composerText = "Actually use Rust"
         #expect(qVM.canSendCurrentMessage)
         await qVM.sendCurrentMessage()
@@ -725,8 +729,10 @@ struct KorgiAppTests {
             chatId: "chat-push",
             initialScrollTarget: .pendingRequest(requestId: "req-push-42")
         )
+        defer { vm.resetForNewChat() }
         vm.applyScrollTarget(.pendingRequest(requestId: "req-push-42"))
         await vm.openChat()
+        await vm.waitForActiveStream()
 
         #expect(vm.displayPendingRequests.map(\.id) == ["req-push-42"])
         #expect(vm.highlightedRequestId == "req-push-42")
@@ -757,7 +763,12 @@ struct KorgiAppTests {
             urlSession: urlSession,
             streamURLSession: urlSession
         )
-        return (controller, { defaults.removePersistentDomain(forName: suiteName) })
+        return (controller, {
+            controller.stopRealtimeEvents()
+            urlSession.invalidateAndCancel()
+            AppMockURLProtocol.removeHandler(for: urlSession)
+            defaults.removePersistentDomain(forName: suiteName)
+        })
     }
 
     private static func emptyOKResponse(for request: URLRequest) -> (HTTPURLResponse, Data) {
@@ -820,6 +831,13 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
         config.protocolClasses = [AppMockURLProtocol.self]
         config.httpAdditionalHeaders = [sessionHeaderKey: id]
         return URLSession(configuration: config)
+    }
+
+    static func removeHandler(for session: URLSession) {
+        guard let id = session.configuration.httpAdditionalHeaders?[sessionHeaderKey] as? String else {
+            return
+        }
+        handlersLock.withLock { _ = $0.removeValue(forKey: id) }
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
