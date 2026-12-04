@@ -9,6 +9,23 @@ public enum AppConstants {
     public static let keychainService = "si.korgi.app.credentials"
     public static let defaultMaxCachedChats = 20
 
+    public static let githubURL = URL(string: "https://github.com/korgisi/korgi")!
+    public static let selfHostingDocsURL = URL(string: "https://korgi.si/docs")!
+    public static let privacyPolicyURL = URL(string: "https://korgi.si/privacy")!
+    public static let termsURL = URL(string: "https://korgi.si/terms")!
+    public static let supportURL = URL(string: "https://korgi.si/support")!
+    public static let supportEmail = "hello@korgi.si"
+    public static let supportMailtoURL = URL(string: "mailto:hello@korgi.si")!
+
+    public static func appBuildNumber(bundle: Bundle = .main) -> String {
+        if let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+           !build.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            return build
+        }
+        return "1"
+    }
+
     public static func resolvedKeychainAccessGroup(bundle: Bundle = .main) -> String? {
         if let value = bundle.object(forInfoDictionaryKey: "KorgiKeychainAccessGroup") as? String {
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)

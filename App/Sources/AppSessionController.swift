@@ -65,6 +65,19 @@ final class AppSessionController {
     var cachedBots: [BotSummary] = []
     var models: ModelList?
 
+    // Local Preferences State (non-secret)
+    var appAppearance: AppAppearance = .system
+    var appLanguage: AppLanguage = .english
+    var preferredDefaultModelId: String?
+
+    var appLocale: Locale {
+        appLanguage.locale
+    }
+
+    var effectiveDefaultModelId: String? {
+        preferredDefaultModelId ?? models?.defaultModel
+    }
+
     // Notifications & Push State
     var notifications: [NotificationDTO] = []
     var unreadNotificationCount: Int = 0
@@ -92,6 +105,7 @@ final class AppSessionController {
     var liveGoalStatusByChatId: [String: RealtimeGoalUpdatedSignal] = [:]
 
     let sessionStore: UserDefaultsServerSessionStore
+    let preferencesStore: any AppPreferencesStorage
     let credentialStore: CredentialStore
     let coordinator: SessionStateCoordinator
     let apiClient: KorgiAPIClient
@@ -127,6 +141,9 @@ final class AppSessionController {
         sessionStore: UserDefaultsServerSessionStore = UserDefaultsServerSessionStore(
             suiteName: AppConstants.appGroupIdentifier
         ),
+        preferencesStore: any AppPreferencesStorage = UserDefaultsAppPreferencesStore(
+            suiteName: AppConstants.appGroupIdentifier
+        ),
         credentialStore: CredentialStore = CredentialStore(
             keychain: SystemKeychainStore(
                 service: AppConstants.keychainService,
@@ -136,7 +153,13 @@ final class AppSessionController {
         offlineCache: OfflineCacheStore? = nil
     ) {
         self.sessionStore = sessionStore
+        self.preferencesStore = preferencesStore
         self.credentialStore = credentialStore
+
+        self.appAppearance = preferencesStore.appearance
+        let resolvedLanguage = preferencesStore.effectiveLanguage
+        self.appLanguage = resolvedLanguage
+        KorgiLocalization.setLanguage(resolvedLanguage)
 
         if let offlineCache {
             self.offlineCache = offlineCache
@@ -153,7 +176,9 @@ final class AppSessionController {
             session: .shared,
             sessionStore: sessionStore,
             credentialStore: credentialStore,
-            environment: ClientEnvironment(),
+            environment: ClientEnvironment(
+                acceptLanguageProvider: { preferencesStore.effectiveLanguage.rawValue }
+            ),
             statusHandler: coordinator
         )
         let apiClient = KorgiAPIClient(http: httpClient)
@@ -182,13 +207,17 @@ final class AppSessionController {
             coordinator: coordinator
         )
 
-        self.activeSession = sessionStore.load()
+        let loadedSession = sessionStore.load()
+        self.activeSession = loadedSession
+        if let activeURL = loadedSession?.serverURL {
+            self.preferredDefaultModelId = preferencesStore.preferredDefaultModelId(for: activeURL)
+        }
         self.route = coordinator.bootstrap(
             sessionStore: sessionStore,
             credentialStore: credentialStore
         )
 
-        if let session = self.activeSession, let userId = session.userId, let username = session.username {
+        if let session = loadedSession, let userId = session.userId, let username = session.username {
             self.me = Me(id: userId, username: username)
         }
 
@@ -329,6 +358,7 @@ final class AppSessionController {
         self.notificationMutationVersion += 1
         self.hasRequestedPushPermissionThisSession = false
         self.activeSession = sessionStore.load()
+        self.preferredDefaultModelId = preferencesStore.preferredDefaultModelId(for: serverURL)
         self.route = coordinator.currentRoute
         apply(snapshot)
     }
@@ -741,7 +771,7 @@ final class AppSessionController {
                 pushConfig: pushConfig,
                 deviceTokenHex: deviceTokenHex,
                 environment: AppConstants.resolvedAPSEnvironment(),
-                locale: DeviceLocaleFormatter.bcp47Identifier(),
+                locale: self.preferencesStore.effectiveLanguage.bcp47Identifier,
                 shouldCommit: {
                     generationLock.withLock { $0 == generation }
                 }
@@ -1071,6 +1101,72 @@ final class AppSessionController {
         }
     }
 
+    // MARK: - Settings & Local Preferences
+
+    func setAppearance(_ appearance: AppAppearance) {
+        preferencesStore.setAppearance(appearance)
+        appAppearance = appearance
+    }
+
+    func setLanguage(_ language: AppLanguage) {
+        preferencesStore.setLanguage(language)
+        KorgiLocalization.setLanguage(language)
+        UserDefaults.standard.set([language.rawValue], forKey: "AppleLanguages")
+        appLanguage = language
+
+        // Keep device push registration locale synchronized with the user's chosen language.
+        if let serverURL = activeSession?.serverURL,
+           let tokenHex = latestAPNsDeviceTokenHex,
+           pushPermissionState.canReceivePushes
+        {
+            Task { @MainActor [weak self] in
+                await self?.schedulePushRegistration(for: serverURL, deviceTokenHex: tokenHex)
+            }
+        }
+    }
+
+    func setPreferredDefaultModel(_ modelId: String?) {
+        guard let serverURL = activeSession?.serverURL else { return }
+        let normalized = modelId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effective = (normalized?.isEmpty == false) ? normalized : nil
+        preferencesStore.setPreferredDefaultModelId(effective, for: serverURL)
+        preferredDefaultModelId = effective
+    }
+
+    @discardableResult
+    func refreshServerInfo() async -> Bool {
+        guard let serverURL = activeSession?.serverURL else { return false }
+        let generation = authSessionGeneration
+        do {
+            let info = try await apiClient.getServer(at: serverURL)
+            guard authSessionGeneration == generation else { return false }
+            isOffline = false
+            if let existing = sessionStore.load(), existing.serverURL == serverURL {
+                let updated = existing.updatingServerInfo(info)
+                try? sessionStore.save(updated)
+                activeSession = updated
+            }
+            return true
+        } catch let error {
+            guard authSessionGeneration == generation else { return false }
+            if error.isOfflineError {
+                isOffline = true
+            }
+            return false
+        }
+    }
+
+    @discardableResult
+    func refreshModels() async throws(KorgiAPIError) -> ModelList {
+        let generation = authSessionGeneration
+        let fetched = try await apiClient.listModels()
+        if authSessionGeneration == generation {
+            isOffline = false
+            models = fetched
+        }
+        return fetched
+    }
+
     // MARK: - Sign Out & Change Server
 
     func signOut() async {
@@ -1106,6 +1202,7 @@ final class AppSessionController {
         await sessionManager.changeServer()
         if let serverURL {
             pushCoordinator.clearMetadata(for: serverURL)
+            preferencesStore.clearServerPreferences(for: serverURL)
         }
         SystemPushManager.clearAllDeliveredNotifications()
         SystemPushManager.updateBadgeCount(0)
@@ -1160,6 +1257,7 @@ final class AppSessionController {
         if clearServer {
             verifiedServer = nil
             activeSession = nil
+            preferredDefaultModelId = nil
         } else {
             activeSession = sessionStore.load()
         }
