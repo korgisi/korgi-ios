@@ -220,8 +220,11 @@ public final class SessionManager: Sendable {
     /// 4. Wipes local SwiftData/offline cache and `URLCache`.
     /// 5. Either keeps the server URL and returns to Login (`clearServerURL == false`),
     ///    or clears the saved server URL and returns to Step 1 onboarding (`clearServerURL == true`).
-    public func signOut(clearServerURL: Bool = false) async {
+    /// Returns `true` when the offline cache clear completed without throwing.
+    @discardableResult
+    public func signOut(clearServerURL: Bool = false) async -> Bool {
         let activeSession = sessionStore.load()
+        let cacheCleared: Bool
 
         if let activeSession {
             let serverURL = activeSession.serverURL
@@ -235,7 +238,12 @@ public final class SessionManager: Sendable {
             }
 
             try? credentialStore.clearAllCredentials(for: serverURL)
-            try? await offlineCache.clearAll(for: serverURL)
+            do {
+                try await offlineCache.clearAll(for: serverURL)
+                cacheCleared = true
+            } catch {
+                cacheCleared = false
+            }
             clearURLCache()
 
             if clearServerURL {
@@ -246,15 +254,24 @@ public final class SessionManager: Sendable {
                 coordinator.transition(to: .login(serverURL: serverURL, reason: .signedOut))
             }
         } else {
-            try? await offlineCache.clearEverything()
+            do {
+                try await offlineCache.clearEverything()
+                cacheCleared = true
+            } catch {
+                cacheCleared = false
+            }
             clearURLCache()
             sessionStore.clear()
             coordinator.transition(to: .onboarding)
         }
+
+        return cacheCleared
     }
 
     /// Runs full Sign out and clears the saved server URL, returning to Step 1 onboarding.
-    public func changeServer() async {
+    /// Returns `true` when the offline cache clear completed without throwing.
+    @discardableResult
+    public func changeServer() async -> Bool {
         await signOut(clearServerURL: true)
     }
 

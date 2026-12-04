@@ -500,7 +500,7 @@ struct KorgiAppTests {
 
         await viewModel.submitQuestionAnswer(for: reqB)
         // Wait until the attached SSE stream has finished and GET /chats/chat-two is paused before settling
-        await chatGetEntered.wait()
+        try await chatGetEntered.wait()
         #expect(attachRunIdQuery.withLock { $0 } == "run-two")
         #expect(viewModel.streamingTurn?.combinedText == "Streamed exclusively from attached fallback.")
         releaseChatGet.signal()
@@ -839,7 +839,7 @@ struct KorgiAppTests {
 
         vm.composerText = "Reply instead"
         await vm.sendCurrentMessage()
-        await postEntered.wait()
+        try await postEntered.wait()
 
         // User starts a new chat before the old POST returns an error
         vm.resetForNewChat()
@@ -1094,10 +1094,16 @@ struct KorgiAppTests {
                 let snapshot = serverBots.withLock { $0 }
                 if attempt == 1 {
                     firstFetchEntered.signal()
-                    _ = releaseFirstFetch.wait(timeout: .now() + 2.0)
+                    if releaseFirstFetch.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release first GET /api/v1/bots")
+                        throw URLError(.timedOut)
+                    }
                 } else if attempt == 2 {
                     secondFetchEntered.signal()
-                    _ = releaseSecondFetch.wait(timeout: .now() + 2.0)
+                    if releaseSecondFetch.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release retry GET /api/v1/bots")
+                        throw URLError(.timedOut)
+                    }
                 }
                 return (
                     HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
@@ -1188,11 +1194,11 @@ struct KorgiAppTests {
         //    - Attempt 0 snapshots [] -> Planner created -> Attempt 0 returns [] and is discarded
         //    - Attempt 1 (retry) snapshots [Planner] -> Coder created -> Attempt 1 returns [Planner] and is discarded
         let refreshTask = Task { await controller.refreshBots() }
-        await firstFetchEntered.wait()
+        try await firstFetchEntered.wait(timeout: .seconds(2))
         _ = try await controller.createBot(CreateBotRequest(name: "Planner", avatar: "🧭"))
         releaseFirstFetch.signal()
 
-        await secondFetchEntered.wait()
+        try await secondFetchEntered.wait(timeout: .seconds(2))
         _ = try await controller.createBot(CreateBotRequest(name: "Coder", avatar: "💻"))
         releaseSecondFetch.signal()
         _ = await refreshTask.value
@@ -1332,7 +1338,7 @@ struct KorgiAppTests {
         controller.cachedChatList = ChatList(today: [botChat, regularChat])
 
         let refreshTask = Task { await controller.refreshAuthenticatedSession(for: serverURL) }
-        await refreshEntered.wait()
+        try await refreshEntered.wait()
 
         try await controller.deleteBot(id: "bot-del")
         releaseRefresh.signal()
@@ -1342,6 +1348,104 @@ struct KorgiAppTests {
         #expect(controller.cachedChatList.allItems.map(\.id) == ["chat-reg"])
         #expect(try await controller.offlineCache.loadBots(for: serverURL).isEmpty)
         #expect(try await controller.offlineCache.loadChatList(for: serverURL).allItems.map(\.id) == ["chat-reg"])
+    }
+
+    @Test("Overlapping refreshBots discards stale older refresh and same-snapshot deletion preserves new regular chats")
+    @MainActor
+    func overlappingBotRefreshAndSameSnapshotDeletion() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_380_000)
+        let firstEntered = AsyncTestSignal()
+        let releaseFirst = DispatchSemaphore(value: 0)
+        let fetchCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+        let botA = BotSummary(id: "bot-a", name: "BotA", createdAt: now, updatedAt: now)
+        let botB = BotSummary(id: "bot-b", name: "BotB", createdAt: now, updatedAt: now)
+        let newRegularChat = ChatListItem(
+            id: "chat-new-reg",
+            title: "New Regular Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0,
+            botId: nil
+        )
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "GET", path == "/api/v1/bots" {
+                let count = fetchCount.withLock { c -> Int in
+                    c += 1
+                    return c
+                }
+                if count == 1 {
+                    firstEntered.signal()
+                    if releaseFirst.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting for older refreshBots release")
+                        throw URLError(.timedOut)
+                    }
+                    // Older refresh returns stale [botA]
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        try KorgiCoding.makeEncoder().encode([botA])
+                    )
+                }
+                // Newer refresh (and session refresh) returns [botB] (botA deleted elsewhere)
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode([botB])
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats" {
+                let list = ChatList(today: [newRegularChat])
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(list)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/server" {
+                let info = ServerInfo(name: "Korgi", version: "0.2.0", minAppVersion: nil, features: ServerFeatures(push: false, mcp: true))
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(info)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/me" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"id":"u1","username":"admin"}"#.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer {
+            releaseFirst.signal()
+            cleanup()
+        }
+        let serverURL = try #require(controller.activeSession?.serverURL)
+        controller.cachedBots = [botA, botB]
+
+        // Older refresh starts and pauses, newer refresh runs and succeeds with [botB],
+        // then older refresh resumes with stale [botA] and must NOT overwrite [botB].
+        let olderTask = Task { await controller.refreshBots() }
+        try await firstEntered.wait(timeout: .seconds(2))
+        _ = await controller.refreshBots()
+        #expect(controller.cachedBots.map(\.id) == ["bot-b"])
+        #expect(controller.confirmedDeletedBotIds.contains("bot-a"))
+
+        releaseFirst.signal()
+        _ = await olderTask.value
+        #expect(controller.cachedBots.map(\.id) == ["bot-b"])
+
+        // Same-snapshot deletion during refreshAuthenticatedSession still applies the snapshot's new regular chat
+        controller.cachedBots = [botA, botB]
+        controller.cachedChatList = ChatList()
+        await controller.refreshAuthenticatedSession(for: serverURL)
+        #expect(controller.cachedBots.map(\.id) == ["bot-b"])
+        #expect(controller.cachedChatList.allItems.map(\.id) == ["chat-new-reg"])
     }
 
     @Test("deleteBot immediately removes bot chats from cachedChatList and offline cache regardless of active filter")
@@ -1508,15 +1612,15 @@ struct KorgiAppTests {
 private final class AsyncTestSignal: Sendable {
     private struct State {
         var signaled = false
-        var waiters: [CheckedContinuation<Void, Never>] = []
+        var waiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     func signal() {
-        let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+        let waiters = state.withLock { state -> [CheckedContinuation<Void, any Error>] in
             state.signaled = true
-            let pending = state.waiters
+            let pending = Array(state.waiters.values)
             state.waiters.removeAll()
             return pending
         }
@@ -1525,18 +1629,62 @@ private final class AsyncTestSignal: Sendable {
         }
     }
 
-    func wait() async {
-        await withCheckedContinuation { continuation in
-            let alreadySignaled = state.withLock { state -> Bool in
-                if state.signaled {
-                    return true
+    func wait(timeout: Duration? = nil) async throws {
+        if let timeout {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    try await self.waitIndefinitely()
                 }
-                state.waiters.append(continuation)
-                return false
+                group.addTask {
+                    try await Task.sleep(for: timeout)
+                    throw CancellationError()
+                }
+                do {
+                    _ = try await group.next()
+                    group.cancelAll()
+                } catch {
+                    group.cancelAll()
+                    throw error
+                }
             }
-            if alreadySignaled {
-                continuation.resume()
+        } else {
+            try await waitIndefinitely()
+        }
+    }
+
+    private func waitIndefinitely() async throws {
+        let waiterId = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                enum Action {
+                    case resumeImmediately
+                    case cancelImmediately
+                    case wait
+                }
+                let action = state.withLock { state -> Action in
+                    if state.signaled {
+                        return .resumeImmediately
+                    }
+                    if Task.isCancelled {
+                        return .cancelImmediately
+                    }
+                    state.waiters[waiterId] = continuation
+                    return .wait
+                }
+                switch action {
+                case .resumeImmediately:
+                    continuation.resume()
+                case .cancelImmediately:
+                    continuation.resume(throwing: CancellationError())
+                case .wait:
+                    break
+                }
             }
+        } onCancel: {
+            let continuation = state.withLock { state in
+                state.waiters.removeValue(forKey: waiterId)
+            }
+            continuation?.resume(throwing: CancellationError())
         }
     }
 }
