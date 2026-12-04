@@ -1870,6 +1870,7 @@ final class ChatViewModel {
     }
 
     private func reconcileGoal(with serverGoal: GoalDetail?) {
+        goalMutationVersion += 1
         if let serverGoal {
             if activeGoal?.id != serverGoal.id || !serverGoal.status.isTerminal {
                 dismissedTerminalGoalId = nil
