@@ -6,13 +6,15 @@ struct KorgiApp: App {
     @UIApplicationDelegateAdaptor(KorgiAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
     @State private var sessionController: AppSessionController
-    @AppStorage("korgi.appearance") private var appearanceRaw: String = KorgiAppearanceMode.system.rawValue
 
     init() {
         if ProcessInfo.processInfo.arguments.contains("-uiTestCleanState") {
             Self.resetLocalStateForUITests()
             _sessionController = State(
                 initialValue: AppSessionController(
+                    preferencesStore: InMemoryAppPreferencesStore(
+                        fallbackLanguage: AppLanguage.fromPreferredLanguages()
+                    ),
                     credentialStore: CredentialStore(keychain: InMemoryKeychainStore()),
                     offlineCache: OfflineCacheStore(backend: InMemoryOfflineCacheBackend())
                 )
@@ -22,14 +24,11 @@ struct KorgiApp: App {
         }
     }
 
-    private var colorScheme: ColorScheme? {
-        (KorgiAppearanceMode(rawValue: appearanceRaw) ?? .system).colorScheme
-    }
-
     var body: some Scene {
         WindowGroup {
             RootView(controller: sessionController)
-                .preferredColorScheme(colorScheme)
+                .preferredColorScheme(sessionController.appAppearance.colorScheme)
+                .environment(\.locale, sessionController.appLocale)
                 .onOpenURL { url in
                     sessionController.handleIncomingURL(url)
                 }

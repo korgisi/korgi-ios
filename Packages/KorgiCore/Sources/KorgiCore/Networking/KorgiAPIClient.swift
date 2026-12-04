@@ -231,7 +231,20 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
         )
     }
 
-    // MARK: - MCP, Memory, Persona
+    // MARK: - Settings, MCP, Memory, Persona
+
+    public func getSettings() async throws(KorgiAPIError) -> UserSettings {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/settings"))
+    }
+
+    public func updateSettings(
+        _ request: UpdateUserSettingsRequest
+    ) async throws(KorgiAPIError) -> UserSettings {
+        try await http.send(
+            APIEndpoint(method: .patch, path: "/api/v1/settings"),
+            body: request
+        )
+    }
 
     public func listMcpServers() async throws(KorgiAPIError) -> [McpServerResponse] {
         try await http.send(APIEndpoint(method: .get, path: "/api/v1/mcp-servers"))
@@ -241,8 +254,39 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
         try await http.send(APIEndpoint(method: .get, path: "/api/v1/memory"))
     }
 
+    public func createMemory(content: String) async throws(KorgiAPIError) -> MemoryItem {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/memory"),
+            body: CreateMemoryRequest(content: content)
+        )
+    }
+
+    public func updateMemory(id: String, content: String) async throws(KorgiAPIError) -> MemoryItem {
+        try await http.send(
+            APIEndpoint(method: .patch, path: "/api/v1/memory/\(escapePath(id))"),
+            body: UpdateMemoryRequest(content: content)
+        )
+    }
+
+    public func deleteMemory(id: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(
+            APIEndpoint(method: .delete, path: "/api/v1/memory/\(escapePath(id))")
+        )
+    }
+
+    public func clearMemories() async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(APIEndpoint(method: .delete, path: "/api/v1/memory"))
+    }
+
     public func getPersona() async throws(KorgiAPIError) -> PersonaResponse {
         try await http.send(APIEndpoint(method: .get, path: "/api/v1/persona"))
+    }
+
+    public func updatePersona(content: String) async throws(KorgiAPIError) -> PersonaResponse {
+        try await http.send(
+            APIEndpoint(method: .put, path: "/api/v1/persona"),
+            body: UpdatePersonaRequest(content: content)
+        )
     }
 
     private static let pathSegmentAllowedCharacters: CharacterSet = {

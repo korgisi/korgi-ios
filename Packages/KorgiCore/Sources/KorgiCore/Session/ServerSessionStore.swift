@@ -9,6 +9,7 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
     public let serverVersion: String?
     public let minAppVersion: String?
     public let pushFeatureEnabled: Bool?
+    public let mcpFeatureEnabled: Bool?
     public let pushConfig: PushConfig?
     public let userId: String?
     public let username: String?
@@ -20,6 +21,7 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
         serverVersion: String? = nil,
         minAppVersion: String? = nil,
         pushFeatureEnabled: Bool? = nil,
+        mcpFeatureEnabled: Bool? = nil,
         pushConfig: PushConfig? = nil,
         userId: String? = nil,
         username: String? = nil,
@@ -30,6 +32,7 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
         self.serverVersion = serverVersion
         self.minAppVersion = minAppVersion
         self.pushFeatureEnabled = pushFeatureEnabled
+        self.mcpFeatureEnabled = mcpFeatureEnabled
         self.pushConfig = pushConfig
         self.userId = userId
         self.username = username
@@ -43,6 +46,7 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
             serverVersion: info.version,
             minAppVersion: info.minAppVersion,
             pushFeatureEnabled: info.features.push,
+            mcpFeatureEnabled: info.features.mcp,
             pushConfig: info.push,
             userId: userId,
             username: username,
@@ -57,6 +61,7 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
             serverVersion: serverVersion,
             minAppVersion: minAppVersion,
             pushFeatureEnabled: pushFeatureEnabled,
+            mcpFeatureEnabled: mcpFeatureEnabled,
             pushConfig: pushConfig,
             userId: user.id,
             username: user.username,
@@ -71,6 +76,7 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
             serverVersion: serverVersion,
             minAppVersion: minAppVersion,
             pushFeatureEnabled: pushFeatureEnabled,
+            mcpFeatureEnabled: mcpFeatureEnabled,
             pushConfig: pushConfig,
             userId: nil,
             username: nil,

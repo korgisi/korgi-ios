@@ -73,7 +73,7 @@ struct AuthenticatedHomeView: View {
                 ModelPickerOverlay(
                     models: controller.models,
                     selectedModelId: activeChatViewModel.selectedModelId,
-                    defaultModelId: activeChatViewModel.activeBot?.defaultModelId ?? controller.models?.defaultModel,
+                    defaultModelId: activeChatViewModel.activeBot?.defaultModelId ?? controller.effectiveDefaultModelId,
                     isBotDefault: activeChatViewModel.activeBot?.defaultModelId != nil,
                     onSelect: { modelId in
                         withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {

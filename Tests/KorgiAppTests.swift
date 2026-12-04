@@ -39,6 +39,71 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "chat.empty.start_chat", value: nil, table: nil) == "Начать чат")
         #expect(enBundle.localizedString(forKey: "notifications.title", value: nil, table: nil) == "Notifications")
         #expect(ruBundle.localizedString(forKey: "notifications.title", value: nil, table: nil) == "Уведомления")
+        #expect(enBundle.localizedString(forKey: "settings.row.goal_limits", value: nil, table: nil) == "Goal & Run Limits")
+        #expect(ruBundle.localizedString(forKey: "settings.row.goal_limits", value: nil, table: nil) == "Лимиты целей и запусков")
+        #expect(enBundle.localizedString(forKey: "settings.row.change_password", value: nil, table: nil) == "Change Password")
+        #expect(ruBundle.localizedString(forKey: "settings.row.change_password", value: nil, table: nil) == "Сменить пароль")
+    }
+
+    @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
+    @MainActor
+    func liveLocalizationSwitching() {
+        defer { KorgiLocalization.resetToSystem() }
+
+        KorgiLocalization.setLanguage(.english)
+        #expect(Korgi.NSLocalizedString("settings.title", comment: "") == "Settings")
+        #expect(Korgi.NSLocalizedString("settings.row.usage", comment: "") == "Usage")
+
+        KorgiLocalization.setLanguage(.russian)
+        #expect(Korgi.NSLocalizedString("settings.title", comment: "") == "Настройки")
+        #expect(Korgi.NSLocalizedString("settings.row.usage", comment: "") == "Использование")
+    }
+
+    @Test("AppSessionController persists appearance, language, and preferred default model")
+    @MainActor
+    func controllerPreferencesPersistence() throws {
+        defer { KorgiLocalization.resetToSystem() }
+        let suiteName = "si.korgi.apptests.prefs.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
+        let sessionStore = UserDefaultsServerSessionStore(userDefaults: defaults)
+        try sessionStore.save(ActiveServerSession(serverURL: serverURL))
+        let prefsStore = UserDefaultsAppPreferencesStore(
+            userDefaults: defaults,
+            fallbackLanguageProvider: { .english }
+        )
+
+        let controller = AppSessionController(
+            sessionStore: sessionStore,
+            preferencesStore: prefsStore,
+            credentialStore: CredentialStore(keychain: InMemoryKeychainStore()),
+            offlineCache: OfflineCacheStore(backend: InMemoryOfflineCacheBackend())
+        )
+
+        controller.setAppearance(.dark)
+        controller.setLanguage(.russian)
+        controller.setPreferredDefaultModel("anthropic/claude-sonnet-4")
+
+        #expect(controller.appAppearance == .dark)
+        #expect(controller.appLanguage == .russian)
+        #expect(controller.preferredDefaultModelId == "anthropic/claude-sonnet-4")
+        #expect(controller.effectiveDefaultModelId == "anthropic/claude-sonnet-4")
+        #expect(Korgi.NSLocalizedString("settings.title", comment: "") == "Настройки")
+
+        let reloaded = AppSessionController(
+            sessionStore: UserDefaultsServerSessionStore(userDefaults: defaults),
+            preferencesStore: UserDefaultsAppPreferencesStore(
+                userDefaults: defaults,
+                fallbackLanguageProvider: { .english }
+            ),
+            credentialStore: CredentialStore(keychain: InMemoryKeychainStore()),
+            offlineCache: OfflineCacheStore(backend: InMemoryOfflineCacheBackend())
+        )
+        #expect(reloaded.appAppearance == .dark)
+        #expect(reloaded.appLanguage == .russian)
+        #expect(reloaded.preferredDefaultModelId == "anthropic/claude-sonnet-4")
     }
 
     @Test("SwiftData offline cache initializes on iOS")

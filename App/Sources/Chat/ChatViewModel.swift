@@ -85,7 +85,7 @@ final class ChatViewModel {
     }
 
     var effectiveModelId: String? {
-        selectedModelId ?? activeBot?.modelId ?? controller.models?.defaultModel
+        selectedModelId ?? activeBot?.modelId ?? controller.effectiveDefaultModelId
     }
 
     var interruptedRunId: String? {
@@ -633,7 +633,7 @@ final class ChatViewModel {
         let uiMessage = UiMessage(id: freshMessageId, role: "user", parts: parts)
         let request = SendMessageRequest(
             message: uiMessage,
-            modelId: selectedModelId ?? activeBot?.modelId,
+            modelId: selectedModelId ?? activeBot?.modelId ?? controller.preferredDefaultModelId,
             isIncognito: isIncognito,
             mode: resolvedMode,
             botId: activeBot?.id,
