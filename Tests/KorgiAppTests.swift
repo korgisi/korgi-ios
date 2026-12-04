@@ -52,6 +52,18 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "chat.hitl.permission.deny", value: nil, table: nil) == "Отклонить")
         #expect(enBundle.localizedString(forKey: "chat.composer.placeholder_waiting_input", value: nil, table: nil) == "Reply in chat instead…")
         #expect(ruBundle.localizedString(forKey: "chat.composer.placeholder_waiting_input", value: nil, table: nil) == "Ответить сообщением в чат…")
+        #expect(enBundle.localizedString(forKey: "chat.composer.goal_toggle_short", value: nil, table: nil) == "Goal")
+        #expect(ruBundle.localizedString(forKey: "chat.composer.goal_toggle_short", value: nil, table: nil) == "Цель")
+        #expect(enBundle.localizedString(forKey: "chat.goal.action.continue_extend", value: nil, table: nil) == "+Continue")
+        #expect(ruBundle.localizedString(forKey: "chat.goal.action.continue_extend", value: nil, table: nil) == "+Продолжить")
+        #expect(enBundle.localizedString(forKey: "chat.goal.action.pause", value: nil, table: nil) == "Pause")
+        #expect(ruBundle.localizedString(forKey: "chat.goal.action.pause", value: nil, table: nil) == "Пауза")
+        #expect(enBundle.localizedString(forKey: "chat.goal.action.resume", value: nil, table: nil) == "Resume")
+        #expect(ruBundle.localizedString(forKey: "chat.goal.action.resume", value: nil, table: nil) == "Продолжить")
+        #expect(enBundle.localizedString(forKey: "goal.status.waiting_input", value: nil, table: nil) == "Waiting")
+        #expect(ruBundle.localizedString(forKey: "goal.status.waiting_input", value: nil, table: nil) == "Ждёт ответа")
+        #expect(enBundle.localizedString(forKey: "goal.status.cancelled", value: nil, table: nil) == "Cancelled")
+        #expect(ruBundle.localizedString(forKey: "goal.status.cancelled", value: nil, table: nil) == "Отменена")
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
@@ -845,6 +857,347 @@ struct KorgiAppTests {
         #expect(vm.pendingRequests.isEmpty)
         #expect(vm.displayPendingRequests.isEmpty)
         #expect(controller.liveRunStatusByChatId[newChatId] == nil)
+    }
+
+    // MARK: - Goal Mode ChatViewModel & Sidebar Tests
+
+    @Test("Goal toggle sends goal=true without extra setup, streams live progress/todos, and supports steering")
+    @MainActor
+    func goalToggleStartStreamAndIncognitoGuard() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_376_000)
+        let activeGoal = GoalDetail(
+            id: "goal-live-1",
+            chatId: "chat-goal-1",
+            objective: "Benchmark parser and optimize hot path",
+            status: .active,
+            maxCostUsd: 5.0,
+            maxSteps: 200,
+            maxDurationSeconds: 3600,
+            costUsd: 0.35,
+            totalSteps: 12,
+            totalTokens: 9800,
+            runsCount: 1,
+            stagnantRuns: 0,
+            elapsedSeconds: 48,
+            startedAt: now,
+            createdAt: now,
+            updatedAt: now.addingTimeInterval(48)
+        )
+        let capturedSend = OSAllocatedUnfairLock<SendMessageRequest?>(initialState: nil)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/chats/chat-goal-1/messages" {
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    SendMessageRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                capturedSend.withLock { $0 = decoded }
+
+                let goalJSON = String(data: try KorgiCoding.makeEncoder().encode(activeGoal), encoding: .utf8)!
+                let sse = """
+                data: {"type":"data-goal","id":"goal:goal-live-1","data":\(goalJSON)}
+
+                data: {"type":"data-todo","id":"todo:chat-goal-1","data":{"id":"todo:chat-goal-1","chatId":"chat-goal-1","todos":[{"id":"td-1","content":"Profile parser","status":"completed","priority":"high","position":0,"createdAt":"2026-12-03T10:00:00Z","updatedAt":"2026-12-03T10:00:10Z"},{"id":"td-2","content":"Optimize loop","status":"in_progress","priority":"high","position":1,"createdAt":"2026-12-03T10:00:00Z","updatedAt":"2026-12-03T10:00:10Z"}]}}
+
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"Working on segment 1."}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: [
+                            "Content-Type": "text/event-stream",
+                            "x-stream-id": "run-goal-1",
+                            "x-goal-id": "goal-live-1",
+                        ]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-goal-1" {
+                let detail = ChatDetail(
+                    id: "chat-goal-1",
+                    title: "Parser Benchmark",
+                    modelId: nil,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(48),
+                    messages: [
+                        ChatMessage(id: "u1", role: .user, parts: [.text(.init(text: "Benchmark parser and optimize hot path"))], createdAt: now),
+                        ChatMessage(id: "a1", role: .assistant, parts: [.text(.init(text: "Working on segment 1."))], runId: "run-goal-1", createdAt: now.addingTimeInterval(48)),
+                    ],
+                    todos: [
+                        TodoItem(id: "td-1", content: "Profile parser", status: .completed, priority: .high, position: 0, createdAt: now, updatedAt: now),
+                        TodoItem(id: "td-2", content: "Optimize loop", status: .inProgress, priority: .high, position: 1, createdAt: now, updatedAt: now),
+                    ],
+                    activeGoal: activeGoal
+                )
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(detail)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-goal-1/stream" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!,
+                    Data("data: [DONE]\n\n".utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let vm = ChatViewModel(controller: controller, chatId: "chat-goal-1")
+        defer { vm.resetForNewChat() }
+
+        // Incognito disables goal mode toggle and clears any enabled state.
+        vm.goalModeEnabled = true
+        vm.isIncognito = true
+        #expect(vm.goalModeEnabled == false)
+        #expect(vm.showsGoalModeToggle == false)
+        vm.isIncognito = false
+        #expect(vm.showsGoalModeToggle == true)
+
+        vm.goalModeEnabled = true
+        vm.composerText = "Benchmark parser and optimize hot path"
+        #expect(vm.isGoalModeActiveForSend == true)
+        #expect(vm.canSendCurrentMessage == true)
+
+        await vm.sendCurrentMessage()
+        await vm.waitForActiveStream()
+
+        let sent = try #require(capturedSend.withLock { $0 })
+        #expect(sent.goal == true)
+        #expect(vm.goalModeEnabled == false)
+        #expect(vm.activeGoal?.id == "goal-live-1")
+        #expect(vm.activeGoal?.status == .active)
+        #expect(vm.activeGoal?.displaySegmentCount == 2)
+        #expect(vm.activeGoal?.costUsd == 0.35)
+        #expect(vm.goalTodoProgress.completed == 1)
+        #expect(vm.goalTodoProgress.totalActive == 2)
+        // Goal toggle is hidden while an active goal owns the chat; composer stays open for steering.
+        #expect(vm.showsGoalModeToggle == false)
+        #expect(vm.hasVisibleGoalBanner == true)
+    }
+
+    @Test("Goal banner Pause, +Continue budget extension on budget_reached, Cancel, and sidebar realtime sync")
+    @MainActor
+    func goalPauseExtendResumeCancelAndSidebarSync() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_377_000)
+        let activeGoal = GoalDetail(
+            id: "goal-ctrl-1",
+            chatId: "chat-ctrl-1",
+            objective: "Generate release notes and verify links",
+            status: .active,
+            maxCostUsd: 5.0,
+            maxSteps: 200,
+            maxDurationSeconds: 3600,
+            costUsd: 1.25,
+            totalSteps: 40,
+            totalTokens: 25000,
+            runsCount: 1,
+            stagnantRuns: 0,
+            elapsedSeconds: 180,
+            startedAt: now,
+            createdAt: now,
+            updatedAt: now.addingTimeInterval(180)
+        )
+        let pausedBudgetGoal = GoalDetail(
+            id: "goal-ctrl-1",
+            chatId: "chat-ctrl-1",
+            objective: "Generate release notes and verify links",
+            status: .paused,
+            pauseReason: .budgetReached,
+            maxCostUsd: 5.0,
+            maxSteps: 200,
+            maxDurationSeconds: 3600,
+            costUsd: 5.02,
+            totalSteps: 190,
+            totalTokens: 110000,
+            runsCount: 4,
+            stagnantRuns: 0,
+            elapsedSeconds: 900,
+            startedAt: now,
+            createdAt: now,
+            updatedAt: now.addingTimeInterval(900)
+        )
+        let resumedExtendedGoal = GoalDetail(
+            id: "goal-ctrl-1",
+            chatId: "chat-ctrl-1",
+            objective: "Generate release notes and verify links",
+            status: .active,
+            pauseReason: nil,
+            maxCostUsd: 10.0,
+            maxSteps: 400,
+            maxDurationSeconds: 7200,
+            costUsd: 5.02,
+            totalSteps: 190,
+            totalTokens: 110000,
+            runsCount: 4,
+            stagnantRuns: 0,
+            elapsedSeconds: 900,
+            startedAt: now,
+            createdAt: now,
+            updatedAt: now.addingTimeInterval(905)
+        )
+        let cancelledGoal = GoalDetail(
+            id: "goal-ctrl-1",
+            chatId: "chat-ctrl-1",
+            objective: "Generate release notes and verify links",
+            status: .cancelled,
+            pauseReason: nil,
+            maxCostUsd: 10.0,
+            maxSteps: 400,
+            maxDurationSeconds: 7200,
+            costUsd: 5.02,
+            totalSteps: 190,
+            totalTokens: 110000,
+            runsCount: 4,
+            stagnantRuns: 0,
+            elapsedSeconds: 905,
+            startedAt: now,
+            completedAt: now.addingTimeInterval(910),
+            createdAt: now,
+            updatedAt: now.addingTimeInterval(910)
+        )
+
+        let capturedResumeRequest = OSAllocatedUnfairLock<ResumeGoalRequest?>(initialState: nil)
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/goals/goal-ctrl-1/pause" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(pausedBudgetGoal)
+                )
+            }
+            if request.httpMethod == "POST", path == "/api/v1/goals/goal-ctrl-1/resume" {
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    ResumeGoalRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                capturedResumeRequest.withLock { $0 = decoded }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(resumedExtendedGoal)
+                )
+            }
+            if request.httpMethod == "POST", path == "/api/v1/goals/goal-ctrl-1/cancel" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(cancelledGoal)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-ctrl-1/stream" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!,
+                    Data("data: [DONE]\n\n".utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let chatItem = ChatListItem(
+            id: "chat-ctrl-1",
+            title: "Release Notes",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0,
+            activeGoalStatus: "active"
+        )
+        controller.cachedChatList = ChatList(today: [chatItem])
+
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-ctrl-1",
+                title: "Release Notes",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                activeGoal: activeGoal
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        // 1. Pause updates both banner and sidebar indicator
+        await vm.pauseActiveGoal()
+        #expect(vm.activeGoal?.status == .paused)
+        #expect(vm.activeGoal?.pauseReason == .budgetReached)
+        #expect(controller.effectiveGoalStatus(for: controller.cachedChatList.today[0]) == "paused")
+
+        // 2. +Continue extends budget in one tap and transitions back to active
+        await vm.resumeActiveGoal(extendBudget: true)
+        await vm.waitForActiveStream()
+        #expect(capturedResumeRequest.withLock { $0?.extendBudget } == true)
+        #expect(vm.activeGoal?.status == .active)
+        #expect(vm.activeGoal?.maxCostUsd == 10.0)
+        #expect(controller.effectiveGoalStatus(for: controller.cachedChatList.today[0]) == "active")
+
+        // 3. Cancel transitions to cancelled, clears sidebar badge, and allows dismissing terminal banner
+        await vm.cancelActiveGoal()
+        #expect(vm.activeGoal?.status == .cancelled)
+        #expect(controller.effectiveGoalStatus(for: controller.cachedChatList.today[0]) == nil)
+        #expect(vm.hasVisibleGoalBanner == true)
+
+        vm.dismissTerminalGoalBanner()
+        #expect(vm.hasVisibleGoalBanner == false)
+
+        // 4. Realtime goal.updated signal with terminal completion updates open chat banner cleanly
+        let completedGoal = GoalDetail(
+            id: "goal-ctrl-2",
+            chatId: "chat-ctrl-1",
+            objective: "Follow-up verification",
+            status: .completed,
+            maxCostUsd: 5.0,
+            maxSteps: 200,
+            maxDurationSeconds: 3600,
+            costUsd: 0.80,
+            totalSteps: 15,
+            totalTokens: 12000,
+            runsCount: 1,
+            stagnantRuns: 0,
+            elapsedSeconds: 60,
+            summary: "All links verified cleanly.",
+            startedAt: now,
+            completedAt: now.addingTimeInterval(60),
+            createdAt: now,
+            updatedAt: now.addingTimeInterval(60)
+        )
+        vm.applyGoalUpdated(
+            RealtimeGoalUpdatedSignal(
+                chatId: "chat-ctrl-1",
+                goalId: completedGoal.id,
+                status: "completed",
+                goal: completedGoal,
+                nonce: UUID()
+            )
+        )
+        #expect(vm.hasVisibleGoalBanner == true)
+        #expect(vm.visibleGoalBannerGoal?.summary == "All links verified cleanly.")
+        #expect(controller.effectiveGoalStatus(for: controller.cachedChatList.today[0]) == nil)
     }
 
     // MARK: - App Test Helpers

@@ -5,6 +5,7 @@ public struct RunStreamMetadata: Equatable, Hashable, Sendable {
     public let activeRunId: String?
     public let queuedMessageId: String?
     public let queueMode: QueueMode?
+    public let goalId: String?
 
     public var effectiveRunId: String? {
         activeRunId ?? runId
@@ -14,12 +15,14 @@ public struct RunStreamMetadata: Equatable, Hashable, Sendable {
         runId: String? = nil,
         activeRunId: String? = nil,
         queuedMessageId: String? = nil,
-        queueMode: QueueMode? = nil
+        queueMode: QueueMode? = nil,
+        goalId: String? = nil
     ) {
         self.runId = runId
         self.activeRunId = activeRunId
         self.queuedMessageId = queuedMessageId
         self.queueMode = queueMode
+        self.goalId = goalId
     }
 }
 
@@ -242,7 +245,8 @@ public final class KorgiStreamClient: Sendable {
             runId: httpResponse.value(forHTTPHeaderField: "x-stream-id"),
             activeRunId: httpResponse.value(forHTTPHeaderField: "x-active-run-id"),
             queuedMessageId: httpResponse.value(forHTTPHeaderField: "x-queued-message-id"),
-            queueMode: httpResponse.value(forHTTPHeaderField: "x-queue-mode").map(QueueMode.init(rawValue:))
+            queueMode: httpResponse.value(forHTTPHeaderField: "x-queue-mode").map(QueueMode.init(rawValue:)),
+            goalId: httpResponse.value(forHTTPHeaderField: "x-goal-id")
         )
 
         let stream = AsyncThrowingStream<StreamChunk, any Error> { continuation in

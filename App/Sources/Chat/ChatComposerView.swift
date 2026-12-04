@@ -10,6 +10,7 @@ struct ChatComposerView: View {
     let onTapModelPicker: () -> Void
 
     @FocusState private var isComposerFocused: Bool
+    @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
 
     private var trimmedText: String {
         viewModel.composerText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -30,11 +31,17 @@ struct ChatComposerView: View {
     }
 
     private var composerPlaceholder: String {
+        if viewModel.waitingInputRunId != nil {
+            return NSLocalizedString("chat.composer.placeholder_waiting_input", comment: "")
+        }
+        if viewModel.hasActiveOrWaitingGoal {
+            return NSLocalizedString("chat.composer.placeholder_goal_steer", comment: "")
+        }
         if viewModel.isStreaming {
             return NSLocalizedString("chat.composer.placeholder_streaming", comment: "")
         }
-        if viewModel.waitingInputRunId != nil {
-            return NSLocalizedString("chat.composer.placeholder_waiting_input", comment: "")
+        if viewModel.isGoalModeActiveForSend {
+            return NSLocalizedString("chat.composer.placeholder_goal", comment: "")
         }
         return NSLocalizedString("chat.composer.placeholder", comment: "")
     }
@@ -138,7 +145,11 @@ struct ChatComposerView: View {
                     .accessibilityLabel(NSLocalizedString("chat.model.picker_title", comment: ""))
                     .accessibilityValue(currentModelShortName)
 
-                    Spacer()
+                    if viewModel.showsGoalModeToggle {
+                        goalModeToggleButton
+                    }
+
+                    Spacer(minLength: 4)
 
                     if viewModel.isStreaming {
                         Button {
@@ -217,8 +228,10 @@ struct ChatComposerView: View {
                     .stroke(
                         viewModel.isIncognito
                             ? KorgiTheme.incognito.opacity(0.55)
-                            : KorgiTheme.border.opacity(0.5),
-                        lineWidth: viewModel.isIncognito ? 1.25 : 0.75
+                            : (viewModel.isGoalModeActiveForSend
+                                ? KorgiTheme.primary.opacity(0.6)
+                                : KorgiTheme.border.opacity(0.5)),
+                        lineWidth: (viewModel.isIncognito || viewModel.isGoalModeActiveForSend) ? 1.25 : 0.75
                     )
             )
             .shadow(color: .black.opacity(0.07), radius: 14, y: 4)
@@ -226,6 +239,52 @@ struct ChatComposerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 6)
         .padding(.bottom, 10)
+    }
+
+    private var goalModeToggleButton: some View {
+        let isOn = viewModel.goalModeEnabled
+        return Button {
+            if hapticsEnabled {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            viewModel.goalModeEnabled.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "target")
+                    .font(.caption.weight(.semibold))
+                    .accessibilityHidden(true)
+                Text(NSLocalizedString("chat.composer.goal_toggle_short", comment: ""))
+                    .font(.caption.weight(isOn ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isOn ? KorgiTheme.primary : KorgiTheme.textSecondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                isOn ? KorgiTheme.primarySoft : KorgiTheme.surfaceSubtle.opacity(0.85),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule()
+                    .stroke(
+                        isOn ? KorgiTheme.primary.opacity(0.45) : Color.clear,
+                        lineWidth: 0.9
+                    )
+            )
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(viewModel.isOffline)
+        .accessibilityLabel(NSLocalizedString("chat.composer.goal_mode", comment: ""))
+        .accessibilityValue(
+            isOn
+                ? NSLocalizedString("a11y.goal_mode.on", comment: "")
+                : NSLocalizedString("a11y.goal_mode.off", comment: "")
+        )
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityIdentifier("chat.goal_mode_toggle")
     }
 
     private func sendButtonIcon(disabled: Bool) -> some View {

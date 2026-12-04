@@ -48,6 +48,8 @@ public enum RunTrigger: Equatable, Hashable, Sendable, Codable {
     case user
     case scheduled
     case subagent
+    case botConsult
+    case goal
     case unknown(String)
 
     public init(rawValue: String) {
@@ -55,6 +57,8 @@ public enum RunTrigger: Equatable, Hashable, Sendable, Codable {
         case "user": self = .user
         case "scheduled": self = .scheduled
         case "subagent": self = .subagent
+        case "bot_consult": self = .botConsult
+        case "goal": self = .goal
         default: self = .unknown(rawValue)
         }
     }
@@ -64,6 +68,8 @@ public enum RunTrigger: Equatable, Hashable, Sendable, Codable {
         case .user: "user"
         case .scheduled: "scheduled"
         case .subagent: "subagent"
+        case .botConsult: "bot_consult"
+        case .goal: "goal"
         case .unknown(let value): value
         }
     }
@@ -147,6 +153,7 @@ public struct RunDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let id: String
     public let chatId: String?
     public let parentRunId: String?
+    public let goalId: String?
     public let status: RunStatus
     public let stopReason: String?
     public let trigger: RunTrigger
@@ -172,6 +179,7 @@ public struct RunDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         id: String,
         chatId: String?,
         parentRunId: String? = nil,
+        goalId: String? = nil,
         status: RunStatus,
         stopReason: String?,
         trigger: RunTrigger,
@@ -196,6 +204,7 @@ public struct RunDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.id = id
         self.chatId = chatId
         self.parentRunId = parentRunId
+        self.goalId = goalId
         self.status = status
         self.stopReason = stopReason
         self.trigger = trigger
@@ -223,6 +232,7 @@ public struct RunDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.id = try container.decode(String.self, forKey: .id)
         self.chatId = try container.decodeIfPresent(String.self, forKey: .chatId)
         self.parentRunId = try container.decodeIfPresent(String.self, forKey: .parentRunId)
+        self.goalId = try container.decodeIfPresent(String.self, forKey: .goalId)
         self.status = try container.decode(RunStatus.self, forKey: .status)
         self.stopReason = try container.decodeIfPresent(String.self, forKey: .stopReason)
         self.trigger = try container.decode(RunTrigger.self, forKey: .trigger)
