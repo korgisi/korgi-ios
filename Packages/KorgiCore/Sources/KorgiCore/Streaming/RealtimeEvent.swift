@@ -4,7 +4,7 @@ import Foundation
 public enum RealtimeEvent: Equatable, Hashable, Sendable {
     case chatUpdated(chatId: String)
     case botUpdated(botId: String?)
-    case goalUpdated(chatId: String?, goalId: String?, status: String? = nil)
+    case goalUpdated(chatId: String?, goalId: String?, status: String? = nil, goal: GoalDetail? = nil)
     case notificationCreated(NotificationDTO?)
     case runStatus(runId: String, chatId: String, status: RunStatus, stopReason: String?)
     case unknown(event: String, data: JSONValue)
@@ -23,10 +23,21 @@ public enum RealtimeEvent: Equatable, Hashable, Sendable {
             return .botUpdated(botId: payload["botId"]?.stringValue)
 
         case "goal.updated":
+            if let goalValue = payload["goal"] {
+                let decodedGoal = GoalDetail.fromStreamData(goalValue)
+                let chatId = decodedGoal?.chatId ?? goalValue["chatId"]?.stringValue ?? payload["chatId"]?.stringValue
+                let goalId = decodedGoal?.id
+                    ?? goalValue["goalId"]?.stringValue
+                    ?? goalValue["id"]?.stringValue.map { $0.hasPrefix("goal:") ? String($0.dropFirst("goal:".count)) : $0 }
+                    ?? payload["goalId"]?.stringValue
+                let status = decodedGoal?.status.rawValue ?? goalValue["status"]?.stringValue ?? payload["status"]?.stringValue
+                return .goalUpdated(chatId: chatId, goalId: goalId, status: status, goal: decodedGoal)
+            }
             return .goalUpdated(
                 chatId: payload["chatId"]?.stringValue,
                 goalId: payload["goalId"]?.stringValue,
-                status: payload["status"]?.stringValue
+                status: payload["status"]?.stringValue,
+                goal: nil
             )
 
         case "notification.created":

@@ -2,6 +2,17 @@ import KorgiCore
 import SwiftUI
 import UIKit
 
+enum SettingsDestination: Hashable {
+    case changePassword
+    case models
+    case goalLimits
+    case bots
+    case persona
+    case memories
+    case mcpServers
+    case usage
+}
+
 /// Full Korgi Settings sheet drawer with NavigationStack sub-screens:
 /// Server connection & password, Default model, Goal & Run limits, Bots & Memory,
 /// MCP servers (feature-gated), BYOK Usage, General preferences (Appearance, Language, Haptics, Notifications),
@@ -9,27 +20,33 @@ import UIKit
 struct SettingsSheetView: View {
     @Bindable var controller: AppSessionController
     let session: ActiveServerSession
+    let initialDestination: SettingsDestination?
     let onOpenNotifications: () -> Void
 
-    private enum Destination: Hashable {
-        case changePassword
-        case models
-        case goalLimits
-        case bots
-        case persona
-        case memories
-        case mcpServers
-        case usage
-    }
+    private typealias Destination = SettingsDestination
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
+    @State private var navigationPath: [SettingsDestination]
     @State private var searchQuery: String = ""
     @State private var isNotificationSettingsPresented: Bool = false
     @State private var isRefreshingServer: Bool = false
     @State private var showSignOutConfirm: Bool = false
     @State private var showChangeServerConfirm: Bool = false
+
+    init(
+        controller: AppSessionController,
+        session: ActiveServerSession,
+        initialDestination: SettingsDestination? = nil,
+        onOpenNotifications: @escaping () -> Void
+    ) {
+        self.controller = controller
+        self.session = session
+        self.initialDestination = initialDestination
+        self.onOpenNotifications = onOpenNotifications
+        self._navigationPath = State(initialValue: initialDestination.map { [$0] } ?? [])
+    }
 
     private var currentSession: ActiveServerSession {
         controller.activeSession ?? session
@@ -89,7 +106,7 @@ struct SettingsSheetView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navigationPath) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     if matchesSearch(

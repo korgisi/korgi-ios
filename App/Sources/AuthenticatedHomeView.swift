@@ -28,6 +28,7 @@ struct AuthenticatedHomeView: View {
     @State private var isModelPickerPresented: Bool = false
     @State private var isNotificationsPresented: Bool = false
     @State private var isSettingsPresented: Bool = false
+    @State private var settingsInitialDestination: SettingsDestination?
     @State private var comingSoonAlert: (title: String, message: String)?
 
     init(controller: AppSessionController, session: ActiveServerSession) {
@@ -97,10 +98,13 @@ struct AuthenticatedHomeView: View {
                 openNotification(notification)
             }
         }
-        .sheet(isPresented: $isSettingsPresented) {
+        .sheet(isPresented: $isSettingsPresented, onDismiss: {
+            settingsInitialDestination = nil
+        }) {
             SettingsSheetView(
                 controller: controller,
                 session: session,
+                initialDestination: settingsInitialDestination,
                 onOpenNotifications: {
                     isNotificationsPresented = true
                 }
@@ -260,6 +264,7 @@ struct AuthenticatedHomeView: View {
             },
             onOpenSettings: {
                 setDrawer(open: false)
+                settingsInitialDestination = nil
                 isSettingsPresented = true
             },
             onOpenComingSoon: { title, message in
@@ -308,6 +313,10 @@ struct AuthenticatedHomeView: View {
                 withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
                     isModelPickerPresented = true
                 }
+            },
+            onOpenGoalLimitsSettings: {
+                settingsInitialDestination = .goalLimits
+                isSettingsPresented = true
             }
         )
     }
@@ -327,6 +336,7 @@ struct AuthenticatedHomeView: View {
             initialModelId: chat.modelId,
             isIncognito: chat.isIncognito,
             bot: bot,
+            initialGoalDetail: controller.liveGoalStatusByChatId[chat.id]?.goal,
             initialGoalStatus: controller.effectiveGoalStatus(for: chat),
             initialScrollTarget: scrollTarget
         )
@@ -377,6 +387,7 @@ struct AuthenticatedHomeView: View {
             initialModelId: nil,
             isIncognito: false,
             bot: nil,
+            initialGoalDetail: controller.liveGoalStatusByChatId[chatId]?.goal,
             initialGoalStatus: goalStatus,
             initialGoalId: goalId,
             initialScrollTarget: scrollTarget
@@ -433,6 +444,7 @@ struct AuthenticatedHomeView: View {
             controller: controller,
             bot: bot,
             initialDetail: detail,
+            initialGoalDetail: controller.liveGoalStatusByChatId[detail.id]?.goal,
             initialGoalStatus: goalStatus
         )
         activeDestination = .chat

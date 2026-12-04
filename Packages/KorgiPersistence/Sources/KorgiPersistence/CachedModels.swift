@@ -16,6 +16,7 @@ public final class CachedChatSummary {
     public var updatedAt: Date
     public var unreadNotificationCount: Int
     public var waitingRunId: String?
+    public var activeGoalStatus: String?
 
     public init(
         serverURL: String,
@@ -29,7 +30,8 @@ public final class CachedChatSummary {
         createdAt: Date,
         updatedAt: Date,
         unreadNotificationCount: Int,
-        waitingRunId: String?
+        waitingRunId: String?,
+        activeGoalStatus: String? = nil
     ) {
         self.cacheKey = "\(serverURL)::\(chatId)"
         self.serverURL = serverURL
@@ -44,6 +46,7 @@ public final class CachedChatSummary {
         self.updatedAt = updatedAt
         self.unreadNotificationCount = unreadNotificationCount
         self.waitingRunId = waitingRunId
+        self.activeGoalStatus = activeGoalStatus
     }
 }
 
