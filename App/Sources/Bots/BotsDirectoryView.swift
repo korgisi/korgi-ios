@@ -23,6 +23,7 @@ struct BotsDirectoryView: View {
     @State private var botToDelete: BotSummary?
     @State private var memoryRouteBot: BotSummary?
     @State private var isLoadingBots: Bool = false
+    @State private var botsLoadGeneration: Int = 0
     @State private var hasConfirmedDirectory: Bool = false
     @State private var loadErrorMessage: String?
     @State private var deleteErrorMessage: String?
@@ -527,11 +528,18 @@ struct BotsDirectoryView: View {
     // MARK: - Refresh, Delete & Toasts
 
     private func reloadBots() async {
+        botsLoadGeneration += 1
+        let expectedGeneration = botsLoadGeneration
         isLoadingBots = true
         loadErrorMessage = nil
-        defer { isLoadingBots = false }
+        defer {
+            if botsLoadGeneration == expectedGeneration {
+                isLoadingBots = false
+            }
+        }
 
         let result = await controller.refreshBots()
+        guard botsLoadGeneration == expectedGeneration else { return }
         switch result {
         case .success:
             loadErrorMessage = nil

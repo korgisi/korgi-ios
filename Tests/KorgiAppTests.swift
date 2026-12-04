@@ -1074,8 +1074,12 @@ struct KorgiAppTests {
     @MainActor
     func staleBotRefreshAndLaggedBotResolution() async throws {
         let now = Date(timeIntervalSince1970: 1_796_377_000)
-        let listBotsEntered = AsyncTestSignal()
-        let releaseListBots = DispatchSemaphore(value: 0)
+        let firstFetchEntered = AsyncTestSignal()
+        let secondFetchEntered = AsyncTestSignal()
+        let releaseFirstFetch = DispatchSemaphore(value: 0)
+        let releaseSecondFetch = DispatchSemaphore(value: 0)
+        let serverBots = OSAllocatedUnfairLock<[BotSummary]>(initialState: [])
+        let fetchCount = OSAllocatedUnfairLock<Int>(initialState: 0)
         let sendMessagesCapture = OSAllocatedUnfairLock<[SendMessageRequest]>(initialState: [])
 
         let session = AppMockURLProtocol.makeSession { request in
@@ -1083,17 +1087,37 @@ struct KorgiAppTests {
             let path = request.url?.path ?? ""
 
             if method == "GET", path == "/api/v1/bots" {
-                listBotsEntered.signal()
-                _ = releaseListBots.wait(timeout: .now() + 2.0)
-                // Always return stale empty list from server during overlap
+                let attempt = fetchCount.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                let snapshot = serverBots.withLock { $0 }
+                if attempt == 1 {
+                    firstFetchEntered.signal()
+                    _ = releaseFirstFetch.wait(timeout: .now() + 2.0)
+                } else if attempt == 2 {
+                    secondFetchEntered.signal()
+                    _ = releaseSecondFetch.wait(timeout: .now() + 2.0)
+                }
                 return (
                     HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
-                    Data("[]".utf8)
+                    try KorgiCoding.makeEncoder().encode(snapshot)
                 )
             }
 
             if method == "POST", path == "/api/v1/bots" {
-                let created = BotSummary(id: "bot-new", name: "Planner", avatar: "🧭", createdAt: now, updatedAt: now)
+                let req = try KorgiCoding.makeDecoder().decode(
+                    CreateBotRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                let created = BotSummary(
+                    id: req.name == "Planner" ? "bot-new" : "bot-second",
+                    name: req.name,
+                    avatar: req.avatar,
+                    createdAt: now,
+                    updatedAt: now
+                )
+                serverBots.withLock { $0.append(created) }
                 return (
                     HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
                     try KorgiCoding.makeEncoder().encode(created)
@@ -1154,22 +1178,31 @@ struct KorgiAppTests {
 
         let (controller, cleanup) = try Self.makeMockController(urlSession: session)
         defer {
-            releaseListBots.signal()
-            releaseListBots.signal()
+            releaseFirstFetch.signal()
+            releaseSecondFetch.signal()
             cleanup()
         }
         let serverURL = try #require(controller.activeSession?.serverURL)
 
-        // 1. Overlapping refreshBots() + createBot() retains the newly created bot
+        // 1. Overlapping refreshBots() where BOTH attempt 0 and attempt 1 overlap mutations:
+        //    - Attempt 0 snapshots [] -> Planner created -> Attempt 0 returns [] and is discarded
+        //    - Attempt 1 (retry) snapshots [Planner] -> Coder created -> Attempt 1 returns [Planner] and is discarded
         let refreshTask = Task { await controller.refreshBots() }
-        await listBotsEntered.wait()
+        await firstFetchEntered.wait()
         _ = try await controller.createBot(CreateBotRequest(name: "Planner", avatar: "🧭"))
-        releaseListBots.signal()
-        releaseListBots.signal()
+        releaseFirstFetch.signal()
+
+        await secondFetchEntered.wait()
+        _ = try await controller.createBot(CreateBotRequest(name: "Coder", avatar: "💻"))
+        releaseSecondFetch.signal()
         _ = await refreshTask.value
 
-        #expect(controller.cachedBots.map(\.id) == ["bot-new"])
-        #expect(try await controller.offlineCache.loadBots(for: serverURL).map(\.id) == ["bot-new"])
+        #expect(controller.cachedBots.map(\.id) == ["bot-new", "bot-second"])
+        #expect(try await controller.offlineCache.loadBots(for: serverURL).map(\.id) == ["bot-new", "bot-second"])
+
+        // Subsequent clean refresh returns authoritative list
+        _ = await controller.refreshBots()
+        #expect(controller.cachedBots.map(\.id) == ["bot-new", "bot-second"])
 
         // 2. ChatViewModel retains botId even when cachedBots does not have bot-lag yet
         let lagVM = ChatViewModel(controller: controller, chatId: "chat-lag")
@@ -1197,6 +1230,118 @@ struct KorgiAppTests {
         controller.cachedBots = []
         lagVM.syncActiveBot(from: controller.cachedBots)
         #expect(lagVM.activeBotId == "bot-lag")
+    }
+
+    @Test("In-flight session refresh does not restore deleted bot or its chats after deleteBot completes")
+    @MainActor
+    func inFlightSessionRefreshDoesNotRestoreDeletedBotOrChats() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_379_000)
+        let refreshEntered = AsyncTestSignal()
+        let releaseRefresh = DispatchSemaphore(value: 0)
+        let hasDeleted = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        let deletedBot = BotSummary(id: "bot-del", name: "OldBot", createdAt: now, updatedAt: now)
+        let botChat = ChatListItem(
+            id: "chat-bot-del",
+            title: "Deleted Bot Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0,
+            botId: "bot-del"
+        )
+        let regularChat = ChatListItem(
+            id: "chat-reg",
+            title: "Regular Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0,
+            botId: nil
+        )
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "GET", path == "/api/v1/chats" {
+                let alreadyDeleted = hasDeleted.withLock { $0 }
+                if !alreadyDeleted {
+                    refreshEntered.signal()
+                    _ = releaseRefresh.wait(timeout: .now() + 2.0)
+                    // Pre-deletion snapshot still includes botChat
+                    let list = ChatList(today: [botChat, regularChat])
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        try KorgiCoding.makeEncoder().encode(list)
+                    )
+                }
+                let list = ChatList(today: [regularChat])
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(list)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/bots" {
+                let alreadyDeleted = hasDeleted.withLock { $0 }
+                let list: [BotSummary] = alreadyDeleted ? [] : [deletedBot]
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(list)
+                )
+            }
+
+            if method == "DELETE", path == "/api/v1/bots/bot-del" {
+                hasDeleted.withLock { $0 = true }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"ok":true}"#.utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/server" {
+                let info = ServerInfo(name: "Korgi", version: "0.2.0", minAppVersion: nil, features: ServerFeatures(push: false, mcp: true))
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(info)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/me" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"id":"u1","username":"admin"}"#.utf8)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer {
+            releaseRefresh.signal()
+            cleanup()
+        }
+        let serverURL = try #require(controller.activeSession?.serverURL)
+        controller.cachedBots = [deletedBot]
+        controller.cachedChatList = ChatList(today: [botChat, regularChat])
+
+        let refreshTask = Task { await controller.refreshAuthenticatedSession(for: serverURL) }
+        await refreshEntered.wait()
+
+        try await controller.deleteBot(id: "bot-del")
+        releaseRefresh.signal()
+        await refreshTask.value
+
+        #expect(controller.cachedBots.isEmpty)
+        #expect(controller.cachedChatList.allItems.map(\.id) == ["chat-reg"])
+        #expect(try await controller.offlineCache.loadBots(for: serverURL).isEmpty)
+        #expect(try await controller.offlineCache.loadChatList(for: serverURL).allItems.map(\.id) == ["chat-reg"])
     }
 
     @Test("deleteBot immediately removes bot chats from cachedChatList and offline cache regardless of active filter")
@@ -1401,6 +1546,7 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
 
     private static let sessionHeaderKey = "X-Korgi-AppMock-Session-ID"
     private static let handlersLock = OSAllocatedUnfairLock<[String: Handler]>(initialState: [:])
+    private let stoppedLock = OSAllocatedUnfairLock<Bool>(initialState: false)
 
     static func makeSession(handler: @escaping Handler) -> URLSession {
         let id = UUID().uuidString
@@ -1431,15 +1577,23 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
-        do {
-            let (response, data) = try handler(request)
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: data)
-            client?.urlProtocolDidFinishLoading(self)
-        } catch {
-            client?.urlProtocol(self, didFailWithError: error)
+        let capturedRequest = request
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self, !self.stoppedLock.withLock({ $0 }) else { return }
+            do {
+                let (response, data) = try handler(capturedRequest)
+                guard !self.stoppedLock.withLock({ $0 }) else { return }
+                self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                self.client?.urlProtocol(self, didLoad: data)
+                self.client?.urlProtocolDidFinishLoading(self)
+            } catch {
+                guard !self.stoppedLock.withLock({ $0 }) else { return }
+                self.client?.urlProtocol(self, didFailWithError: error)
+            }
         }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        stoppedLock.withLock { $0 = true }
+    }
 }

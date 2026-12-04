@@ -119,12 +119,13 @@ public final class SessionManager: Sendable {
     public func refreshSession(
         for serverURL: ServerURL,
         fallbackMe: Me? = nil,
-        shouldCommitBots: (@Sendable () -> Bool)? = nil
+        shouldCommitBots: (@Sendable () -> Bool)? = nil,
+        shouldCommitChats: (@Sendable () -> Bool)? = nil
     ) async -> SessionBootstrapSnapshot {
         async let serverInfoResult = capture { try await self.apiClient.getServer(at: serverURL) }
         async let meResult = capture { try await self.apiClient.getMe() }
         async let chatsResult = capture { try await self.apiClient.listChats() }
-        async let botsResult = capture { try await self.apiClient.listBots() }
+        async let botsResult = capture { try await self.apiClient.fetchBots() }
         async let modelsResult = capture { try await self.apiClient.listModels() }
 
         let (serverInfoRes, meRes, chatsRes, botsRes, modelsRes) = await (
@@ -140,6 +141,7 @@ public final class SessionManager: Sendable {
         var resolvedMe = fallbackMe
         var resolvedChats: ChatList?
         var resolvedBots: [BotSummary]?
+        var botsConfirmed = false
         var resolvedModels: ModelList?
 
         switch serverInfoRes {
@@ -164,20 +166,31 @@ public final class SessionManager: Sendable {
 
         switch chatsRes {
         case .success(let chats):
-            resolvedChats = chats
-            try? await offlineCache.saveChatList(chats, for: serverURL)
+            if shouldCommitChats?() ?? true {
+                resolvedChats = chats
+                try? await offlineCache.saveChatList(chats, for: serverURL)
+            }
         case .failure(let error):
             if error.isOfflineError { isOffline = true }
         }
 
         switch botsRes {
         case .success(let bots):
+            botsConfirmed = true
             if shouldCommitBots?() ?? true {
                 resolvedBots = bots
                 try? await offlineCache.saveBots(bots, for: serverURL)
             }
         case .failure(let error):
-            if error.isOfflineError { isOffline = true }
+            if error.errorCode == .notFound {
+                // Compatibility fallback for older servers without `/api/v1/bots`.
+                if shouldCommitBots?() ?? true {
+                    resolvedBots = []
+                    try? await offlineCache.saveBots([], for: serverURL)
+                }
+            } else if error.isOfflineError {
+                isOffline = true
+            }
         }
 
         switch modelsRes {
@@ -192,6 +205,7 @@ public final class SessionManager: Sendable {
             me: resolvedMe,
             chats: resolvedChats,
             bots: resolvedBots,
+            botsConfirmed: botsConfirmed,
             models: resolvedModels,
             isOffline: isOffline
         )

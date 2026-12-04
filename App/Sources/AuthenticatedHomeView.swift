@@ -76,7 +76,7 @@ struct AuthenticatedHomeView: View {
                 ModelPickerOverlay(
                     models: controller.models,
                     selectedModelId: activeChatViewModel.selectedModelId,
-                    defaultModelId: activeChatViewModel.activeBot != nil
+                    defaultModelId: (activeChatViewModel.activeBotId ?? activeChatViewModel.activeBot?.id) != nil
                         ? (activeChatViewModel.activeBot?.defaultModelId ?? controller.models?.defaultModel)
                         : controller.effectiveDefaultModelId,
                     isBotDefault: activeChatViewModel.activeBot?.defaultModelId != nil,
