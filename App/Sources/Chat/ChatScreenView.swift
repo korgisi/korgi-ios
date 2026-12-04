@@ -49,6 +49,7 @@ struct ChatScreenView: View {
     @State private var activeAttachmentSheet: ActiveAttachmentSheet?
     @State private var isPreparingFileAction = false
     @State private var fileActionError: String?
+    @State private var composerFocusToken: Int = 0
 
     private let bottomAnchorID = "korgi-chat-bottom-anchor"
     private let goalBannerAnchorID = "korgi-chat-goal-banner"
@@ -126,6 +127,7 @@ struct ChatScreenView: View {
             ChatComposerView(
                 viewModel: viewModel,
                 availableModels: controller.models,
+                focusRequestToken: composerFocusToken,
                 onPickPhotoLibrary: {
                     isPhotosPickerPresented = true
                 },
@@ -431,15 +433,20 @@ struct ChatScreenView: View {
 
                 if let bot = viewModel.activeBot {
                     VStack(spacing: 10) {
-                        Text(bot.avatarEmoji ?? "🤖")
-                            .font(.system(size: botEmojiSize))
-                            .accessibilityHidden(true)
+                        BotAvatarCircle(avatar: bot.avatar, size: max(64, botEmojiSize + 14))
                         Text(bot.name)
                             .font(.title2.bold())
                             .foregroundStyle(KorgiTheme.textPrimary)
                             .accessibilityAddTraits(.isHeader)
-                        if let persona = bot.persona, !persona.isEmpty {
-                            Text(persona)
+                        BotModelBadgeView(
+                            modelId: bot.defaultModelId,
+                            availableModels: controller.models
+                        )
+                        let summaryText = (bot.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                            ? bot.description
+                            : bot.persona
+                        if let summaryText, !summaryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(summaryText)
                                 .font(.subheadline)
                                 .foregroundStyle(KorgiTheme.textSecondary)
                                 .multilineTextAlignment(.center)
@@ -479,7 +486,7 @@ struct ChatScreenView: View {
 
                     HStack(spacing: 12) {
                         Button {
-                            viewModel.composerText = ""
+                            composerFocusToken += 1
                         } label: {
                             Label(
                                 NSLocalizedString("chat.empty.start_chat", comment: ""),

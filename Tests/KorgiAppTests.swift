@@ -52,12 +52,14 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "chat.hitl.permission.deny", value: nil, table: nil) == "Отклонить")
         #expect(enBundle.localizedString(forKey: "chat.composer.placeholder_waiting_input", value: nil, table: nil) == "Reply in chat instead…")
         #expect(ruBundle.localizedString(forKey: "chat.composer.placeholder_waiting_input", value: nil, table: nil) == "Ответить сообщением в чат…")
-        #expect(enBundle.localizedString(forKey: "settings.mcp.action.add", value: nil, table: nil) == "Add MCP Server")
-        #expect(ruBundle.localizedString(forKey: "settings.mcp.action.add", value: nil, table: nil) == "Добавить MCP-сервер")
-        #expect(enBundle.localizedString(forKey: "settings.mcp.action.test", value: nil, table: nil) == "Test Connection")
-        #expect(ruBundle.localizedString(forKey: "settings.mcp.action.test", value: nil, table: nil) == "Проверить подключение")
-        #expect(enBundle.localizedString(forKey: "settings.mcp.oauth.action.sign_in", value: nil, table: nil) == "Sign In")
-        #expect(ruBundle.localizedString(forKey: "settings.mcp.oauth.action.sign_in", value: nil, table: nil) == "Войти")
+        #expect(enBundle.localizedString(forKey: "bots.title", value: nil, table: nil) == "Korgi Bots")
+        #expect(ruBundle.localizedString(forKey: "bots.title", value: nil, table: nil) == "Боты Korgi")
+        #expect(enBundle.localizedString(forKey: "bots.model.server_default", value: nil, table: nil) == "Server default")
+        #expect(ruBundle.localizedString(forKey: "bots.model.server_default", value: nil, table: nil) == "По умолчанию сервера")
+        #expect(enBundle.localizedString(forKey: "bots.editor.create_title", value: nil, table: nil) == "Create Korgi Bot")
+        #expect(ruBundle.localizedString(forKey: "bots.editor.create_title", value: nil, table: nil) == "Создать бота Korgi")
+        #expect(enBundle.localizedString(forKey: "bots.action.manage_memory", value: nil, table: nil) == "Manage memory")
+        #expect(ruBundle.localizedString(forKey: "bots.action.manage_memory", value: nil, table: nil) == "Память бота")
         #expect(enBundle.localizedString(forKey: "chat.composer.goal_toggle_short", value: nil, table: nil) == "Goal")
         #expect(ruBundle.localizedString(forKey: "chat.composer.goal_toggle_short", value: nil, table: nil) == "Цель")
         #expect(enBundle.localizedString(forKey: "chat.goal.action.continue_extend", value: nil, table: nil) == "+Continue")
@@ -74,6 +76,12 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "todo.status.completed", value: nil, table: nil) == "Выполнена")
         #expect(enBundle.localizedString(forKey: "chat.goal.error.cannot_start_retry", value: nil, table: nil).isEmpty == false)
         #expect(ruBundle.localizedString(forKey: "chat.goal.error.cannot_start_retry", value: nil, table: nil).isEmpty == false)
+        #expect(enBundle.localizedString(forKey: "settings.mcp.action.add", value: nil, table: nil) == "Add MCP Server")
+        #expect(ruBundle.localizedString(forKey: "settings.mcp.action.add", value: nil, table: nil) == "Добавить MCP-сервер")
+        #expect(enBundle.localizedString(forKey: "settings.mcp.action.test", value: nil, table: nil) == "Test Connection")
+        #expect(ruBundle.localizedString(forKey: "settings.mcp.action.test", value: nil, table: nil) == "Проверить подключение")
+        #expect(enBundle.localizedString(forKey: "settings.mcp.oauth.action.sign_in", value: nil, table: nil) == "Sign In")
+        #expect(ruBundle.localizedString(forKey: "settings.mcp.oauth.action.sign_in", value: nil, table: nil) == "Войти")
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
@@ -514,7 +522,7 @@ struct KorgiAppTests {
 
         await viewModel.submitQuestionAnswer(for: reqB)
         // Wait until the attached SSE stream has finished and GET /chats/chat-two is paused before settling
-        await chatGetEntered.wait()
+        try await chatGetEntered.wait()
         #expect(attachRunIdQuery.withLock { $0 } == "run-two")
         #expect(viewModel.streamingTurn?.combinedText == "Streamed exclusively from attached fallback.")
         releaseChatGet.signal()
@@ -815,7 +823,10 @@ struct KorgiAppTests {
         let session = AppMockURLProtocol.makeSession { request in
             if request.httpMethod == "POST", request.url?.path == "/api/v1/chats/chat-old/messages" {
                 postEntered.signal()
-                _ = releasePost.wait(timeout: .now() + 2.0)
+                if releasePost.wait(timeout: .now() + 2.0) == .timedOut {
+                    Issue.record("Timed out waiting to release old reply POST")
+                    throw URLError(.timedOut)
+                }
                 return (
                     HTTPURLResponse(
                         url: request.url!,
@@ -853,7 +864,8 @@ struct KorgiAppTests {
 
         vm.composerText = "Reply instead"
         await vm.sendCurrentMessage()
-        await postEntered.wait()
+        try await postEntered.wait(timeout: .seconds(2))
+        let oldReplyTask = try #require(vm.activeStreamTaskForTesting)
 
         // User starts a new chat before the old POST returns an error
         vm.resetForNewChat()
@@ -861,7 +873,7 @@ struct KorgiAppTests {
         #expect(newChatId != "chat-old")
 
         releasePost.signal()
-        try? await Task.sleep(for: .milliseconds(50))
+        await oldReplyTask.value
 
         #expect(vm.chatId == newChatId)
         #expect(vm.pendingRequests.isEmpty)
@@ -869,475 +881,682 @@ struct KorgiAppTests {
         #expect(controller.liveRunStatusByChatId[newChatId] == nil)
     }
 
-    // MARK: - MCP Servers ViewModel Tests
+    // MARK: - Bots Lifecycle & Model Resolution Tests
 
-    @Test("McpServersViewModel adds Tavily preset with API key header, verifies masked reload, tests connection, toggles tools, and deletes")
+    @Test("AppSessionController creates, updates, deletes bots, persists cache, resets filter, and syncs ChatViewModel")
     @MainActor
-    func mcpHeaderPresetLifecycleAndToolToggles() async throws {
-        let state = OSAllocatedUnfairLock(
-            initialState: (
-                serverExists: false,
-                extractEnabled: true,
-                failNextToggle: false
-            )
-        )
+    func controllerBotCrudAndChatSync() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_376_000)
+        let botsStore = OSAllocatedUnfairLock<[BotSummary]>(initialState: [])
 
         let session = AppMockURLProtocol.makeSession { request in
             let method = request.httpMethod ?? ""
             let path = request.url?.path ?? ""
 
-            func respond(_ status: Int, _ json: String) -> (HTTPURLResponse, Data) {
-                (
-                    HTTPURLResponse(
-                        url: request.url!,
-                        statusCode: status,
-                        httpVersion: nil,
-                        headerFields: ["Content-Type": "application/json"]
-                    )!,
-                    Data(json.utf8)
-                )
-            }
-
-            func serverJSON(extractEnabled: Bool) -> String {
-                let enabledCount = extractEnabled ? 2 : 1
-                return """
-                {
-                  "id": "srv-tavily",
-                  "name": "Tavily",
-                  "slug": "tavily",
-                  "transport": "streamable_http",
-                  "url": "https://mcp.tavily.com/mcp/",
-                  "headers": { "Authorization": "Bearer tvly-…a91f" },
-                  "enabled": true,
-                  "authType": "headers",
-                  "authState": "none",
-                  "status": "connected",
-                  "error": null,
-                  "toolCount": 2,
-                  "enabledToolCount": \(enabledCount),
-                  "createdAt": "2026-12-04T10:00:00Z",
-                  "updatedAt": "2026-12-04T10:00:00Z"
-                }
-                """
-            }
-
-            switch (method, path) {
-            case ("POST", "/api/v1/mcp-servers"):
-                let body = String(data: Self.readRequestBody(request), encoding: .utf8) ?? ""
-                #expect(body.contains("https://mcp.tavily.com/mcp/"))
-                #expect(body.contains("Bearer tvly-secret-1234a91f"))
-                state.withLock { $0.serverExists = true }
-                return respond(201, serverJSON(extractEnabled: true))
-
-            case ("GET", "/api/v1/mcp-servers"):
-                let snapshot = state.withLock { $0 }
-                if !snapshot.serverExists {
-                    return respond(200, "[]")
-                }
-                return respond(200, "[\(serverJSON(extractEnabled: snapshot.extractEnabled))]")
-
-            case ("POST", "/api/v1/mcp-servers/srv-tavily/test"):
-                let extractEnabled = state.withLock { $0.extractEnabled }
-                return respond(200, """
-                {
-                  "status": "connected",
-                  "error": null,
-                  "toolCount": 2,
-                  "tools": [
-                    { "name": "search", "namespacedName": "mcp__tavily__search", "description": "Search web", "enabled": true },
-                    { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract page", "enabled": \(extractEnabled ? "true" : "false") }
-                  ]
-                }
-                """)
-
-            case ("PUT", "/api/v1/mcp-servers/srv-tavily/tools/extract"):
-                let shouldFail = state.withLock { s -> Bool in
-                    if s.failNextToggle {
-                        s.failNextToggle = false
-                        return true
-                    }
-                    return false
-                }
-                if shouldFail {
-                    return respond(500, #"{"error":{"code":"internal_error","message":"Temporary error"}}"#)
-                }
-                let decoded = try KorgiCoding.makeDecoder().decode(
-                    SetMcpToolEnabledRequest.self,
+            if method == "POST", path == "/api/v1/bots" {
+                let req = try KorgiCoding.makeDecoder().decode(
+                    CreateBotRequest.self,
                     from: Self.readRequestBody(request)
                 )
-                state.withLock { $0.extractEnabled = decoded.enabled }
-                return respond(200, """
-                { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract page", "enabled": \(decoded.enabled ? "true" : "false") }
-                """)
-
-            case ("DELETE", "/api/v1/mcp-servers/srv-tavily"):
-                state.withLock { $0.serverExists = false }
-                return respond(200, #"{"ok":true}"#)
-
-            default:
-                return Self.emptyOKResponse(for: request)
-            }
-        }
-
-        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
-        defer { cleanup() }
-
-        let viewModel = McpServersViewModel(
-            apiClient: controller.apiClient,
-            webAuthStarter: MockMcpWebAuthStarter()
-        )
-
-        let created = try await viewModel.createServer(
-            CreateMcpServerRequest(
-                name: McpServerPreset.tavily.name,
-                url: McpServerPreset.tavily.url,
-                authType: McpServerPreset.tavily.authType,
-                headers: ["Authorization": "Bearer tvly-secret-1234a91f"]
-            )
-        )
-        #expect(created.headers["Authorization"] == "Bearer tvly-…a91f")
-        #expect(viewModel.servers.count == 1)
-
-        // Reload and verify masked header stays masked
-        await viewModel.loadServers()
-        #expect(viewModel.server(id: "srv-tavily")?.headers["Authorization"] == "Bearer tvly-…a91f")
-
-        // Test connection discovers tools
-        await viewModel.testConnection(for: "srv-tavily")
-        #expect(viewModel.tools(for: "srv-tavily").count == 2)
-        #expect(viewModel.statusBannerByServerId["srv-tavily"]?.tone == .success)
-
-        // Disable `extract` tool and verify server enabledToolCount updates immediately
-        await viewModel.toggleTool(serverId: "srv-tavily", toolName: "extract", enabled: false)
-        #expect(viewModel.tools(for: "srv-tavily").first(where: { $0.name == "extract" })?.enabled == false)
-        #expect(viewModel.server(id: "srv-tavily")?.enabledToolCount == 1)
-
-        // Failed tool toggle rolls back optimistic change cleanly
-        state.withLock { $0.failNextToggle = true }
-        await viewModel.toggleTool(serverId: "srv-tavily", toolName: "extract", enabled: true)
-        #expect(viewModel.tools(for: "srv-tavily").first(where: { $0.name == "extract" })?.enabled == false)
-        #expect(viewModel.statusBannerByServerId["srv-tavily"]?.tone == .error)
-
-        // Delete removes server and clears local state
-        let deleted = await viewModel.deleteServer(id: "srv-tavily")
-        #expect(deleted == true)
-        #expect(viewModel.servers.isEmpty)
-        #expect(viewModel.tools(for: "srv-tavily").isEmpty)
-    }
-
-    @Test("McpServersViewModel handles OAuth DCR fallback, ASWebAuthenticationSession callback, cancellation, and sign out")
-    @MainActor
-    func mcpOAuthFlowDCRFallbackAndSignOut() async throws {
-        let authState = OSAllocatedUnfairLock(initialState: false)
-
-        let session = AppMockURLProtocol.makeSession { request in
-            let method = request.httpMethod ?? ""
-            let path = request.url?.path ?? ""
-
-            func respond(_ status: Int, _ json: String) -> (HTTPURLResponse, Data) {
-                (
-                    HTTPURLResponse(
-                        url: request.url!,
-                        statusCode: status,
-                        httpVersion: nil,
-                        headerFields: ["Content-Type": "application/json"]
-                    )!,
-                    Data(json.utf8)
-                )
-            }
-
-            func linearJSON(signedIn: Bool) -> String {
-                """
-                {
-                  "id": "srv-linear",
-                  "name": "Linear",
-                  "slug": "linear",
-                  "transport": "streamable_http",
-                  "url": "https://mcp.linear.app/mcp",
-                  "headers": {},
-                  "enabled": true,
-                  "authType": "oauth",
-                  "authState": "\(signedIn ? "authenticated" : "needs_auth")",
-                  "status": "\(signedIn ? "connected" : "needs_auth")",
-                  "error": null,
-                  "toolCount": \(signedIn ? 1 : 0),
-                  "enabledToolCount": \(signedIn ? 1 : 0),
-                  "createdAt": "2026-12-04T10:00:00Z",
-                  "updatedAt": "2026-12-04T10:00:00Z"
+                let duplicate = botsStore.withLock { list in
+                    list.contains { $0.name.lowercased() == req.name.lowercased() }
                 }
-                """
-            }
-
-            switch (method, path) {
-            case ("GET", "/api/v1/mcp-servers"):
-                return respond(200, "[\(linearJSON(signedIn: authState.withLock { $0 }))]")
-
-            case ("POST", "/api/v1/mcp-servers/srv-linear/auth"):
-                let bodyText = String(data: Self.readRequestBody(request), encoding: .utf8) ?? ""
-                if !bodyText.contains("custom-client-id") {
-                    return respond(
-                        400,
-                        #"{"error":{"code":"bad_request","message":"Provider requires a pre-registered OAuth client ID"}}"#
+                if duplicate {
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        Data(#"{"error":{"code":"conflict","message":"Duplicate bot name"}}"#.utf8)
                     )
                 }
-                return respond(200, """
-                {
-                  "authorizationUrl": "https://linear.app/oauth/authorize?client_id=custom-client-id&state=st-1",
-                  "callbackUrl": "https://korgi.example.com/api/v1/mcp-oauth/callback",
-                  "expiresAt": "2026-12-04T10:20:00Z"
-                }
-                """)
-
-            case ("GET", "/api/v1/mcp-servers/srv-linear/tools"):
-                if authState.withLock({ $0 }) {
-                    return respond(200, """
-                    [
-                      { "name": "list_issues", "namespacedName": "mcp__linear__list_issues", "description": "List issues", "enabled": true }
-                    ]
-                    """)
-                }
-                return respond(200, "[]")
-
-            case ("DELETE", "/api/v1/mcp-servers/srv-linear/auth"):
-                authState.withLock { $0 = false }
-                return respond(200, linearJSON(signedIn: false))
-
-            default:
-                return Self.emptyOKResponse(for: request)
+                let created = BotSummary(
+                    id: "bot-\(botsStore.withLock { $0.count + 1 })",
+                    name: req.name,
+                    description: req.description,
+                    avatar: req.avatar,
+                    persona: req.persona,
+                    defaultModelId: req.defaultModelId,
+                    createdAt: now,
+                    updatedAt: now
+                )
+                botsStore.withLock { $0.append(created) }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(created)
+                )
             }
+
+            if method == "PATCH", path == "/api/v1/bots/bot-1" {
+                let updated = BotSummary(
+                    id: "bot-1",
+                    name: "Swift Coder",
+                    description: "iOS specialist",
+                    avatar: "🦅",
+                    persona: "Write Swift 6.",
+                    defaultModelId: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(30)
+                )
+                botsStore.withLock { list in
+                    if let idx = list.firstIndex(where: { $0.id == "bot-1" }) {
+                        list[idx] = updated
+                    }
+                }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(updated)
+                )
+            }
+
+            if method == "DELETE", path == "/api/v1/bots/bot-1" {
+                botsStore.withLock { $0.removeAll { $0.id == "bot-1" } }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"ok":true}"#.utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/bots" {
+                let snapshot = botsStore.withLock { $0 }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(snapshot)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
         }
 
         let (controller, cleanup) = try Self.makeMockController(urlSession: session)
         defer { cleanup() }
 
-        let mockAuth = MockMcpWebAuthStarter()
-        let viewModel = McpServersViewModel(
-            apiClient: controller.apiClient,
-            webAuthStarter: mockAuth
+        let serverURL = try #require(controller.activeSession?.serverURL)
+        #expect(controller.cachedBots.isEmpty)
+
+        // Create bot 1
+        let coder = try await controller.createBot(
+            CreateBotRequest(
+                name: "Coder",
+                description: "Swift expert",
+                avatar: "💻",
+                persona: "Be concise.",
+                defaultModelId: "anthropic/claude-sonnet-4"
+            )
         )
+        #expect(controller.cachedBots.map(\.id) == ["bot-1"])
+        #expect(try await controller.offlineCache.loadBots(for: serverURL).map(\.name) == ["Coder"])
 
-        await viewModel.loadServers()
-        #expect(viewModel.server(id: "srv-linear")?.status == .needsAuth)
-
-        // 1. Without clientId, server returns 400 bad_request → ViewModel signals .needsClientCredentials
-        let dcrOutcome = await viewModel.startOAuthSignIn(for: "srv-linear")
-        #expect(dcrOutcome == .needsClientCredentials(serverMessage: "Provider requires a pre-registered OAuth client ID"))
-
-        // 2. User cancels ASWebAuthenticationSession → .cancelled with no error banner
-        mockAuth.nextResult = .cancelled
-        let cancelOutcome = await viewModel.startOAuthSignIn(
-            for: "srv-linear",
-            credentials: StartMcpOAuthRequest(clientId: "custom-client-id")
-        )
-        #expect(cancelOutcome == .cancelled)
-        #expect(mockAuth.lastCallbackScheme == AppConstants.urlScheme)
-        #expect(viewModel.statusBannerByServerId["srv-linear"] == nil)
-
-        // 3. Successful callback via korgi://mcp-auth refreshes server status + tools
-        authState.withLock { $0 = true }
-        mockAuth.nextResult = .callback(
-            try #require(URL(string: "korgi://mcp-auth?status=success&serverId=srv-linear"))
-        )
-        let successOutcome = await viewModel.startOAuthSignIn(
-            for: "srv-linear",
-            credentials: StartMcpOAuthRequest(clientId: "custom-client-id", clientSecret: "secret-123")
-        )
-        #expect(successOutcome == .authenticated)
-        #expect(viewModel.server(id: "srv-linear")?.authState == .authenticated)
-        #expect(viewModel.tools(for: "srv-linear").map(\.name) == ["list_issues"])
-        #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .success)
-
-        // 4. Sign out revokes tokens and clears discovered tools
-        await viewModel.signOutOAuth(for: "srv-linear")
-        #expect(viewModel.server(id: "srv-linear")?.authState == .needsAuth)
-        #expect(viewModel.tools(for: "srv-linear").isEmpty)
-        #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .info)
-
-        // 5. Unrecognized or mismatched OAuth callbacks are rejected instead of reporting success
-        mockAuth.nextResult = .callback(try #require(URL(string: "korgi://unrelated")))
-        let unrelatedOutcome = await viewModel.startOAuthSignIn(
-            for: "srv-linear",
-            credentials: StartMcpOAuthRequest(clientId: "custom-client-id")
-        )
-        if case .failed = unrelatedOutcome {
-            #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .error)
-        } else {
-            Issue.record("Expected .failed for unrecognized callback, got \(unrelatedOutcome)")
+        // Duplicate name rejected with 409 conflict
+        do {
+            _ = try await controller.createBot(CreateBotRequest(name: "coder"))
+            Issue.record("Expected 409 conflict on duplicate bot name")
+        } catch let error {
+            #expect(error.errorCode == .conflict)
         }
 
-        mockAuth.nextResult = .callback(
-            try #require(URL(string: "korgi://mcp-auth?status=success&serverId=srv-other"))
-        )
-        let mismatchedOutcome = await viewModel.startOAuthSignIn(
-            for: "srv-linear",
-            credentials: StartMcpOAuthRequest(clientId: "custom-client-id")
-        )
-        if case .failed = mismatchedOutcome {
-            #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .error)
-            #expect(viewModel.statusBannerByServerId["srv-other"] == nil)
-        } else {
-            Issue.record("Expected .failed for mismatched serverId callback, got \(mismatchedOutcome)")
-        }
+        // Start a bot chat & verify ChatViewModel syncs bot edits and resets on bot deletion
+        let chatVM = ChatViewModel(controller: controller, bot: coder)
+        defer { chatVM.resetForNewChat() }
+        #expect(chatVM.activeBot?.defaultModelId == "anthropic/claude-sonnet-4")
 
-        // 6. Success callback must verify server authState == .authenticated after refresh
-        authState.withLock { $0 = false }
-        mockAuth.nextResult = .callback(
-            try #require(URL(string: "korgi://mcp-auth?status=success&serverId=srv-linear"))
+        await controller.setBotFilter(.bot(id: coder.id))
+        #expect(controller.activeBotFilter == .bot(id: "bot-1"))
+
+        let edited = try await controller.updateBot(
+            id: coder.id,
+            UpdateBotRequest(name: .set("Swift Coder"), defaultModelId: .resetToDefault)
         )
-        let unconfirmedOutcome = await viewModel.startOAuthSignIn(
-            for: "srv-linear",
-            credentials: StartMcpOAuthRequest(clientId: "custom-client-id")
-        )
-        if case .failed = unconfirmedOutcome {
-            #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .error)
-        } else {
-            Issue.record("Expected .failed when server still reports needs_auth, got \(unconfirmedOutcome)")
-        }
+        #expect(edited.name == "Swift Coder")
+        #expect(edited.defaultModelId == nil)
+
+        chatVM.syncActiveBot(from: controller.cachedBots)
+        #expect(chatVM.activeBot?.name == "Swift Coder")
+        #expect(chatVM.activeBot?.defaultModelId == nil)
+
+        // Deleting the bot removes it from cache, resets activeBotFilter to .all, and resets ChatViewModel
+        try await controller.deleteBot(id: coder.id)
+        #expect(controller.cachedBots.isEmpty)
+        #expect(controller.activeBotFilter == .all)
+        #expect(try await controller.offlineCache.loadBots(for: serverURL).isEmpty)
+
+        chatVM.syncActiveBot(from: controller.cachedBots)
+        #expect(chatVM.activeBot == nil)
     }
 
-    @Test("McpServersViewModel isolates concurrent tool rollbacks and prevents testConnection refresh from restoring deleted servers")
+    @Test("Bot chats omit modelId unless explicitly overridden so server resolves bot defaultModelId dynamically")
     @MainActor
-    func mcpConcurrentToolRollbackAndDeleteRaceSafety() async throws {
-        let searchToggleEntered = AsyncTestSignal()
-        let releaseSearchToggle = DispatchSemaphore(value: 0)
-        let staleListEntered = AsyncTestSignal()
-        let releaseStaleList = DispatchSemaphore(value: 0)
-        let listCallCount = OSAllocatedUnfairLock(initialState: 0)
+    func botChatOmitsModelIdUnlessOverridden() async throws {
+        let capturedRequests = OSAllocatedUnfairLock<[SendMessageRequest]>(initialState: [])
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path.hasSuffix("/messages") {
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    SendMessageRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                capturedRequests.withLock { $0.append(decoded) }
+                let sse = """
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"Hi"}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-1"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        controller.models = ModelList(defaultModel: "openai/gpt-4o", models: [])
+        controller.setPreferredDefaultModel("google/gemini-2.5-pro")
+
+        let bot = BotSummary(
+            id: "bot-42",
+            name: "Analyst",
+            defaultModelId: "anthropic/claude-sonnet-4"
+        )
+        let botVM = ChatViewModel(controller: controller, bot: bot)
+        defer { botVM.resetForNewChat() }
+
+        // Effective display model uses bot's defaultModelId, NOT regular-chat local override
+        #expect(botVM.effectiveModelId == "anthropic/claude-sonnet-4")
+
+        await botVM.sendPrompt("Analyze Q4")
+        await botVM.waitForActiveStream()
+
+        // Non-overridden bot chat sends modelId = nil and botId = "bot-42"
+        let firstSent = try #require(capturedRequests.withLock { $0.first })
+        #expect(firstSent.botId == "bot-42")
+        #expect(firstSent.modelId == nil)
+
+        // Regular chat sends preferredDefaultModelId and botId = nil
+        let regularVM = ChatViewModel(controller: controller, bot: nil)
+        defer { regularVM.resetForNewChat() }
+        #expect(regularVM.effectiveModelId == "google/gemini-2.5-pro")
+        await regularVM.sendPrompt("Hello")
+        await regularVM.waitForActiveStream()
+
+        let secondSent = try #require(capturedRequests.withLock { $0.last })
+        #expect(secondSent.botId == nil)
+        #expect(secondSent.modelId == "google/gemini-2.5-pro")
+    }
+
+    @Test("Stale bot refresh & bootstrap snapshots do not overwrite concurrent bot mutations, and ChatViewModel retains botId when cachedBots lags")
+    @MainActor
+    func staleBotRefreshAndLaggedBotResolution() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_377_000)
+        let firstFetchEntered = AsyncTestSignal()
+        let secondFetchEntered = AsyncTestSignal()
+        let releaseFirstFetch = DispatchSemaphore(value: 0)
+        let releaseSecondFetch = DispatchSemaphore(value: 0)
+        let serverBots = OSAllocatedUnfairLock<[BotSummary]>(initialState: [])
+        let fetchCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let sendMessagesCapture = OSAllocatedUnfairLock<[SendMessageRequest]>(initialState: [])
 
         let session = AppMockURLProtocol.makeSession { request in
             let method = request.httpMethod ?? ""
             let path = request.url?.path ?? ""
 
-            func respond(_ status: Int, _ json: String) -> (HTTPURLResponse, Data) {
-                (
-                    HTTPURLResponse(
-                        url: request.url!,
-                        statusCode: status,
-                        httpVersion: nil,
-                        headerFields: ["Content-Type": "application/json"]
-                    )!,
-                    Data(json.utf8)
-                )
-            }
-
-            let srvJSON = """
-            {
-              "id": "srv-1",
-              "name": "Tavily",
-              "slug": "tavily",
-              "transport": "streamable_http",
-              "url": "https://mcp.tavily.com/mcp/",
-              "headers": {},
-              "enabled": true,
-              "authType": "none",
-              "authState": "none",
-              "status": "connected",
-              "error": null,
-              "toolCount": 2,
-              "enabledToolCount": 2,
-              "createdAt": "2026-12-04T10:00:00Z",
-              "updatedAt": "2026-12-04T10:00:00Z"
-            }
-            """
-
-            switch (method, path) {
-            case ("GET", "/api/v1/mcp-servers"):
-                let callNumber = listCallCount.withLock { count -> Int in
+            if method == "GET", path == "/api/v1/bots" {
+                let attempt = fetchCount.withLock { count -> Int in
                     count += 1
                     return count
                 }
-                if callNumber == 2 {
-                    // Simulate slow list refresh inside testConnection while deleteServer runs concurrently
-                    staleListEntered.signal()
-                    _ = releaseStaleList.wait(timeout: .now() + 2.0)
+                let snapshot = serverBots.withLock { $0 }
+                if attempt == 1 {
+                    firstFetchEntered.signal()
+                    if releaseFirstFetch.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release first GET /api/v1/bots")
+                        throw URLError(.timedOut)
+                    }
+                } else if attempt == 2 {
+                    secondFetchEntered.signal()
+                    if releaseSecondFetch.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release retry GET /api/v1/bots")
+                        throw URLError(.timedOut)
+                    }
                 }
-                return respond(200, "[\(srvJSON)]")
-
-            case ("GET", "/api/v1/mcp-servers/srv-1/tools"):
-                return respond(200, """
-                [
-                  { "name": "search", "namespacedName": "mcp__tavily__search", "description": "Search", "enabled": true },
-                  { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract", "enabled": true }
-                ]
-                """)
-
-            case ("PUT", "/api/v1/mcp-servers/srv-1/tools/search"):
-                searchToggleEntered.signal()
-                _ = releaseSearchToggle.wait(timeout: .now() + 2.0)
-                return respond(500, #"{"error":{"code":"internal_error","message":"Search toggle failed"}}"#)
-
-            case ("PUT", "/api/v1/mcp-servers/srv-1/tools/extract"):
-                return respond(200, """
-                { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract", "enabled": false }
-                """)
-
-            case ("POST", "/api/v1/mcp-servers/srv-1/test"):
-                return respond(200, """
-                {
-                  "status": "connected",
-                  "error": null,
-                  "toolCount": 2,
-                  "tools": [
-                    { "name": "search", "namespacedName": "mcp__tavily__search", "description": "Search", "enabled": true },
-                    { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract", "enabled": false }
-                  ]
-                }
-                """)
-
-            case ("DELETE", "/api/v1/mcp-servers/srv-1"):
-                return respond(200, #"{"ok":true}"#)
-
-            default:
-                return Self.emptyOKResponse(for: request)
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(snapshot)
+                )
             }
+
+            if method == "POST", path == "/api/v1/bots" {
+                let req = try KorgiCoding.makeDecoder().decode(
+                    CreateBotRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                let created = BotSummary(
+                    id: req.name == "Planner" ? "bot-new" : "bot-second",
+                    name: req.name,
+                    avatar: req.avatar,
+                    createdAt: now,
+                    updatedAt: now
+                )
+                serverBots.withLock { $0.append(created) }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(created)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-lag" {
+                let detail = ChatDetail(
+                    id: "chat-lag",
+                    botId: "bot-lag",
+                    title: "Lagged Bot Chat",
+                    modelId: nil,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now,
+                    messages: []
+                )
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(detail)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-lag/stream" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!,
+                    Data("data: [DONE]\n\n".utf8)
+                )
+            }
+
+            if method == "POST", path == "/api/v1/chats/chat-lag/messages" {
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    SendMessageRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                sendMessagesCapture.withLock { $0.append(decoded) }
+                let sse = """
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"OK"}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-lag"])!,
+                    Data(sse.utf8)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
         }
 
         let (controller, cleanup) = try Self.makeMockController(urlSession: session)
         defer {
-            releaseSearchToggle.signal()
-            releaseStaleList.signal()
+            releaseFirstFetch.signal()
+            releaseSecondFetch.signal()
             cleanup()
         }
+        let serverURL = try #require(controller.activeSession?.serverURL)
 
-        let viewModel = McpServersViewModel(
-            apiClient: controller.apiClient,
-            webAuthStarter: MockMcpWebAuthStarter()
+        // 1. Overlapping refreshBots() where BOTH attempt 0 and attempt 1 overlap mutations:
+        //    - Attempt 0 snapshots [] -> Planner created -> Attempt 0 returns [] and is discarded
+        //    - Attempt 1 (retry) snapshots [Planner] -> Coder created -> Attempt 1 returns [Planner] and is discarded
+        let refreshTask = Task { await controller.refreshBots() }
+        try await firstFetchEntered.wait(timeout: .seconds(2))
+        _ = try await controller.createBot(CreateBotRequest(name: "Planner", avatar: "🧭"))
+        releaseFirstFetch.signal()
+
+        try await secondFetchEntered.wait(timeout: .seconds(2))
+        _ = try await controller.createBot(CreateBotRequest(name: "Coder", avatar: "💻"))
+        releaseSecondFetch.signal()
+        _ = await refreshTask.value
+
+        #expect(controller.cachedBots.map(\.id) == ["bot-new", "bot-second"])
+        #expect(try await controller.offlineCache.loadBots(for: serverURL).map(\.id) == ["bot-new", "bot-second"])
+
+        // Subsequent clean refresh returns authoritative list
+        _ = await controller.refreshBots()
+        #expect(controller.cachedBots.map(\.id) == ["bot-new", "bot-second"])
+
+        // 2. ChatViewModel retains botId even when cachedBots does not have bot-lag yet
+        let lagVM = ChatViewModel(controller: controller, chatId: "chat-lag")
+        defer { lagVM.resetForNewChat() }
+        await lagVM.openChat()
+        await lagVM.waitForActiveStream()
+
+        #expect(lagVM.activeBotId == "bot-lag")
+        #expect(lagVM.activeBot == nil)
+
+        // Sending while cachedBots still lags still sends botId = "bot-lag"
+        await lagVM.sendPrompt("Ping")
+        await lagVM.waitForActiveStream()
+        let sent = try #require(sendMessagesCapture.withLock { $0.first })
+        #expect(sent.botId == "bot-lag")
+        #expect(sent.modelId == nil)
+
+        // Once cachedBots receives bot-lag, syncActiveBot resolves activeBot without resetting
+        let laggedBot = BotSummary(id: "bot-lag", name: "Lagged Bot", defaultModelId: "openai/gpt-4o")
+        controller.cachedBots = [laggedBot]
+        lagVM.syncActiveBot(from: controller.cachedBots)
+        #expect(lagVM.activeBot?.id == "bot-lag")
+
+        // Unconfirmed absence from cachedBots (e.g. 404 fallback) does NOT discard the chat
+        controller.cachedBots = []
+        lagVM.syncActiveBot(from: controller.cachedBots)
+        #expect(lagVM.activeBotId == "bot-lag")
+    }
+
+    @Test("In-flight session refresh does not restore deleted bot or its chats after deleteBot completes")
+    @MainActor
+    func inFlightSessionRefreshDoesNotRestoreDeletedBotOrChats() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_379_000)
+        let refreshEntered = AsyncTestSignal()
+        let releaseRefresh = DispatchSemaphore(value: 0)
+        let hasDeleted = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        let deletedBot = BotSummary(id: "bot-del", name: "OldBot", createdAt: now, updatedAt: now)
+        let botChat = ChatListItem(
+            id: "chat-bot-del",
+            title: "Deleted Bot Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0,
+            botId: "bot-del"
         )
-        await viewModel.loadServers()
-        await viewModel.loadTools(for: "srv-1")
+        let regularChat = ChatListItem(
+            id: "chat-reg",
+            title: "Regular Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0,
+            botId: nil
+        )
 
-        // Start toggling `search` (will hold and fail), then concurrently toggle `extract` (succeeds)
-        let searchTask = Task {
-            await viewModel.toggleTool(serverId: "srv-1", toolName: "search", enabled: false)
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "GET", path == "/api/v1/chats" {
+                let alreadyDeleted = hasDeleted.withLock { $0 }
+                if !alreadyDeleted {
+                    refreshEntered.signal()
+                    if releaseRefresh.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release stale GET /api/v1/chats")
+                        throw URLError(.timedOut)
+                    }
+                    // Pre-deletion snapshot still includes botChat
+                    let list = ChatList(today: [botChat, regularChat])
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        try KorgiCoding.makeEncoder().encode(list)
+                    )
+                }
+                let list = ChatList(today: [regularChat])
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(list)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/bots" {
+                let alreadyDeleted = hasDeleted.withLock { $0 }
+                let list: [BotSummary] = alreadyDeleted ? [] : [deletedBot]
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(list)
+                )
+            }
+
+            if method == "DELETE", path == "/api/v1/bots/bot-del" {
+                hasDeleted.withLock { $0 = true }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"ok":true}"#.utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/server" {
+                let info = ServerInfo(name: "Korgi", version: "0.2.0", minAppVersion: nil, features: ServerFeatures(push: false, mcp: true))
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(info)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/me" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"id":"u1","username":"admin"}"#.utf8)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
         }
-        await searchToggleEntered.wait()
 
-        await viewModel.toggleTool(serverId: "srv-1", toolName: "extract", enabled: false)
-        #expect(viewModel.tools(for: "srv-1").first(where: { $0.name == "extract" })?.enabled == false)
-
-        releaseSearchToggle.signal()
-        await searchTask.value
-
-        // `search` rolled back to true, while confirmed `extract == false` and count == 1 were preserved
-        #expect(viewModel.tools(for: "srv-1").first(where: { $0.name == "search" })?.enabled == true)
-        #expect(viewModel.tools(for: "srv-1").first(where: { $0.name == "extract" })?.enabled == false)
-        #expect(viewModel.server(id: "srv-1")?.enabledToolCount == 1)
-
-        // Start testConnection, pause its silent list refresh, delete the server, then let the stale list return
-        let testTask = Task {
-            await viewModel.testConnection(for: "srv-1")
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer {
+            releaseRefresh.signal()
+            cleanup()
         }
-        await staleListEntered.wait()
+        let serverURL = try #require(controller.activeSession?.serverURL)
+        controller.cachedBots = [deletedBot]
+        controller.cachedChatList = ChatList(today: [botChat, regularChat])
 
-        let deleted = await viewModel.deleteServer(id: "srv-1")
-        #expect(deleted == true)
-        #expect(viewModel.servers.isEmpty)
+        let refreshTask = Task { await controller.refreshAuthenticatedSession(for: serverURL) }
+        try await refreshEntered.wait(timeout: .seconds(2))
 
-        releaseStaleList.signal()
-        await testTask.value
+        try await controller.deleteBot(id: "bot-del")
+        releaseRefresh.signal()
+        await refreshTask.value
 
-        // Deleted server must stay deleted
-        #expect(viewModel.servers.isEmpty)
+        #expect(controller.cachedBots.isEmpty)
+        #expect(controller.cachedChatList.allItems.map(\.id) == ["chat-reg"])
+        #expect(try await controller.offlineCache.loadBots(for: serverURL).isEmpty)
+        #expect(try await controller.offlineCache.loadChatList(for: serverURL).allItems.map(\.id) == ["chat-reg"])
+    }
+
+    @Test("Overlapping refreshBots discards stale older refresh and same-snapshot deletion preserves new regular chats")
+    @MainActor
+    func overlappingBotRefreshAndSameSnapshotDeletion() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_380_000)
+        let firstEntered = AsyncTestSignal()
+        let releaseFirst = DispatchSemaphore(value: 0)
+        let fetchCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+        let botA = BotSummary(id: "bot-a", name: "BotA", createdAt: now, updatedAt: now)
+        let botB = BotSummary(id: "bot-b", name: "BotB", createdAt: now, updatedAt: now)
+        let newRegularChat = ChatListItem(
+            id: "chat-new-reg",
+            title: "New Regular Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0,
+            botId: nil
+        )
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "GET", path == "/api/v1/bots" {
+                let count = fetchCount.withLock { c -> Int in
+                    c += 1
+                    return c
+                }
+                if count == 1 {
+                    firstEntered.signal()
+                    if releaseFirst.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting for older refreshBots release")
+                        throw URLError(.timedOut)
+                    }
+                    // Older refresh returns stale [botA]
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        try KorgiCoding.makeEncoder().encode([botA])
+                    )
+                }
+                // Newer refresh (and session refresh) returns [botB] (botA deleted elsewhere)
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode([botB])
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats" {
+                let list = ChatList(today: [newRegularChat])
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(list)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/server" {
+                let info = ServerInfo(name: "Korgi", version: "0.2.0", minAppVersion: nil, features: ServerFeatures(push: false, mcp: true))
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(info)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/me" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"id":"u1","username":"admin"}"#.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer {
+            releaseFirst.signal()
+            cleanup()
+        }
+        let serverURL = try #require(controller.activeSession?.serverURL)
+        controller.cachedBots = [botA, botB]
+
+        // Older refresh starts and pauses, newer refresh runs and succeeds with [botB],
+        // then older refresh resumes with stale [botA] and must NOT overwrite [botB].
+        let olderTask = Task { await controller.refreshBots() }
+        try await firstEntered.wait(timeout: .seconds(2))
+        _ = await controller.refreshBots()
+        #expect(controller.cachedBots.map(\.id) == ["bot-b"])
+        #expect(controller.confirmedDeletedBotIds.contains("bot-a"))
+
+        releaseFirst.signal()
+        _ = await olderTask.value
+        #expect(controller.cachedBots.map(\.id) == ["bot-b"])
+
+        // Same-snapshot deletion during refreshAuthenticatedSession still applies the snapshot's new regular chat
+        controller.cachedBots = [botA, botB]
+        controller.cachedChatList = ChatList()
+        await controller.refreshAuthenticatedSession(for: serverURL)
+        #expect(controller.cachedBots.map(\.id) == ["bot-b"])
+        #expect(controller.cachedChatList.allItems.map(\.id) == ["chat-new-reg"])
+    }
+
+    @Test("deleteBot immediately removes bot chats from cachedChatList and offline cache regardless of active filter")
+    @MainActor
+    func deleteBotCleansInMemoryAndOfflineChatsAcrossFilters() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_378_000)
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+            if method == "DELETE", path == "/api/v1/bots/bot-del" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"ok":true}"#.utf8)
+                )
+            }
+            if method == "GET", path == "/api/v1/chats" {
+                // Simulate reload failing after delete so in-memory cleanup is tested directly
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"error":{"code":"internal_error","message":"Down"}}"#.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+        let serverURL = try #require(controller.activeSession?.serverURL)
+
+        let botDel = BotSummary(id: "bot-del", name: "ToDelete")
+        controller.cachedBots = [botDel]
+
+        let botChat = ChatListItem(
+            id: "chat-bot-del",
+            title: "Bot Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0,
+            botId: "bot-del"
+        )
+        let regularChat = ChatListItem(
+            id: "chat-regular",
+            title: "Regular Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0,
+            botId: nil
+        )
+        let fullList = ChatList(today: [botChat, regularChat])
+        try await controller.offlineCache.saveChatList(fullList, for: serverURL)
+        _ = try await controller.offlineCache.saveChatDetail(
+            ChatDetail(
+                id: "chat-bot-del",
+                botId: "bot-del",
+                title: "Bot Chat",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: []
+            ),
+            for: serverURL
+        )
+
+        // Even while active filter is regularOnly (so cachedChatList only held regularChat),
+        // deleteBot cleans up both in-memory chats and offline summary + detail for bot-del.
+        controller.activeBotFilter = .regularOnly
+        controller.cachedChatList = ChatList(today: [regularChat])
+        try await controller.deleteBot(id: "bot-del")
+
+        #expect(controller.cachedBots.isEmpty)
+        #expect(controller.cachedChatList.allItems.map(\.id) == ["chat-regular"])
+        let remainingOfflineList = try await controller.offlineCache.loadChatList(for: serverURL)
+        #expect(remainingOfflineList.allItems.map(\.id) == ["chat-regular"])
+        #expect(try await controller.offlineCache.loadChatDetail(id: "chat-bot-del", for: serverURL) == nil)
     }
 
     // MARK: - Goal Mode ChatViewModel & Sidebar Tests
@@ -1822,6 +2041,477 @@ struct KorgiAppTests {
         #expect(enDuration != ruDuration)
     }
 
+    // MARK: - MCP Servers ViewModel Tests
+
+    @Test("McpServersViewModel adds Tavily preset with API key header, verifies masked reload, tests connection, toggles tools, and deletes")
+    @MainActor
+    func mcpHeaderPresetLifecycleAndToolToggles() async throws {
+        let state = OSAllocatedUnfairLock(
+            initialState: (
+                serverExists: false,
+                extractEnabled: true,
+                failNextToggle: false
+            )
+        )
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            func respond(_ status: Int, _ json: String) -> (HTTPURLResponse, Data) {
+                (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: status,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(json.utf8)
+                )
+            }
+
+            func serverJSON(extractEnabled: Bool) -> String {
+                let enabledCount = extractEnabled ? 2 : 1
+                return """
+                {
+                  "id": "srv-tavily",
+                  "name": "Tavily",
+                  "slug": "tavily",
+                  "transport": "streamable_http",
+                  "url": "https://mcp.tavily.com/mcp/",
+                  "headers": { "Authorization": "Bearer tvly-…a91f" },
+                  "enabled": true,
+                  "authType": "headers",
+                  "authState": "none",
+                  "status": "connected",
+                  "error": null,
+                  "toolCount": 2,
+                  "enabledToolCount": \(enabledCount),
+                  "createdAt": "2026-12-04T10:00:00Z",
+                  "updatedAt": "2026-12-04T10:00:00Z"
+                }
+                """
+            }
+
+            switch (method, path) {
+            case ("POST", "/api/v1/mcp-servers"):
+                let body = String(data: Self.readRequestBody(request), encoding: .utf8) ?? ""
+                #expect(body.contains("https://mcp.tavily.com/mcp/"))
+                #expect(body.contains("Bearer tvly-secret-1234a91f"))
+                state.withLock { $0.serverExists = true }
+                return respond(201, serverJSON(extractEnabled: true))
+
+            case ("GET", "/api/v1/mcp-servers"):
+                let snapshot = state.withLock { $0 }
+                if !snapshot.serverExists {
+                    return respond(200, "[]")
+                }
+                return respond(200, "[\(serverJSON(extractEnabled: snapshot.extractEnabled))]")
+
+            case ("POST", "/api/v1/mcp-servers/srv-tavily/test"):
+                let extractEnabled = state.withLock { $0.extractEnabled }
+                return respond(200, """
+                {
+                  "status": "connected",
+                  "error": null,
+                  "toolCount": 2,
+                  "tools": [
+                    { "name": "search", "namespacedName": "mcp__tavily__search", "description": "Search web", "enabled": true },
+                    { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract page", "enabled": \(extractEnabled ? "true" : "false") }
+                  ]
+                }
+                """)
+
+            case ("PUT", "/api/v1/mcp-servers/srv-tavily/tools/extract"):
+                let shouldFail = state.withLock { s -> Bool in
+                    if s.failNextToggle {
+                        s.failNextToggle = false
+                        return true
+                    }
+                    return false
+                }
+                if shouldFail {
+                    return respond(500, #"{"error":{"code":"internal_error","message":"Temporary error"}}"#)
+                }
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    SetMcpToolEnabledRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                state.withLock { $0.extractEnabled = decoded.enabled }
+                return respond(200, """
+                { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract page", "enabled": \(decoded.enabled ? "true" : "false") }
+                """)
+
+            case ("DELETE", "/api/v1/mcp-servers/srv-tavily"):
+                state.withLock { $0.serverExists = false }
+                return respond(200, #"{"ok":true}"#)
+
+            default:
+                return Self.emptyOKResponse(for: request)
+            }
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let viewModel = McpServersViewModel(
+            apiClient: controller.apiClient,
+            webAuthStarter: MockMcpWebAuthStarter()
+        )
+
+        let created = try await viewModel.createServer(
+            CreateMcpServerRequest(
+                name: McpServerPreset.tavily.name,
+                url: McpServerPreset.tavily.url,
+                authType: McpServerPreset.tavily.authType,
+                headers: ["Authorization": "Bearer tvly-secret-1234a91f"]
+            )
+        )
+        #expect(created.headers["Authorization"] == "Bearer tvly-…a91f")
+        #expect(viewModel.servers.count == 1)
+
+        // Reload and verify masked header stays masked
+        await viewModel.loadServers()
+        #expect(viewModel.server(id: "srv-tavily")?.headers["Authorization"] == "Bearer tvly-…a91f")
+
+        // Test connection discovers tools
+        await viewModel.testConnection(for: "srv-tavily")
+        #expect(viewModel.tools(for: "srv-tavily").count == 2)
+        #expect(viewModel.statusBannerByServerId["srv-tavily"]?.tone == .success)
+
+        // Disable `extract` tool and verify server enabledToolCount updates immediately
+        await viewModel.toggleTool(serverId: "srv-tavily", toolName: "extract", enabled: false)
+        #expect(viewModel.tools(for: "srv-tavily").first(where: { $0.name == "extract" })?.enabled == false)
+        #expect(viewModel.server(id: "srv-tavily")?.enabledToolCount == 1)
+
+        // Failed tool toggle rolls back optimistic change cleanly
+        state.withLock { $0.failNextToggle = true }
+        await viewModel.toggleTool(serverId: "srv-tavily", toolName: "extract", enabled: true)
+        #expect(viewModel.tools(for: "srv-tavily").first(where: { $0.name == "extract" })?.enabled == false)
+        #expect(viewModel.statusBannerByServerId["srv-tavily"]?.tone == .error)
+
+        // Delete removes server and clears local state
+        let deleted = await viewModel.deleteServer(id: "srv-tavily")
+        #expect(deleted == true)
+        #expect(viewModel.servers.isEmpty)
+        #expect(viewModel.tools(for: "srv-tavily").isEmpty)
+    }
+
+    @Test("McpServersViewModel handles OAuth DCR fallback, ASWebAuthenticationSession callback, cancellation, and sign out")
+    @MainActor
+    func mcpOAuthFlowDCRFallbackAndSignOut() async throws {
+        let authState = OSAllocatedUnfairLock(initialState: false)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            func respond(_ status: Int, _ json: String) -> (HTTPURLResponse, Data) {
+                (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: status,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(json.utf8)
+                )
+            }
+
+            func linearJSON(signedIn: Bool) -> String {
+                """
+                {
+                  "id": "srv-linear",
+                  "name": "Linear",
+                  "slug": "linear",
+                  "transport": "streamable_http",
+                  "url": "https://mcp.linear.app/mcp",
+                  "headers": {},
+                  "enabled": true,
+                  "authType": "oauth",
+                  "authState": "\(signedIn ? "authenticated" : "needs_auth")",
+                  "status": "\(signedIn ? "connected" : "needs_auth")",
+                  "error": null,
+                  "toolCount": \(signedIn ? 1 : 0),
+                  "enabledToolCount": \(signedIn ? 1 : 0),
+                  "createdAt": "2026-12-04T10:00:00Z",
+                  "updatedAt": "2026-12-04T10:00:00Z"
+                }
+                """
+            }
+
+            switch (method, path) {
+            case ("GET", "/api/v1/mcp-servers"):
+                return respond(200, "[\(linearJSON(signedIn: authState.withLock { $0 }))]")
+
+            case ("POST", "/api/v1/mcp-servers/srv-linear/auth"):
+                let bodyText = String(data: Self.readRequestBody(request), encoding: .utf8) ?? ""
+                if !bodyText.contains("custom-client-id") {
+                    return respond(
+                        400,
+                        #"{"error":{"code":"bad_request","message":"Provider requires a pre-registered OAuth client ID"}}"#
+                    )
+                }
+                return respond(200, """
+                {
+                  "authorizationUrl": "https://linear.app/oauth/authorize?client_id=custom-client-id&state=st-1",
+                  "callbackUrl": "https://korgi.example.com/api/v1/mcp-oauth/callback",
+                  "expiresAt": "2026-12-04T10:20:00Z"
+                }
+                """)
+
+            case ("GET", "/api/v1/mcp-servers/srv-linear/tools"):
+                if authState.withLock({ $0 }) {
+                    return respond(200, """
+                    [
+                      { "name": "list_issues", "namespacedName": "mcp__linear__list_issues", "description": "List issues", "enabled": true }
+                    ]
+                    """)
+                }
+                return respond(200, "[]")
+
+            case ("DELETE", "/api/v1/mcp-servers/srv-linear/auth"):
+                authState.withLock { $0 = false }
+                return respond(200, linearJSON(signedIn: false))
+
+            default:
+                return Self.emptyOKResponse(for: request)
+            }
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let mockAuth = MockMcpWebAuthStarter()
+        let viewModel = McpServersViewModel(
+            apiClient: controller.apiClient,
+            webAuthStarter: mockAuth
+        )
+
+        await viewModel.loadServers()
+        #expect(viewModel.server(id: "srv-linear")?.status == .needsAuth)
+
+        // 1. Without clientId, server returns 400 bad_request → ViewModel signals .needsClientCredentials
+        let dcrOutcome = await viewModel.startOAuthSignIn(for: "srv-linear")
+        #expect(dcrOutcome == .needsClientCredentials(serverMessage: "Provider requires a pre-registered OAuth client ID"))
+
+        // 2. User cancels ASWebAuthenticationSession → .cancelled with no error banner
+        mockAuth.nextResult = .cancelled
+        let cancelOutcome = await viewModel.startOAuthSignIn(
+            for: "srv-linear",
+            credentials: StartMcpOAuthRequest(clientId: "custom-client-id")
+        )
+        #expect(cancelOutcome == .cancelled)
+        #expect(mockAuth.lastCallbackScheme == AppConstants.urlScheme)
+        #expect(viewModel.statusBannerByServerId["srv-linear"] == nil)
+
+        // 3. Successful callback via korgi://mcp-auth refreshes server status + tools
+        authState.withLock { $0 = true }
+        mockAuth.nextResult = .callback(
+            try #require(URL(string: "korgi://mcp-auth?status=success&serverId=srv-linear"))
+        )
+        let successOutcome = await viewModel.startOAuthSignIn(
+            for: "srv-linear",
+            credentials: StartMcpOAuthRequest(clientId: "custom-client-id", clientSecret: "secret-123")
+        )
+        #expect(successOutcome == .authenticated)
+        #expect(viewModel.server(id: "srv-linear")?.authState == .authenticated)
+        #expect(viewModel.tools(for: "srv-linear").map(\.name) == ["list_issues"])
+        #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .success)
+
+        // 4. Sign out revokes tokens and clears discovered tools
+        await viewModel.signOutOAuth(for: "srv-linear")
+        #expect(viewModel.server(id: "srv-linear")?.authState == .needsAuth)
+        #expect(viewModel.tools(for: "srv-linear").isEmpty)
+        #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .info)
+
+        // 5. Unrecognized or mismatched OAuth callbacks are rejected instead of reporting success
+        mockAuth.nextResult = .callback(try #require(URL(string: "korgi://unrelated")))
+        let unrelatedOutcome = await viewModel.startOAuthSignIn(
+            for: "srv-linear",
+            credentials: StartMcpOAuthRequest(clientId: "custom-client-id")
+        )
+        if case .failed = unrelatedOutcome {
+            #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .error)
+        } else {
+            Issue.record("Expected .failed for unrecognized callback, got \(unrelatedOutcome)")
+        }
+
+        mockAuth.nextResult = .callback(
+            try #require(URL(string: "korgi://mcp-auth?status=success&serverId=srv-other"))
+        )
+        let mismatchedOutcome = await viewModel.startOAuthSignIn(
+            for: "srv-linear",
+            credentials: StartMcpOAuthRequest(clientId: "custom-client-id")
+        )
+        if case .failed = mismatchedOutcome {
+            #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .error)
+            #expect(viewModel.statusBannerByServerId["srv-other"] == nil)
+        } else {
+            Issue.record("Expected .failed for mismatched serverId callback, got \(mismatchedOutcome)")
+        }
+
+        // 6. Success callback must verify server authState == .authenticated after refresh
+        authState.withLock { $0 = false }
+        mockAuth.nextResult = .callback(
+            try #require(URL(string: "korgi://mcp-auth?status=success&serverId=srv-linear"))
+        )
+        let unconfirmedOutcome = await viewModel.startOAuthSignIn(
+            for: "srv-linear",
+            credentials: StartMcpOAuthRequest(clientId: "custom-client-id")
+        )
+        if case .failed = unconfirmedOutcome {
+            #expect(viewModel.statusBannerByServerId["srv-linear"]?.tone == .error)
+        } else {
+            Issue.record("Expected .failed when server still reports needs_auth, got \(unconfirmedOutcome)")
+        }
+    }
+
+    @Test("McpServersViewModel isolates concurrent tool rollbacks and prevents testConnection refresh from restoring deleted servers")
+    @MainActor
+    func mcpConcurrentToolRollbackAndDeleteRaceSafety() async throws {
+        let searchToggleEntered = AsyncTestSignal()
+        let releaseSearchToggle = DispatchSemaphore(value: 0)
+        let staleListEntered = AsyncTestSignal()
+        let releaseStaleList = DispatchSemaphore(value: 0)
+        let listCallCount = OSAllocatedUnfairLock(initialState: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            func respond(_ status: Int, _ json: String) -> (HTTPURLResponse, Data) {
+                (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: status,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(json.utf8)
+                )
+            }
+
+            let srvJSON = """
+            {
+              "id": "srv-1",
+              "name": "Tavily",
+              "slug": "tavily",
+              "transport": "streamable_http",
+              "url": "https://mcp.tavily.com/mcp/",
+              "headers": {},
+              "enabled": true,
+              "authType": "none",
+              "authState": "none",
+              "status": "connected",
+              "error": null,
+              "toolCount": 2,
+              "enabledToolCount": 2,
+              "createdAt": "2026-12-04T10:00:00Z",
+              "updatedAt": "2026-12-04T10:00:00Z"
+            }
+            """
+
+            switch (method, path) {
+            case ("GET", "/api/v1/mcp-servers"):
+                let callNumber = listCallCount.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if callNumber == 2 {
+                    // Simulate slow list refresh inside testConnection while deleteServer runs concurrently
+                    staleListEntered.signal()
+                    _ = releaseStaleList.wait(timeout: .now() + 2.0)
+                }
+                return respond(200, "[\(srvJSON)]")
+
+            case ("GET", "/api/v1/mcp-servers/srv-1/tools"):
+                return respond(200, """
+                [
+                  { "name": "search", "namespacedName": "mcp__tavily__search", "description": "Search", "enabled": true },
+                  { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract", "enabled": true }
+                ]
+                """)
+
+            case ("PUT", "/api/v1/mcp-servers/srv-1/tools/search"):
+                searchToggleEntered.signal()
+                _ = releaseSearchToggle.wait(timeout: .now() + 2.0)
+                return respond(500, #"{"error":{"code":"internal_error","message":"Search toggle failed"}}"#)
+
+            case ("PUT", "/api/v1/mcp-servers/srv-1/tools/extract"):
+                return respond(200, """
+                { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract", "enabled": false }
+                """)
+
+            case ("POST", "/api/v1/mcp-servers/srv-1/test"):
+                return respond(200, """
+                {
+                  "status": "connected",
+                  "error": null,
+                  "toolCount": 2,
+                  "tools": [
+                    { "name": "search", "namespacedName": "mcp__tavily__search", "description": "Search", "enabled": true },
+                    { "name": "extract", "namespacedName": "mcp__tavily__extract", "description": "Extract", "enabled": false }
+                  ]
+                }
+                """)
+
+            case ("DELETE", "/api/v1/mcp-servers/srv-1"):
+                return respond(200, #"{"ok":true}"#)
+
+            default:
+                return Self.emptyOKResponse(for: request)
+            }
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer {
+            releaseSearchToggle.signal()
+            releaseStaleList.signal()
+            cleanup()
+        }
+
+        let viewModel = McpServersViewModel(
+            apiClient: controller.apiClient,
+            webAuthStarter: MockMcpWebAuthStarter()
+        )
+        await viewModel.loadServers()
+        await viewModel.loadTools(for: "srv-1")
+
+        // Start toggling `search` (will hold and fail), then concurrently toggle `extract` (succeeds)
+        let searchTask = Task {
+            await viewModel.toggleTool(serverId: "srv-1", toolName: "search", enabled: false)
+        }
+        try await searchToggleEntered.wait()
+
+        await viewModel.toggleTool(serverId: "srv-1", toolName: "extract", enabled: false)
+        #expect(viewModel.tools(for: "srv-1").first(where: { $0.name == "extract" })?.enabled == false)
+
+        releaseSearchToggle.signal()
+        await searchTask.value
+
+        // `search` rolled back to true, while confirmed `extract == false` and count == 1 were preserved
+        #expect(viewModel.tools(for: "srv-1").first(where: { $0.name == "search" })?.enabled == true)
+        #expect(viewModel.tools(for: "srv-1").first(where: { $0.name == "extract" })?.enabled == false)
+        #expect(viewModel.server(id: "srv-1")?.enabledToolCount == 1)
+
+        // Start testConnection, pause its silent list refresh, delete the server, then let the stale list return
+        let testTask = Task {
+            await viewModel.testConnection(for: "srv-1")
+        }
+        try await staleListEntered.wait()
+
+        let deleted = await viewModel.deleteServer(id: "srv-1")
+        #expect(deleted == true)
+        #expect(viewModel.servers.isEmpty)
+
+        releaseStaleList.signal()
+        await testTask.value
+
+        // Deleted server must stay deleted
+        #expect(viewModel.servers.isEmpty)
+    }
+
     // MARK: - App Test Helpers
 
     @MainActor
@@ -1904,15 +2594,15 @@ struct KorgiAppTests {
 private final class AsyncTestSignal: Sendable {
     private struct State {
         var signaled = false
-        var waiters: [CheckedContinuation<Void, Never>] = []
+        var waiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     func signal() {
-        let waiters = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+        let waiters = state.withLock { state -> [CheckedContinuation<Void, any Error>] in
             state.signaled = true
-            let pending = state.waiters
+            let pending = Array(state.waiters.values)
             state.waiters.removeAll()
             return pending
         }
@@ -1921,18 +2611,62 @@ private final class AsyncTestSignal: Sendable {
         }
     }
 
-    func wait() async {
-        await withCheckedContinuation { continuation in
-            let alreadySignaled = state.withLock { state -> Bool in
-                if state.signaled {
-                    return true
+    func wait(timeout: Duration? = nil) async throws {
+        if let timeout {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    try await self.waitIndefinitely()
                 }
-                state.waiters.append(continuation)
-                return false
+                group.addTask {
+                    try await Task.sleep(for: timeout)
+                    throw CancellationError()
+                }
+                do {
+                    _ = try await group.next()
+                    group.cancelAll()
+                } catch {
+                    group.cancelAll()
+                    throw error
+                }
             }
-            if alreadySignaled {
-                continuation.resume()
+        } else {
+            try await waitIndefinitely()
+        }
+    }
+
+    private func waitIndefinitely() async throws {
+        let waiterId = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                enum Action {
+                    case resumeImmediately
+                    case cancelImmediately
+                    case wait
+                }
+                let action = state.withLock { state -> Action in
+                    if state.signaled {
+                        return .resumeImmediately
+                    }
+                    if Task.isCancelled {
+                        return .cancelImmediately
+                    }
+                    state.waiters[waiterId] = continuation
+                    return .wait
+                }
+                switch action {
+                case .resumeImmediately:
+                    continuation.resume()
+                case .cancelImmediately:
+                    continuation.resume(throwing: CancellationError())
+                case .wait:
+                    break
+                }
             }
+        } onCancel: {
+            let continuation = state.withLock { state in
+                state.waiters.removeValue(forKey: waiterId)
+            }
+            continuation?.resume(throwing: CancellationError())
         }
     }
 }
@@ -1942,7 +2676,8 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
 
     private static let sessionHeaderKey = "X-Korgi-AppMock-Session-ID"
     private static let handlersLock = OSAllocatedUnfairLock<[String: Handler]>(initialState: [:])
-    private let cancellationLock = OSAllocatedUnfairLock<Bool>(initialState: false)
+    private let deliveryQueue = DispatchQueue(label: "si.korgi.tests.app-mock-delivery")
+    private var isStopped = false
 
     static func makeSession(handler: @escaping Handler) -> URLSession {
         let id = UUID().uuidString
@@ -1964,44 +2699,44 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let request = self.request
         let handler: Handler? = if let id = request.value(forHTTPHeaderField: Self.sessionHeaderKey) {
             Self.handlersLock.withLock { $0[id] }
         } else {
             nil
         }
         guard let handler else {
-            cancellationLock.withLock { isCancelled in
-                guard !isCancelled else { return }
-                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            deliveryQueue.async { [weak self] in
+                guard let self, !self.isStopped else { return }
+                self.client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             }
             return
         }
-        let client = self.client
-        let protocolInstance = self
-        DispatchQueue.global(qos: .userInitiated).async {
-            let outcome: Result<(HTTPURLResponse, Data), Error>
+        let capturedRequest = request
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let alreadyStopped = self.deliveryQueue.sync { self.isStopped }
+            guard !alreadyStopped else { return }
             do {
-                outcome = .success(try handler(request))
+                let (response, data) = try handler(capturedRequest)
+                self.deliveryQueue.sync {
+                    guard !self.isStopped else { return }
+                    self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    self.client?.urlProtocol(self, didLoad: data)
+                    self.client?.urlProtocolDidFinishLoading(self)
+                }
             } catch {
-                outcome = .failure(error)
-            }
-            protocolInstance.cancellationLock.withLock { isCancelled in
-                guard !isCancelled else { return }
-                switch outcome {
-                case .success(let (response, data)):
-                    client?.urlProtocol(protocolInstance, didReceive: response, cacheStoragePolicy: .notAllowed)
-                    client?.urlProtocol(protocolInstance, didLoad: data)
-                    client?.urlProtocolDidFinishLoading(protocolInstance)
-                case .failure(let error):
-                    client?.urlProtocol(protocolInstance, didFailWithError: error)
+                self.deliveryQueue.sync {
+                    guard !self.isStopped else { return }
+                    self.client?.urlProtocol(self, didFailWithError: error)
                 }
             }
         }
     }
 
     override func stopLoading() {
-        cancellationLock.withLock { $0 = true }
+        deliveryQueue.sync {
+            isStopped = true
+        }
     }
 }
 

@@ -22,6 +22,8 @@ struct SettingsSheetView: View {
     let session: ActiveServerSession
     let initialDestination: SettingsDestination?
     let onOpenNotifications: () -> Void
+    var onStartNewChat: (BotSummary?) -> Void = { _ in }
+    var onSelectChat: (ChatListItem) -> Void = { _ in }
 
     private typealias Destination = SettingsDestination
 
@@ -39,12 +41,16 @@ struct SettingsSheetView: View {
         controller: AppSessionController,
         session: ActiveServerSession,
         initialDestination: SettingsDestination? = nil,
-        onOpenNotifications: @escaping () -> Void
+        onOpenNotifications: @escaping () -> Void,
+        onStartNewChat: @escaping (BotSummary?) -> Void = { _ in },
+        onSelectChat: @escaping (ChatListItem) -> Void = { _ in }
     ) {
         self.controller = controller
         self.session = session
         self.initialDestination = initialDestination
         self.onOpenNotifications = onOpenNotifications
+        self.onStartNewChat = onStartNewChat
+        self.onSelectChat = onSelectChat
         self._navigationPath = State(initialValue: initialDestination.map { [$0] } ?? [])
     }
 
@@ -161,7 +167,17 @@ struct SettingsSheetView: View {
                 case .goalLimits:
                     GoalLimitsSettingsView(controller: controller)
                 case .bots:
-                    BotsSettingsEntryView(controller: controller)
+                    BotsSettingsEntryView(
+                        controller: controller,
+                        onStartNewChat: { bot in
+                            dismiss()
+                            onStartNewChat(bot)
+                        },
+                        onSelectChat: { chat in
+                            dismiss()
+                            onSelectChat(chat)
+                        }
+                    )
                 case .persona:
                     PersonaSettingsView(controller: controller)
                 case .memories:

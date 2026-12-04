@@ -30,6 +30,7 @@ final class ChatViewModel {
     }
     var selectedModelId: String?
     var activeBot: BotSummary?
+    private(set) var activeBotId: String?
     var goalModeEnabled: Bool = false
     private(set) var activeGoal: GoalDetail?
     private(set) var activeGoalId: String?
@@ -145,7 +146,16 @@ final class ChatViewModel {
     }
 
     var effectiveModelId: String? {
-        selectedModelId ?? activeBot?.modelId ?? controller.effectiveDefaultModelId
+        if let selectedModelId {
+            return selectedModelId
+        }
+        if let activeBot {
+            return activeBot.defaultModelId ?? controller.models?.defaultModel
+        }
+        if activeBotId != nil {
+            return controller.models?.defaultModel
+        }
+        return controller.effectiveDefaultModelId
     }
 
     var interruptedRunId: String? {
@@ -195,6 +205,10 @@ final class ChatViewModel {
         }
     }
 
+    var activeStreamTaskForTesting: Task<Void, Never>? {
+        streamTask
+    }
+
     func waitForActiveStream() async {
         await streamTask?.value
     }
@@ -221,6 +235,7 @@ final class ChatViewModel {
         initialTitle: String? = nil,
         initialModelId: String? = nil,
         isIncognito: Bool = false,
+        botId: String? = nil,
         bot: BotSummary? = nil,
         initialDetail: ChatDetail? = nil,
         initialGoalDetail: GoalDetail? = nil,
@@ -235,7 +250,10 @@ final class ChatViewModel {
             self.title = initialDetail.title
             self.selectedModelId = initialDetail.modelId
             self.isIncognito = initialDetail.isIncognito
-            self.activeBot = bot
+            self.activeBotId = initialDetail.botId ?? botId ?? bot?.id
+            self.activeBot = bot ?? self.activeBotId.flatMap { id in
+                controller.cachedBots.first { $0.id == id }
+            }
             self.storedMessages = initialDetail.messages
             self.queuedMessages = initialDetail.queuedMessages
             self.todos = initialDetail.todos
@@ -247,7 +265,10 @@ final class ChatViewModel {
             self.title = initialTitle ?? Self.newChatPlaceholderTitle
             self.selectedModelId = initialModelId
             self.isIncognito = isIncognito
-            self.activeBot = bot
+            self.activeBotId = botId ?? bot?.id
+            self.activeBot = bot ?? self.activeBotId.flatMap { id in
+                controller.cachedBots.first { $0.id == id }
+            }
             self.activeGoal = initialGoalDetail
         }
         self.activeGoalId = self.activeGoal?.id ?? initialGoalId
@@ -299,6 +320,7 @@ final class ChatViewModel {
         title = Self.newChatPlaceholderTitle
         self.isIncognito = isIncognito
         activeBot = bot
+        activeBotId = bot?.id
         selectedModelId = nil
         goalModeEnabled = false
         activeGoal = nil
@@ -436,9 +458,13 @@ final class ChatViewModel {
     }
 
     func syncActiveBot(from bots: [BotSummary]) {
-        guard let currentBotId = activeBot?.id else { return }
+        guard let currentBotId = activeBotId ?? activeBot?.id else { return }
         if let updated = bots.first(where: { $0.id == currentBotId }) {
+            activeBotId = updated.id
             activeBot = updated
+        } else if controller.confirmedDeletedBotIds.contains(currentBotId) {
+            // Bot was confirmed deleted (locally or via server sync); reset to a fresh regular chat.
+            resetForNewChat()
         }
     }
 
@@ -1033,12 +1059,20 @@ final class ChatViewModel {
         let shouldStartGoal = (startAsGoal ?? isGoalModeActiveForSend) && isGoalEligible
 
         let uiMessage = UiMessage(id: freshMessageId, role: "user", parts: parts)
+        let resolvedBotId = activeBotId ?? activeBot?.id
+        let requestModelId: String? = if resolvedBotId != nil {
+            // Only send an explicit override for bot chats; otherwise let the server
+            // dynamically resolve `bot.default_model_id ?? DEFAULT_MODEL` on every turn.
+            selectedModelId
+        } else {
+            selectedModelId ?? controller.preferredDefaultModelId
+        }
         let request = SendMessageRequest(
             message: uiMessage,
-            modelId: selectedModelId ?? activeBot?.modelId ?? controller.preferredDefaultModelId,
+            modelId: requestModelId,
             isIncognito: isIncognito,
             mode: resolvedMode,
-            botId: activeBot?.id,
+            botId: resolvedBotId,
             goal: shouldStartGoal ? true : nil
         )
 
@@ -1812,6 +1846,12 @@ final class ChatViewModel {
                 hasLoadedChatFromServer = true
                 title = detail.title
                 isIncognito = detail.isIncognito
+                activeBotId = detail.botId
+                if let botId = detail.botId {
+                    activeBot = controller.cachedBots.first(where: { $0.id == botId })
+                } else {
+                    activeBot = nil
+                }
                 if pendingModelOverride == nil {
                     selectedModelId = detail.modelId
                 }
@@ -1833,6 +1873,13 @@ final class ChatViewModel {
                     } else if storedMessages.last?.role == .assistant {
                         streamingTurn = nil
                     }
+                }
+                if let botId = detail.botId, controller.confirmedDeletedBotIds.contains(botId) {
+                    if let serverURL = controller.activeSession?.serverURL {
+                        try? await controller.offlineCache.deleteChat(id: detail.id, for: serverURL)
+                    }
+                    resetForNewChat()
+                    return
                 }
                 if let serverURL = controller.activeSession?.serverURL, !detail.isIncognito {
                     let detailToCache: ChatDetail
@@ -1911,8 +1958,18 @@ final class ChatViewModel {
     private func loadFromCacheIfAllowed() async {
         guard !isIncognito, let serverURL = controller.activeSession?.serverURL else { return }
         if let cached = try? await controller.offlineCache.loadChatDetail(id: chatId, for: serverURL) {
+            if let botId = cached.botId, controller.confirmedDeletedBotIds.contains(botId) {
+                try? await controller.offlineCache.deleteChat(id: chatId, for: serverURL)
+                return
+            }
             title = cached.title
             selectedModelId = cached.modelId
+            activeBotId = cached.botId
+            if let botId = cached.botId {
+                activeBot = controller.cachedBots.first(where: { $0.id == botId })
+            } else {
+                activeBot = nil
+            }
             storedMessages = cached.messages
             queuedMessages = cached.queuedMessages
             todos = cached.todos
