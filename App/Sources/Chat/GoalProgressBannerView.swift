@@ -18,15 +18,16 @@ struct GoalProgressBannerView: View {
     let actionError: String?
     let onPause: () -> Void
     let onResume: (_ extendBudget: Bool) -> Void
-    let onCancel: () -> Void
+    let onCancel: (_ goalId: String) -> Void
     let onDismissTerminal: () -> Void
     let onDismissError: () -> Void
     let onOpenGoalLimitsSettings: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.locale) private var locale
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var isExpanded: Bool = false
-    @State private var showCancelConfirmation: Bool = false
+    @State private var goalIdPendingCancel: String?
 
     private var effectiveStatus: GoalStatus {
         if let goal {
@@ -80,8 +81,12 @@ struct GoalProgressBannerView: View {
                 }
 
                 if isExpanded {
-                    expandedDetails(for: goal)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    ScrollView {
+                        expandedDetails(for: goal)
+                    }
+                    .frame(maxHeight: 240)
+                    .scrollIndicators(.automatic)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             } else if let actionError, !actionError.isEmpty {
                 actionErrorRow(actionError)
@@ -102,14 +107,27 @@ struct GoalProgressBannerView: View {
         .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.08), value: isExpanded)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.goal.banner")
+        .onChange(of: goal?.id) { _, newGoalId in
+            if let pendingId = goalIdPendingCancel, pendingId != newGoalId {
+                goalIdPendingCancel = nil
+            }
+        }
         .alert(
             NSLocalizedString("chat.goal.cancel_confirm.title", comment: ""),
-            isPresented: $showCancelConfirmation
+            isPresented: Binding(
+                get: { goalIdPendingCancel != nil },
+                set: { if !$0 { goalIdPendingCancel = nil } }
+            )
         ) {
-            Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {}
+            Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {
+                goalIdPendingCancel = nil
+            }
             Button(NSLocalizedString("chat.goal.cancel_confirm.confirm", comment: ""), role: .destructive) {
-                triggerHaptic(.medium)
-                onCancel()
+                if let targetGoalId = goalIdPendingCancel {
+                    goalIdPendingCancel = nil
+                    triggerHaptic(.medium)
+                    onCancel(targetGoalId)
+                }
             }
         } message: {
             Text(NSLocalizedString("chat.goal.cancel_confirm.message", comment: ""))
@@ -395,7 +413,7 @@ struct GoalProgressBannerView: View {
                 .accessibilityIdentifier("chat.goal.pause_button")
 
                 Button {
-                    showCancelConfirmation = true
+                    goalIdPendingCancel = goal.id
                 } label: {
                     Label(
                         NSLocalizedString("chat.goal.action.cancel", comment: ""),
@@ -458,7 +476,7 @@ struct GoalProgressBannerView: View {
                 }
 
                 Button {
-                    showCancelConfirmation = true
+                    goalIdPendingCancel = goal.id
                 } label: {
                     Label(
                         NSLocalizedString("chat.goal.action.cancel", comment: ""),
@@ -519,7 +537,7 @@ struct GoalProgressBannerView: View {
                 )
                 detailStat(
                     label: NSLocalizedString("chat.goal.details.elapsed", comment: ""),
-                    value: "\(Self.formatDuration(goal.elapsedSeconds))/\(Self.formatDuration(goal.maxDurationSeconds))"
+                    value: "\(Self.formatDuration(goal.elapsedSeconds, locale: locale))/\(Self.formatDuration(goal.maxDurationSeconds, locale: locale))"
                 )
             }
 
@@ -553,6 +571,8 @@ struct GoalProgressBannerView: View {
                                     .strikethrough(item.status == .cancelled)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityValue(Self.localizedTodoStatus(item.status))
                         }
                     }
                     .padding(10)
@@ -640,20 +660,35 @@ struct GoalProgressBannerView: View {
         }
     }
 
-    static func formatDuration(_ seconds: Int) -> String {
+    static func localizedTodoStatus(_ status: TodoStatus) -> String {
+        switch status {
+        case .completed:
+            NSLocalizedString("todo.status.completed", comment: "")
+        case .inProgress:
+            NSLocalizedString("todo.status.in_progress", comment: "")
+        case .pending:
+            NSLocalizedString("todo.status.pending", comment: "")
+        case .cancelled:
+            NSLocalizedString("todo.status.cancelled", comment: "")
+        case .unknown(let raw):
+            raw.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    static func formatDuration(_ seconds: Int, locale: Locale = KorgiLocalization.activeLanguage.locale) -> String {
         let clamped = max(0, seconds)
+        let formatter = DateComponentsFormatter()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        formatter.calendar = calendar
+        formatter.unitsStyle = .abbreviated
+        formatter.zeroFormattingBehavior = .dropAll
         if clamped < 60 {
-            return "\(clamped)s"
+            formatter.allowedUnits = [.second]
+            return formatter.string(from: TimeInterval(clamped)) ?? "\(clamped)s"
         }
-        let minutes = clamped / 60
-        if minutes < 60 {
-            return "\(minutes)m"
-        }
-        let hours = minutes / 60
-        let remMinutes = minutes % 60
-        if remMinutes == 0 {
-            return "\(hours)h"
-        }
-        return "\(hours)h \(remMinutes)m"
+        let roundedMinutes = (clamped / 60) * 60
+        formatter.allowedUnits = [.hour, .minute]
+        return formatter.string(from: TimeInterval(roundedMinutes)) ?? "\(clamped / 60)m"
     }
 }

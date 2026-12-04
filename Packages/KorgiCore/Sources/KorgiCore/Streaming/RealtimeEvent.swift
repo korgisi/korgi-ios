@@ -26,7 +26,10 @@ public enum RealtimeEvent: Equatable, Hashable, Sendable {
             if let goalValue = payload["goal"] {
                 let decodedGoal = GoalDetail.fromStreamData(goalValue)
                 let chatId = decodedGoal?.chatId ?? goalValue["chatId"]?.stringValue ?? payload["chatId"]?.stringValue
-                let goalId = decodedGoal?.id ?? goalValue["id"]?.stringValue ?? goalValue["goalId"]?.stringValue ?? payload["goalId"]?.stringValue
+                let goalId = decodedGoal?.id
+                    ?? goalValue["goalId"]?.stringValue
+                    ?? goalValue["id"]?.stringValue.map { $0.hasPrefix("goal:") ? String($0.dropFirst("goal:".count)) : $0 }
+                    ?? payload["goalId"]?.stringValue
                 let status = decodedGoal?.status.rawValue ?? goalValue["status"]?.stringValue ?? payload["status"]?.stringValue
                 return .goalUpdated(chatId: chatId, goalId: goalId, status: status, goal: decodedGoal)
             }

@@ -64,6 +64,10 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "goal.status.waiting_input", value: nil, table: nil) == "Ждёт ответа")
         #expect(enBundle.localizedString(forKey: "goal.status.cancelled", value: nil, table: nil) == "Cancelled")
         #expect(ruBundle.localizedString(forKey: "goal.status.cancelled", value: nil, table: nil) == "Отменена")
+        #expect(enBundle.localizedString(forKey: "todo.status.completed", value: nil, table: nil) == "Completed")
+        #expect(ruBundle.localizedString(forKey: "todo.status.completed", value: nil, table: nil) == "Выполнена")
+        #expect(enBundle.localizedString(forKey: "chat.goal.error.cannot_start_retry", value: nil, table: nil).isEmpty == false)
+        #expect(ruBundle.localizedString(forKey: "chat.goal.error.cannot_start_retry", value: nil, table: nil).isEmpty == false)
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
@@ -1198,6 +1202,147 @@ struct KorgiAppTests {
         #expect(vm.hasVisibleGoalBanner == true)
         #expect(vm.visibleGoalBannerGoal?.summary == "All links verified cleanly.")
         #expect(controller.effectiveGoalStatus(for: controller.cachedChatList.today[0]) == nil)
+    }
+
+    @Test("Goal mode edge cases: waiting question omits goal flag, targeted cancel guards ID, retry blocks ineligible goal, and duration localizes")
+    @MainActor
+    func goalEdgeCaseGuardsAndLocalization() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_378_000)
+        let pendingQuestion = PendingRunRequest(
+            id: "req-wait-1",
+            runId: "run-wait-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-1",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Proceed?"])])],
+            createdAt: now
+        )
+        let sentRequests = OSAllocatedUnfairLock<[SendMessageRequest]>(initialState: [])
+        let cancelledGoalIds = OSAllocatedUnfairLock<[String]>(initialState: [])
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/chats/chat-edge/messages" {
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    SendMessageRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                sentRequests.withLock { $0.append(decoded) }
+                let sse = """
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-wait-1"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "POST", path.hasPrefix("/api/v1/goals/"), path.hasSuffix("/cancel") {
+                let id = path.replacingOccurrences(of: "/api/v1/goals/", with: "").replacingOccurrences(of: "/cancel", with: "")
+                cancelledGoalIds.withLock { $0.append(id) }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data("{}".utf8)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-edge" {
+                let detail = ChatDetail(
+                    id: "chat-edge",
+                    title: "Edge",
+                    modelId: nil,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now,
+                    messages: [],
+                    pendingRequests: []
+                )
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(detail)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        // 1. Whitespace-padded cached goal status stays normalized for sidebar badge
+        let paddedItem = ChatListItem(
+            id: "chat-pad",
+            title: "Padded",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0,
+            activeGoalStatus: " paused "
+        )
+        #expect(controller.effectiveGoalStatus(for: paddedItem) == "paused")
+
+        // 2. While waiting for a question answer, Goal toggle is hidden and reply never sends goal=true
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-edge",
+                title: "Edge",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [pendingQuestion]
+            )
+        )
+        defer { vm.resetForNewChat() }
+        vm.goalModeEnabled = true
+        #expect(vm.showsGoalModeToggle == false)
+        vm.composerText = "Yes, proceed"
+        await vm.sendCurrentMessage()
+        await vm.waitForActiveStream()
+        #expect(sentRequests.withLock { $0.first?.goal } == nil)
+
+        // 3. Targeted cancel ignores an outdated goal ID when another goal owns the chat
+        let goalB = GoalDetail(
+            id: "goal-b",
+            chatId: "chat-edge",
+            objective: "Goal B",
+            status: .active,
+            maxCostUsd: 5.0,
+            maxSteps: 200,
+            maxDurationSeconds: 3600,
+            startedAt: now,
+            createdAt: now,
+            updatedAt: now
+        )
+        vm.applyGoalUpdated(
+            RealtimeGoalUpdatedSignal(chatId: "chat-edge", goalId: "goal-b", status: "active", goal: goalB, nonce: UUID())
+        )
+        await vm.cancelGoal(id: "goal-a")
+        #expect(cancelledGoalIds.withLock { $0 }.isEmpty)
+        #expect(vm.activeGoal?.id == "goal-b")
+
+        // 4. Explicit goal retry while another goal is active reports error and does not send an ordinary message
+        let sentCountBefore = sentRequests.withLock { $0.count }
+        await vm.sendPrompt("Retry objective", startAsGoal: true)
+        #expect(sentRequests.withLock { $0.count } == sentCountBefore)
+        #expect(vm.inlineError != nil)
+
+        // 5. Duration formatter respects app locale (en vs ru)
+        let enDuration = GoalProgressBannerView.formatDuration(5400, locale: Locale(identifier: "en"))
+        let ruDuration = GoalProgressBannerView.formatDuration(5400, locale: Locale(identifier: "ru"))
+        #expect(enDuration != ruDuration)
     }
 
     // MARK: - App Test Helpers

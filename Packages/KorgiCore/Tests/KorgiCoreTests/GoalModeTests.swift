@@ -227,6 +227,32 @@ struct GoalModeTests {
         } else {
             Issue.record("Expected goalUpdated event with decoded GoalDetail")
         }
+
+        // Partial/undecodable nested goal payload still prefers canonical goalId and strips goal: prefix
+        let partialNested = SSEFrame(
+            event: "goal.updated",
+            data: #"{"goal":{"id":"goal:g-fallback","goalId":"g-fallback","chatId":"c-2","status":"paused"}}"#
+        )
+        if case .goalUpdated(let chatId, let goalId, let status, let goal) = RealtimeEvent.decode(from: partialNested) {
+            #expect(chatId == "c-2")
+            #expect(goalId == "g-fallback")
+            #expect(status == "paused")
+            #expect(goal == nil)
+        } else {
+            Issue.record("Expected goalUpdated fallback event")
+        }
+
+        let prefixedOnly = SSEFrame(
+            event: "goal.updated",
+            data: #"{"goal":{"id":"goal:g-only","chatId":"c-3","status":"active"}}"#
+        )
+        if case .goalUpdated(let chatId, let goalId, let status, _) = RealtimeEvent.decode(from: prefixedOnly) {
+            #expect(chatId == "c-3")
+            #expect(goalId == "g-only")
+            #expect(status == "active")
+        } else {
+            Issue.record("Expected goalUpdated prefixed-id strip fallback")
+        }
     }
 
     @Test("ChatDetail and OfflineCacheStore preserve activeGoal and activeGoalStatus")

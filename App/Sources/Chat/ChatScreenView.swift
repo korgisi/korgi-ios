@@ -107,8 +107,8 @@ struct ChatScreenView: View {
                             onResume: { extendBudget in
                                 Task { await viewModel.resumeActiveGoal(extendBudget: extendBudget) }
                             },
-                            onCancel: {
-                                Task { await viewModel.cancelActiveGoal() }
+                            onCancel: { goalId in
+                                Task { await viewModel.cancelGoal(id: goalId) }
                             },
                             onDismissTerminal: {
                                 viewModel.dismissTerminalGoalBanner()

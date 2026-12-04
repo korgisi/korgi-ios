@@ -996,22 +996,24 @@ final class AppSessionController {
     }
 
     func effectiveGoalStatus(for chat: ChatListItem) -> String? {
-        if let liveStatus = liveGoalStatusByChatId[chat.id]?.status,
-           !liveStatus.isEmpty,
-           GoalStatus(rawValue: liveStatus).isNonTerminal
+        if let liveRaw = liveGoalStatusByChatId[chat.id]?.status?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !liveRaw.isEmpty
         {
-            return liveStatus
+            let liveStatus = GoalStatus(rawValue: liveRaw)
+            if liveStatus.isNonTerminal {
+                return liveStatus.rawValue
+            }
         }
-        if let serverStatus = chat.activeGoalStatus,
-           !serverStatus.isEmpty,
-           GoalStatus(rawValue: serverStatus).isNonTerminal
+        if let serverStatus = chat.activeGoalStatusEnum,
+           serverStatus.isNonTerminal
         {
-            return serverStatus
+            return serverStatus.rawValue
         }
         return nil
     }
 
     func updateLocalChatGoalStatus(chatId: String, goal: GoalDetail?) {
+        chatListReloadSequence += 1
         let sidebarStatus: String? = if let goal, goal.status.isNonTerminal {
             goal.status.rawValue
         } else {
