@@ -29,6 +29,16 @@ struct ChatComposerView: View {
         !trimmedText.isEmpty || !viewModel.pendingAttachments.isEmpty
     }
 
+    private var composerPlaceholder: String {
+        if viewModel.isStreaming {
+            return NSLocalizedString("chat.composer.placeholder_streaming", comment: "")
+        }
+        if viewModel.waitingInputRunId != nil {
+            return NSLocalizedString("chat.composer.placeholder_waiting_input", comment: "")
+        }
+        return NSLocalizedString("chat.composer.placeholder", comment: "")
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             if !viewModel.queuedMessages.isEmpty {
@@ -47,11 +57,7 @@ struct ChatComposerView: View {
                 TextField(
                     "",
                     text: $viewModel.composerText,
-                    prompt: Text(
-                        viewModel.isStreaming
-                            ? NSLocalizedString("chat.composer.placeholder_streaming", comment: "")
-                            : NSLocalizedString("chat.composer.placeholder", comment: "")
-                    )
+                    prompt: Text(composerPlaceholder)
                     .foregroundStyle(KorgiTheme.textMuted),
                     axis: .vertical
                 )

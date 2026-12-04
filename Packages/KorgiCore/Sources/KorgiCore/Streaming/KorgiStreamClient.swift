@@ -114,6 +114,24 @@ public final class KorgiStreamClient: Sendable {
         return try await openStream(endpoint: endpoint, bodyData: nil)
     }
 
+    public func answerRunRequest(
+        runId: String,
+        request body: RunAnswerRequest
+    ) async throws(KorgiAPIError) -> RunStreamConnection {
+        let encodedBody: Data
+        do {
+            encodedBody = try KorgiCoding.makeEncoder().encode(body)
+        } catch {
+            throw .encoding(String(describing: error))
+        }
+        let endpoint = APIEndpoint(
+            method: .post,
+            path: "/api/v1/runs/\(escapePath(runId))/answers",
+            acceptHeader: "text/event-stream"
+        )
+        return try await openStream(endpoint: endpoint, bodyData: encodedBody)
+    }
+
     /// Connects to the user-level realtime event stream (`GET /api/v1/events`).
     public func streamEvents() async throws(KorgiAPIError) -> AsyncThrowingStream<RealtimeEvent, any Error> {
         let endpoint = APIEndpoint(

@@ -1,0 +1,433 @@
+import Foundation
+
+/// One selectable choice inside a `question` tool prompt.
+public struct QuestionOption: Equatable, Hashable, Sendable, Identifiable {
+    public var id: String { label }
+    public let label: String
+    public let description: String?
+
+    public init(label: String, description: String? = nil) {
+        self.label = label
+        self.description = description
+    }
+}
+
+/// One individual question inside a `data-question` / `PendingRunRequest` payload.
+public struct QuestionPrompt: Equatable, Hashable, Sendable, Identifiable {
+    public var id: Int { index }
+    public let index: Int
+    public let question: String
+    public let header: String?
+    public let options: [QuestionOption]
+    public let multiple: Bool
+
+    public var hasOptionDescriptions: Bool {
+        options.contains { option in
+            if let description = option.description?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                return !description.isEmpty
+            }
+            return false
+        }
+    }
+
+    public init(
+        index: Int,
+        question: String,
+        header: String? = nil,
+        options: [QuestionOption] = [],
+        multiple: Bool = false
+    ) {
+        self.index = index
+        self.question = question
+        self.header = header
+        self.options = options
+        self.multiple = multiple
+    }
+}
+
+/// Structured view of a `question` `PendingRunRequest.payload`.
+public struct QuestionRequestPayload: Equatable, Hashable, Sendable {
+    public let questions: [QuestionPrompt]
+
+    public var isMultiQuestion: Bool {
+        questions.count > 1
+    }
+
+    public init(questions: [QuestionPrompt]) {
+        self.questions = questions
+    }
+
+    public static func parse(from payload: [String: JSONValue]) -> QuestionRequestPayload {
+        if let rawQuestions = payload["questions"]?.arrayValue, !rawQuestions.isEmpty {
+            var parsed: [QuestionPrompt] = []
+            parsed.reserveCapacity(rawQuestions.count)
+            for (index, item) in rawQuestions.enumerated() {
+                if let object = item.objectValue {
+                    parsed.append(parseSingleQuestion(from: object, index: index))
+                } else if let text = item.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                    parsed.append(QuestionPrompt(index: index, question: text))
+                }
+            }
+            if !parsed.isEmpty {
+                return QuestionRequestPayload(questions: parsed)
+            }
+        }
+
+        let singleText = nonEmptyString(payload["question"])
+            ?? nonEmptyString(payload["prompt"])
+            ?? nonEmptyString(payload["title"])
+            ?? ""
+        let header = nonEmptyString(payload["header"])
+        let options = parseOptions(from: payload["options"])
+        let multiple = payload["multiple"]?.boolValue ?? false
+
+        return QuestionRequestPayload(
+            questions: [
+                QuestionPrompt(
+                    index: 0,
+                    question: singleText,
+                    header: header,
+                    options: options,
+                    multiple: multiple
+                )
+            ]
+        )
+    }
+
+    private static func parseSingleQuestion(from dict: [String: JSONValue], index: Int) -> QuestionPrompt {
+        let text = nonEmptyString(dict["question"])
+            ?? nonEmptyString(dict["prompt"])
+            ?? nonEmptyString(dict["title"])
+            ?? ""
+        let header = nonEmptyString(dict["header"])
+        let options = parseOptions(from: dict["options"])
+        let multiple = dict["multiple"]?.boolValue ?? false
+
+        return QuestionPrompt(
+            index: index,
+            question: text,
+            header: header,
+            options: options,
+            multiple: multiple
+        )
+    }
+
+    private static func parseOptions(from raw: JSONValue?) -> [QuestionOption] {
+        guard let array = raw?.arrayValue else { return [] }
+        var options: [QuestionOption] = []
+        var seenLabels: Set<String> = []
+        for item in array {
+            if let dict = item.objectValue,
+               let label = nonEmptyString(dict["label"]) ?? nonEmptyString(dict["value"])
+            {
+                guard seenLabels.insert(label).inserted else { continue }
+                let description = nonEmptyString(dict["description"])
+                options.append(QuestionOption(label: label, description: description))
+            } else if let label = nonEmptyString(item) {
+                guard seenLabels.insert(label).inserted else { continue }
+                options.append(QuestionOption(label: label))
+            }
+        }
+        return options
+    }
+
+    private static func nonEmptyString(_ value: JSONValue?) -> String? {
+        guard let raw = value?.stringValue else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+/// User-entered selections and free-text answer for a single `QuestionPrompt`.
+public struct QuestionPromptAnswer: Equatable, Hashable, Sendable {
+    public var selectedOptions: [String]
+    public var customText: String
+
+    public init(selectedOptions: [String] = [], customText: String = "") {
+        self.selectedOptions = selectedOptions
+        self.customText = customText
+    }
+
+    /// Final non-empty values for this question, respecting single-select vs multi-select rules.
+    public func resolvedValues(multiple: Bool) -> [String] {
+        let trimmedCustom = customText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if multiple {
+            var values = selectedOptions.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !trimmedCustom.isEmpty, !values.contains(trimmedCustom) {
+                values.append(trimmedCustom)
+            }
+            return values
+        } else {
+            if !trimmedCustom.isEmpty {
+                return [trimmedCustom]
+            }
+            if let first = selectedOptions.first?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !first.isEmpty
+            {
+                return [first]
+            }
+            return []
+        }
+    }
+
+    public func isAnswered(multiple: Bool) -> Bool {
+        !resolvedValues(multiple: multiple).isEmpty
+    }
+}
+
+/// Mutable draft collecting answers for every question in a `QuestionRequestPayload`.
+public struct QuestionAnswerDraft: Equatable, Hashable, Sendable {
+    public let payload: QuestionRequestPayload
+    public var answers: [QuestionPromptAnswer]
+
+    public init(payload: QuestionRequestPayload) {
+        self.payload = payload
+        self.answers = Array(repeating: QuestionPromptAnswer(), count: max(1, payload.questions.count))
+    }
+
+    public var answeredQuestionCount: Int {
+        payload.questions.enumerated().filter { index, question in
+            answers.indices.contains(index) && answers[index].isAnswered(multiple: question.multiple)
+        }.count
+    }
+
+    public var isComplete: Bool {
+        guard !payload.questions.isEmpty else { return false }
+        return answeredQuestionCount == payload.questions.count
+    }
+
+    public mutating func toggleOption(_ label: String, forQuestionAt index: Int) {
+        guard payload.questions.indices.contains(index), answers.indices.contains(index) else { return }
+        let multiple = payload.questions[index].multiple
+        if multiple {
+            if let existing = answers[index].selectedOptions.firstIndex(of: label) {
+                answers[index].selectedOptions.remove(at: existing)
+            } else {
+                answers[index].selectedOptions.append(label)
+            }
+        } else {
+            if answers[index].selectedOptions == [label] {
+                answers[index].selectedOptions = []
+            } else {
+                answers[index].selectedOptions = [label]
+                // Single-select cannot carry both a chip and custom text simultaneously.
+                answers[index].customText = ""
+            }
+        }
+    }
+
+    public mutating func setCustomText(_ text: String, forQuestionAt index: Int) {
+        guard payload.questions.indices.contains(index), answers.indices.contains(index) else { return }
+        answers[index].customText = text
+        if !payload.questions[index].multiple,
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            answers[index].selectedOptions = []
+        }
+    }
+
+    public func isOptionSelected(_ label: String, forQuestionAt index: Int) -> Bool {
+        guard answers.indices.contains(index) else { return false }
+        return answers[index].selectedOptions.contains(label)
+    }
+
+    /// Matrix of answers per question (`[[String]]`) accepted by `POST /api/v1/runs/{id}/answers`.
+    public func resolvedAnswerMatrix() -> [[String]] {
+        payload.questions.enumerated().map { index, question in
+            guard answers.indices.contains(index) else { return [] }
+            return answers[index].resolvedValues(multiple: question.multiple)
+        }
+    }
+
+    /// Encodes the draft as `JSONValue` matching `RunAnswerRequest.answer`.
+    public func buildAnswerJSON() -> JSONValue? {
+        guard isComplete else { return nil }
+        let matrix = resolvedAnswerMatrix()
+        return .array(
+            matrix.map { selections in
+                .array(selections.map { .string($0) })
+            }
+        )
+    }
+
+    /// Human-readable summary lines for displaying the submitted answer on the card.
+    public func summaryEntries() -> [(question: String, answer: String)] {
+        let matrix = resolvedAnswerMatrix()
+        return payload.questions.enumerated().compactMap { index, prompt in
+            guard matrix.indices.contains(index) else { return nil }
+            let joined = matrix[index].joined(separator: ", ")
+            guard !joined.isEmpty else { return nil }
+            let label = prompt.header ?? prompt.question
+            return (question: label, answer: joined)
+        }
+    }
+}
+
+/// Decision submitted for a `permission` `PendingRunRequest`.
+public enum PermissionDecision: String, Equatable, Hashable, Sendable, Codable {
+    case allow
+    case deny
+
+    public var answerJSON: JSONValue {
+        .object([
+            "decision": .string(rawValue),
+            "approved": .bool(self == .allow),
+        ])
+    }
+}
+
+/// Structured view of a `permission` `PendingRunRequest`.
+public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
+    public let toolName: String
+    public let toolCallId: String?
+    public let reason: String?
+    public let arguments: JSONValue?
+
+    public var isInterruptedMCPToolCall: Bool {
+        reason == "interrupted_mcp_tool_call"
+    }
+
+    public var hasArguments: Bool {
+        guard let arguments else { return false }
+        switch arguments {
+        case .null:
+            return false
+        case .object(let dict):
+            return !dict.isEmpty
+        case .array(let array):
+            return !array.isEmpty
+        case .string(let text):
+            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .bool, .integer, .number:
+            return true
+        }
+    }
+
+    public var formattedArgumentsJSON: String? {
+        guard let arguments, hasArguments else { return nil }
+        if case .string(let raw) = arguments {
+            return raw
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(arguments),
+              let formatted = String(data: data, encoding: .utf8)
+        else {
+            return nil
+        }
+        return formatted
+    }
+
+    public init(
+        toolName: String,
+        toolCallId: String? = nil,
+        reason: String? = nil,
+        arguments: JSONValue? = nil
+    ) {
+        self.toolName = toolName
+        self.toolCallId = toolCallId
+        self.reason = reason
+        self.arguments = arguments
+    }
+
+    private static let metadataKeys: Set<String> = [
+        "id",
+        "requestId",
+        "runId",
+        "toolCallId",
+        "toolName",
+        "reason",
+    ]
+
+    public static func parse(from request: PendingRunRequest) -> PermissionRequestPayload {
+        let toolName = nonEmpty(request.toolName)
+            ?? nonEmpty(request.payload["toolName"]?.stringValue)
+            ?? "tool"
+        let toolCallId = nonEmpty(request.toolCallId)
+            ?? nonEmpty(request.payload["toolCallId"]?.stringValue)
+        let reason = nonEmpty(request.payload["reason"]?.stringValue)
+
+        let explicitArgs = request.payload["args"]
+            ?? request.payload["arguments"]
+            ?? request.payload["input"]
+
+        let arguments: JSONValue?
+        if let explicitArgs, explicitArgs != .null {
+            arguments = explicitArgs
+        } else {
+            let remaining = request.payload.filter { !metadataKeys.contains($0.key) }
+            arguments = remaining.isEmpty ? nil : .object(remaining)
+        }
+
+        return PermissionRequestPayload(
+            toolName: toolName,
+            toolCallId: toolCallId,
+            reason: reason,
+            arguments: arguments
+        )
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty
+        else {
+            return nil
+        }
+        return trimmed
+    }
+}
+
+public extension PendingRunRequest {
+    /// Builds a live `PendingRunRequest` from a `data-question` or `data-permission` SSE event
+    /// so inline cards appear immediately before the post-stream `GET /chats/{id}` refresh.
+    static func fromStreamDataEvent(
+        _ event: StreamingDataEvent,
+        fallbackRunId: String? = nil,
+        createdAt: Date = Date()
+    ) -> PendingRunRequest? {
+        let kind: RunRequestKind
+        switch event.type {
+        case "data-question":
+            kind = .question
+        case "data-permission":
+            kind = .permission
+        default:
+            return nil
+        }
+
+        let payloadDict = event.data.objectValue ?? [:]
+        let requestId = payloadDict["requestId"]?.stringValue
+            ?? payloadDict["id"]?.stringValue
+            ?? event.id
+        guard !requestId.isEmpty else { return nil }
+
+        let runId = payloadDict["runId"]?.stringValue ?? fallbackRunId ?? ""
+        let toolCallId = payloadDict["toolCallId"]?.stringValue
+        let toolName = payloadDict["toolName"]?.stringValue
+
+        return PendingRunRequest(
+            id: requestId,
+            runId: runId,
+            kind: kind,
+            status: .pending,
+            toolCallId: toolCallId,
+            toolName: toolName,
+            payload: payloadDict,
+            createdAt: createdAt
+        )
+    }
+
+    func withStatus(_ newStatus: RunRequestStatus) -> PendingRunRequest {
+        PendingRunRequest(
+            id: id,
+            runId: runId,
+            kind: kind,
+            status: newStatus,
+            toolCallId: toolCallId,
+            toolName: toolName,
+            payload: payload,
+            createdAt: createdAt
+        )
+    }
+}

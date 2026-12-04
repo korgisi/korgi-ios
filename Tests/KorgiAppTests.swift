@@ -1,6 +1,7 @@
 import Foundation
 import KorgiCore
 import KorgiPersistence
+import os
 import SwiftUI
 import Testing
 @testable import Korgi
@@ -43,6 +44,14 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "settings.row.goal_limits", value: nil, table: nil) == "Лимиты целей и запусков")
         #expect(enBundle.localizedString(forKey: "settings.row.change_password", value: nil, table: nil) == "Change Password")
         #expect(ruBundle.localizedString(forKey: "settings.row.change_password", value: nil, table: nil) == "Сменить пароль")
+        #expect(enBundle.localizedString(forKey: "chat.hitl.submit_answer", value: nil, table: nil) == "Submit Answer")
+        #expect(ruBundle.localizedString(forKey: "chat.hitl.submit_answer", value: nil, table: nil) == "Отправить ответ")
+        #expect(enBundle.localizedString(forKey: "chat.hitl.permission.allow", value: nil, table: nil) == "Allow")
+        #expect(ruBundle.localizedString(forKey: "chat.hitl.permission.allow", value: nil, table: nil) == "Разрешить")
+        #expect(enBundle.localizedString(forKey: "chat.hitl.permission.deny", value: nil, table: nil) == "Deny")
+        #expect(ruBundle.localizedString(forKey: "chat.hitl.permission.deny", value: nil, table: nil) == "Отклонить")
+        #expect(enBundle.localizedString(forKey: "chat.composer.placeholder_waiting_input", value: nil, table: nil) == "Reply in chat instead…")
+        #expect(ruBundle.localizedString(forKey: "chat.composer.placeholder_waiting_input", value: nil, table: nil) == "Ответить сообщением в чат…")
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
@@ -175,4 +184,666 @@ struct KorgiAppTests {
         #expect(scrolledUpMetrics.isNearBottom == false)
         #expect(scrolledUpMetrics.needsBottomSnap == true)
     }
+
+    // MARK: - Human-in-the-Loop ChatViewModel Tests
+
+    @Test("Multi-question card submits structured matrix answer, renders answered state, resumes streaming, and clears waiting badge")
+    @MainActor
+    func multiQuestionAnswerAndResume() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_371_000)
+        let pendingRequest = PendingRunRequest(
+            id: "req-multi-1",
+            runId: "run-hitl-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q1",
+            toolName: "question",
+            payload: [
+                "questions": .array([
+                    .object([
+                        "header": "Database",
+                        "question": "Which database?",
+                        "options": .array([.object(["label": "PostgreSQL"]), .object(["label": "SQLite"])]),
+                        "multiple": false,
+                    ]),
+                    .object([
+                        "header": "Add-ons",
+                        "question": "Which add-ons?",
+                        "options": .array([.object(["label": "Auth"]), .object(["label": "Metrics"])]),
+                        "multiple": true,
+                    ]),
+                ]),
+            ],
+            createdAt: now
+        )
+
+        let submittedBodyLock = OSAllocatedUnfairLock<RunAnswerRequest?>(initialState: nil)
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/runs/run-hitl-1/answers" {
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    RunAnswerRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                submittedBodyLock.withLock { $0 = decoded }
+                let sse = """
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"Configured PostgreSQL with Auth and Metrics."}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"data-run-status","data":{"runId":"run-hitl-1","status":"completed","stopReason":"end_turn"}}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-hitl-1"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-1" {
+                let completedDetail = ChatDetail(
+                    id: "chat-1",
+                    title: "Backend Setup",
+                    modelId: "anthropic/claude-sonnet-4",
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(5),
+                    messages: [
+                        ChatMessage(
+                            id: "m-asst-1",
+                            role: .assistant,
+                            parts: [.text(.init(text: "Configured PostgreSQL with Auth and Metrics."))],
+                            runId: "run-hitl-1",
+                            createdAt: now.addingTimeInterval(5)
+                        ),
+                    ],
+                    pendingRequests: []
+                )
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(completedDetail)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        controller.cachedChatList = ChatList(
+            today: [
+                ChatListItem(
+                    id: "chat-1",
+                    title: "Backend Setup",
+                    modelId: "anthropic/claude-sonnet-4",
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now,
+                    unreadNotificationCount: 0,
+                    waitingRunId: "run-hitl-1"
+                ),
+            ]
+        )
+
+        let initialDetail = ChatDetail(
+            id: "chat-1",
+            title: "Backend Setup",
+            modelId: "anthropic/claude-sonnet-4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: [],
+            pendingRequests: [pendingRequest]
+        )
+        let viewModel = ChatViewModel(controller: controller, initialDetail: initialDetail)
+
+        #expect(viewModel.waitingInputRunId == "run-hitl-1")
+        #expect(controller.isChatWaitingInput(controller.cachedChatList.today[0]))
+
+        var draft = viewModel.questionDraft(for: pendingRequest)
+        draft.toggleOption("PostgreSQL", forQuestionAt: 0)
+        draft.toggleOption("Auth", forQuestionAt: 1)
+        draft.toggleOption("Metrics", forQuestionAt: 1)
+        viewModel.updateQuestionDraft(draft, for: pendingRequest.id)
+
+        await viewModel.submitQuestionAnswer(for: pendingRequest)
+        #expect(viewModel.submissionState(for: pendingRequest.id).answeredRecord?.entries.count == 2)
+        #expect(!controller.isChatWaitingInput(controller.cachedChatList.today[0]))
+
+        await viewModel.waitForActiveStream()
+
+        let submitted = try #require(submittedBodyLock.withLock { $0 })
+        #expect(submitted.requestId == "req-multi-1")
+        #expect(
+            submitted.answer == .array([
+                .array([.string("PostgreSQL")]),
+                .array([.string("Auth"), .string("Metrics")]),
+            ])
+        )
+        #expect(viewModel.pendingRequests.isEmpty)
+        #expect(viewModel.displayPendingRequests.isEmpty)
+        #expect(viewModel.storedMessages.last?.parts.first == .text(.init(text: "Configured PostgreSQL with Auth and Metrics.")))
+    }
+
+    @Test("Two pending requests keep first card in answered state until second is answered, then attach to /stream if POST returns empty [DONE]")
+    @MainActor
+    func twoPendingRequestsAndStreamAttachFallback() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let reqA = PendingRunRequest(
+            id: "req-a",
+            runId: "run-two",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-a",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "First?"])])],
+            createdAt: now
+        )
+        let reqB = PendingRunRequest(
+            id: "req-b",
+            runId: "run-two",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-b",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Second?"])])],
+            createdAt: now.addingTimeInterval(1)
+        )
+
+        let attachCalled = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/runs/run-two/answers" {
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    RunAnswerRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                if decoded.requestId == "req-a" {
+                    return (
+                        HTTPURLResponse(
+                            url: request.url!,
+                            statusCode: 200,
+                            httpVersion: nil,
+                            headerFields: ["Content-Type": "text/event-stream", "x-active-run-id": "run-two"]
+                        )!,
+                        Data("data: [DONE]\n\n".utf8)
+                    )
+                }
+                // Simulate server accepting final answer with empty [DONE] so client attaches via GET /chats/{id}/stream
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-two"]
+                    )!,
+                    Data("data: [DONE]\n\n".utf8)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-two/stream" {
+                attachCalled.withLock { $0 = true }
+                let sse = """
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"Both answers received."}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"data-run-status","data":{"runId":"run-two","status":"completed"}}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-two"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-two" {
+                let completedDetail = ChatDetail(
+                    id: "chat-two",
+                    title: "Two Questions",
+                    modelId: nil,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(5),
+                    messages: [
+                        ChatMessage(
+                            id: "m-2",
+                            role: .assistant,
+                            parts: [.text(.init(text: "Both answers received."))],
+                            runId: "run-two",
+                            createdAt: now.addingTimeInterval(5)
+                        ),
+                    ],
+                    pendingRequests: []
+                )
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(completedDetail)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let initialDetail = ChatDetail(
+            id: "chat-two",
+            title: "Two Questions",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: [],
+            pendingRequests: [reqA, reqB]
+        )
+        let viewModel = ChatViewModel(controller: controller, initialDetail: initialDetail)
+
+        var draftA = viewModel.questionDraft(for: reqA)
+        draftA.setCustomText("One", forQuestionAt: 0)
+        viewModel.updateQuestionDraft(draftA, for: reqA.id)
+
+        await viewModel.submitQuestionAnswer(for: reqA)
+        #expect(!viewModel.isStreaming)
+        #expect(viewModel.submissionState(for: "req-a").answeredRecord?.entries.first?.answer == "One")
+        #expect(viewModel.displayPendingRequests.map(\.id) == ["req-a", "req-b"])
+        #expect(viewModel.waitingInputRunId == "run-two")
+
+        var draftB = viewModel.questionDraft(for: reqB)
+        draftB.setCustomText("Two", forQuestionAt: 0)
+        viewModel.updateQuestionDraft(draftB, for: reqB.id)
+
+        await viewModel.submitQuestionAnswer(for: reqB)
+        await viewModel.waitForActiveStream()
+
+        #expect(attachCalled.withLock { $0 } == true)
+        #expect(viewModel.pendingRequests.isEmpty)
+        #expect(viewModel.storedMessages.last?.parts.first == .text(.init(text: "Both answers received.")))
+    }
+
+    @Test("Permission card submits Allow/Deny decision and normal chat message answers waiting questions")
+    @MainActor
+    func permissionDecisionAndReplyInChat() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_373_000)
+        let permReq = PendingRunRequest(
+            id: "req-perm",
+            runId: "run-perm",
+            kind: .permission,
+            status: .pending,
+            toolCallId: "tc-mcp-1",
+            toolName: "mcp__github__create_issue",
+            payload: [
+                "toolName": "mcp__github__create_issue",
+                "reason": "interrupted_mcp_tool_call",
+                "args": .object(["title": "Bug"]),
+            ],
+            createdAt: now
+        )
+        let qReq = PendingRunRequest(
+            id: "req-q-chat",
+            runId: "run-q-chat",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Which language?"])])],
+            createdAt: now
+        )
+
+        let capturedPermissionAnswer = OSAllocatedUnfairLock<RunAnswerRequest?>(initialState: nil)
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/runs/run-perm/answers" {
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    RunAnswerRequest.self,
+                    from: Self.readRequestBody(request)
+                )
+                capturedPermissionAnswer.withLock { $0 = decoded }
+                let sse = """
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"Issue created."}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"data-run-status","data":{"runId":"run-perm","status":"completed"}}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-perm"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "POST", path == "/api/v1/chats/chat-q/messages" {
+                let sse = """
+                data: {"type":"text-start","id":"t2"}
+
+                data: {"type":"text-delta","id":"t2","delta":"Switching to Rust instead."}
+
+                data: {"type":"text-end","id":"t2"}
+
+                data: {"type":"data-run-status","data":{"runId":"run-q-chat","status":"completed"}}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-q-chat"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-perm" {
+                let detail = ChatDetail(
+                    id: "chat-perm",
+                    title: "MCP Resume",
+                    modelId: nil,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(2),
+                    messages: [
+                        ChatMessage(id: "m-p", role: .assistant, parts: [.text(.init(text: "Issue created."))], runId: "run-perm", createdAt: now.addingTimeInterval(2)),
+                    ],
+                    pendingRequests: []
+                )
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(detail)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-q" {
+                let detail = ChatDetail(
+                    id: "chat-q",
+                    title: "CLI",
+                    modelId: nil,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(2),
+                    messages: [
+                        ChatMessage(id: "m-q", role: .assistant, parts: [.text(.init(text: "Switching to Rust instead."))], runId: "run-q-chat", createdAt: now.addingTimeInterval(2)),
+                    ],
+                    pendingRequests: []
+                )
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(detail)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        // 1. Permission Allow decision
+        let permVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-perm",
+                title: "MCP Resume",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [permReq]
+            )
+        )
+        await permVM.submitPermissionDecision(.allow, for: permReq)
+        #expect(permVM.submissionState(for: "req-perm").answeredRecord?.permissionDecision == .allow)
+        await permVM.waitForActiveStream()
+
+        let captured = try #require(capturedPermissionAnswer.withLock { $0 })
+        #expect(captured.requestId == "req-perm")
+        #expect(captured.answer == .object(["decision": "allow", "approved": true]))
+        #expect(permVM.storedMessages.last?.parts.first == .text(.init(text: "Issue created.")))
+
+        // 2. Normal chat reply while waiting_input answers pending question and resumes
+        let qVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-q",
+                title: "CLI",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [qReq]
+            )
+        )
+        qVM.composerText = "Actually use Rust"
+        #expect(qVM.canSendCurrentMessage)
+        await qVM.sendCurrentMessage()
+        #expect(qVM.submissionState(for: "req-q-chat").answeredRecord?.repliedInChatText == "Actually use Rust")
+        await qVM.waitForActiveStream()
+        #expect(qVM.pendingRequests.isEmpty)
+        #expect(qVM.storedMessages.last?.parts.first == .text(.init(text: "Switching to Rust instead.")))
+    }
+
+    @Test("Rehydrates unanswered pending cards after relaunch and highlights deep-linked requestId")
+    @MainActor
+    func rehydrationAndDeepLinkScrollTarget() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_374_000)
+        let pending = PendingRunRequest(
+            id: "req-push-42",
+            runId: "run-push-42",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-42",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Approve deployment?"])])],
+            createdAt: now
+        )
+        let serverDetail = ChatDetail(
+            id: "chat-push",
+            title: "Deploy",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: [],
+            pendingRequests: [pending]
+        )
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-push" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(serverDetail)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-push/stream" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!,
+                    Data("data: [DONE]\n\n".utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let payload = try #require(
+            PushNotificationPayload.parse(userInfo: [
+                "kind": "input_needed",
+                "chatId": "chat-push",
+                "runId": "run-push-42",
+                "requestId": "req-push-42",
+            ])
+        )
+        #expect(payload.routeTarget == .chatPendingRequest(chatId: "chat-push", runId: "run-push-42", requestId: "req-push-42"))
+
+        let vm = ChatViewModel(
+            controller: controller,
+            chatId: "chat-push",
+            initialScrollTarget: .pendingRequest(requestId: "req-push-42")
+        )
+        vm.applyScrollTarget(.pendingRequest(requestId: "req-push-42"))
+        await vm.openChat()
+
+        #expect(vm.displayPendingRequests.map(\.id) == ["req-push-42"])
+        #expect(vm.highlightedRequestId == "req-push-42")
+        #expect(vm.pendingScrollTarget == .pendingRequest(requestId: "req-push-42"))
+    }
+
+    // MARK: - App Test Helpers
+
+    @MainActor
+    private static func makeMockController(urlSession: URLSession) throws -> (AppSessionController, () -> Void) {
+        let suiteName = "si.korgi.apptests.hitl.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
+        let sessionStore = UserDefaultsServerSessionStore(userDefaults: defaults)
+        try sessionStore.save(ActiveServerSession(serverURL: serverURL))
+        let credentialStore = CredentialStore(keychain: InMemoryKeychainStore())
+        try credentialStore.saveSessionToken("tok-app-test", for: serverURL)
+        let prefsStore = UserDefaultsAppPreferencesStore(
+            userDefaults: defaults,
+            fallbackLanguageProvider: { .english }
+        )
+
+        let controller = AppSessionController(
+            sessionStore: sessionStore,
+            preferencesStore: prefsStore,
+            credentialStore: credentialStore,
+            offlineCache: OfflineCacheStore(backend: InMemoryOfflineCacheBackend()),
+            urlSession: urlSession,
+            streamURLSession: urlSession
+        )
+        return (controller, { defaults.removePersistentDomain(forName: suiteName) })
+    }
+
+    private static func emptyOKResponse(for request: URLRequest) -> (HTTPURLResponse, Data) {
+        let path = request.url?.path ?? ""
+        if path == "/api/v1/chats" {
+            return (
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                Data(#"{"pinned":[],"today":[],"thisWeek":[],"thisMonth":[],"older":[]}"#.utf8)
+            )
+        }
+        if path == "/api/v1/bots" || path == "/api/v1/notifications" {
+            return (
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                Data("[]".utf8)
+            )
+        }
+        if path == "/api/v1/models" {
+            return (
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                Data(#"{"defaultModel":null,"models":[]}"#.utf8)
+            )
+        }
+        return (
+            HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+            Data(#"{"ok":true}"#.utf8)
+        )
+    }
+
+    private static func readRequestBody(_ request: URLRequest) -> Data {
+        if let body = request.httpBody {
+            return body
+        }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count > 0 {
+                data.append(buffer, count: count)
+            } else {
+                break
+            }
+        }
+        return data
+    }
+}
+
+private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
+    typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
+
+    private static let sessionHeaderKey = "X-Korgi-AppMock-Session-ID"
+    private static let handlersLock = OSAllocatedUnfairLock<[String: Handler]>(initialState: [:])
+
+    static func makeSession(handler: @escaping Handler) -> URLSession {
+        let id = UUID().uuidString
+        handlersLock.withLock { $0[id] = handler }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AppMockURLProtocol.self]
+        config.httpAdditionalHeaders = [sessionHeaderKey: id]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let handler: Handler? = if let id = request.value(forHTTPHeaderField: Self.sessionHeaderKey) {
+            Self.handlersLock.withLock { $0[id] }
+        } else {
+            nil
+        }
+        guard let handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }

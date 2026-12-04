@@ -567,10 +567,16 @@ struct SidebarView: View {
             Spacer(minLength: 4)
 
             if controller.isChatWaitingInput(chat) {
-                Image(systemName: "hand.raised.fill")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .accessibilityLabel(NSLocalizedString("sidebar.badge.waiting_input", comment: ""))
+                HStack(spacing: 4) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(Color.orange.opacity(0.14), in: Capsule())
+                .accessibilityLabel(NSLocalizedString("sidebar.badge.waiting_input", comment: ""))
+                .accessibilityIdentifier("sidebar.chat.\(chat.id).waiting_badge")
             } else if controller.isChatRunning(chat.id) {
                 ProgressView()
                     .controlSize(.mini)
