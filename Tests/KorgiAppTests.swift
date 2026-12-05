@@ -86,6 +86,10 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "chat.status.processing", value: nil, table: nil) == "Обработка…")
         #expect(enBundle.localizedString(forKey: "chat.status.fetching_skills", value: nil, table: nil) == "Fetching skills…")
         #expect(ruBundle.localizedString(forKey: "chat.status.fetching_skills", value: nil, table: nil) == "Загрузка навыков…")
+        #expect(enBundle.localizedString(forKey: "chat.activity.title", value: nil, table: nil) == "Activity")
+        #expect(ruBundle.localizedString(forKey: "chat.activity.title", value: nil, table: nil) == "Ход работы")
+        #expect(enBundle.localizedString(forKey: "chat.activity.section.bot_calls", value: nil, table: nil) == "Bot Consultations")
+        #expect(ruBundle.localizedString(forKey: "chat.activity.section.bot_calls", value: nil, table: nil) == "Консультации ботов")
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
@@ -2294,6 +2298,18 @@ struct KorgiAppTests {
             turn: state
         )
         #expect(whileStreamingText == nil)
+
+        // Activity summary link provides concise label for opening the details sheet
+        let finishedPresentation = AssistantTurnPresentation.from(streamingTurn: state)
+        #expect(finishedPresentation.hasActivityDetails)
+        #expect(
+            TurnActivitySummaryFormatter.label(for: finishedPresentation, thoughtDurationSeconds: 7)
+                == "Thought for 7 s · 2 steps"
+        )
+        #expect(
+            TurnActivitySummaryFormatter.label(for: AssistantTurnPresentation(reasoningBlocks: ["Plan"]))
+                == "Thought"
+        )
     }
 
     // MARK: - App Test Helpers

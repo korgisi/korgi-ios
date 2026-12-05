@@ -7,6 +7,7 @@ private enum BookmarkAttachmentSheet: Identifiable {
     case exportFile(url: URL)
     case share(url: URL)
     case sources(id: UUID, items: [SourceCitation])
+    case activity(id: UUID, presentation: AssistantTurnPresentation, runId: String?)
 
     var id: String {
         switch self {
@@ -14,6 +15,7 @@ private enum BookmarkAttachmentSheet: Identifiable {
         case .exportFile(let url): "export:\(url.path)"
         case .share(let url): "share:\(url.path)"
         case .sources(let id, _): "sources:\(id.uuidString)"
+        case .activity(let id, _, _): "activity:\(id.uuidString)"
         }
     }
 }
@@ -123,6 +125,15 @@ struct BookmarksView: View {
 
             case .sources(_, let items):
                 SourcesSheetView(sources: items)
+
+            case .activity(_, let presentation, let runId):
+                TurnActivitySheetView(
+                    presentation: presentation,
+                    controller: controller,
+                    runId: runId,
+                    canInspectRun: runId != nil,
+                    isStreaming: false
+                )
             }
         }
         .alert(
@@ -164,6 +175,13 @@ struct BookmarksView: View {
                     },
                     onOpenSources: { sources in
                         activeAttachmentSheet = .sources(id: UUID(), items: sources)
+                    },
+                    onOpenActivity: { presentation in
+                        activeAttachmentSheet = .activity(
+                            id: UUID(),
+                            presentation: presentation,
+                            runId: bookmark.runId
+                        )
                     }
                 )
                 .listRowBackground(Color.clear)
@@ -371,6 +389,7 @@ private struct BookmarkCardView: View {
     let attachmentActions: AttachmentActions
     let onTapSourceHeader: () -> Void
     let onOpenSources: ([SourceCitation]) -> Void
+    let onOpenActivity: (AssistantTurnPresentation) -> Void
 
     private var headerTitle: String {
         if let sourceChatTitle, !sourceChatTitle.isEmpty {
@@ -437,7 +456,8 @@ private struct BookmarkCardView: View {
                 attachmentActions: attachmentActions,
                 knownBots: knownBots,
                 showInlineTodos: true,
-                onOpenSources: onOpenSources
+                onOpenSources: onOpenSources,
+                onOpenActivity: onOpenActivity
             )
             .padding(.horizontal, 14)
             .padding(.vertical, 12)

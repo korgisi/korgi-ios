@@ -202,7 +202,9 @@ struct ToolCardsAndRunInspectorTests {
 
         let presentation = AssistantTurnPresentation.from(message: message, knownBots: bots)
         #expect(presentation.hasChainOfThoughtContent)
+        #expect(presentation.hasActivityDetails)
         #expect(presentation.toolCalls.count == 6)
+        #expect(presentation.otherToolCalls.map(\.toolName) == ["todo_write"])
 
         #expect(presentation.scheduledFollowUps.count == 1)
         #expect(presentation.scheduledFollowUps[0].title == "Check deployment health")

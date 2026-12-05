@@ -24,6 +24,7 @@ struct StoredMessageRow: View {
     var onToggleBookmark: ((ChatMessage) -> Void)? = nil
     var onInspectRun: ((String) -> Void)? = nil
     var onOpenSources: (([SourceCitation]) -> Void)? = nil
+    var onOpenActivity: ((AssistantTurnPresentation) -> Void)? = nil
 
     var body: some View {
         switch message.role {
@@ -104,11 +105,21 @@ struct StoredMessageRow: View {
         let branchAllowed = showAssistantActions && message.role == .assistant && canBranch && !isIncognito && onBranchMessage != nil
         let bookmarkAllowed = showAssistantActions && message.role == .assistant && message.canBookmark(inIncognitoChat: isIncognito) && onToggleBookmark != nil
         let inspectAllowed = showAssistantActions && message.role == .assistant && canInspectRun && message.runId != nil && onInspectRun != nil
+        let activityAllowed = presentation.hasActivityDetails && onOpenActivity != nil
         let sourcesAllowed = !presentation.sources.isEmpty && onOpenSources != nil
 
         return VStack(alignment: .leading, spacing: 8) {
             if let botName = speakingBotName {
                 BotAttributionHeader(name: botName, avatar: speakingBotAvatar)
+            }
+
+            if activityAllowed, let onOpenActivity {
+                TurnActivitySummaryLink(
+                    presentation: presentation,
+                    thoughtDurationSeconds: thoughtDurationSeconds
+                ) {
+                    onOpenActivity(presentation)
+                }
             }
 
             if !combinedText.isEmpty {
@@ -131,11 +142,13 @@ struct StoredMessageRow: View {
 
             if copyAllowed || retryAllowed || branchAllowed || bookmarkAllowed || inspectAllowed || sourcesAllowed {
                 assistantActionBar(
+                    presentation: presentation,
                     canCopy: copyAllowed,
                     canRetry: retryAllowed,
                     canBranch: branchAllowed,
                     canBookmark: bookmarkAllowed,
                     canInspectRun: inspectAllowed,
+                    canOpenActivity: showAssistantActions && message.role == .assistant && activityAllowed,
                     sources: sourcesAllowed ? presentation.sources : []
                 )
             }
@@ -149,6 +162,7 @@ struct StoredMessageRow: View {
                 canBranch: branchAllowed && !isOffline && !isBranching,
                 canBookmark: bookmarkAllowed && !isOffline,
                 canInspectRun: inspectAllowed && !isOffline,
+                canOpenActivity: activityAllowed,
                 isBookmarked: message.isBookmarked,
                 onCopy: { onCopyMessage?(message) },
                 onRetry: { onRetryMessage?(message) },
@@ -158,6 +172,9 @@ struct StoredMessageRow: View {
                     if let runId = message.runId {
                         onInspectRun?(runId)
                     }
+                },
+                onOpenActivity: {
+                    onOpenActivity?(presentation)
                 }
             )
         )
@@ -165,15 +182,17 @@ struct StoredMessageRow: View {
 
     @ViewBuilder
     private func assistantActionBar(
+        presentation: AssistantTurnPresentation,
         canCopy: Bool,
         canRetry: Bool,
         canBranch: Bool,
         canBookmark: Bool,
         canInspectRun: Bool,
+        canOpenActivity: Bool,
         sources: [SourceCitation]
     ) -> some View {
         let hasSources = !sources.isEmpty && onOpenSources != nil
-        if canCopy || canRetry || canBranch || canBookmark || canInspectRun || hasSources {
+        if canCopy || canRetry || canBranch || canBookmark || canInspectRun || canOpenActivity || hasSources {
             HStack(spacing: 2) {
                 if canCopy {
                     Button {
@@ -252,17 +271,30 @@ struct StoredMessageRow: View {
                     .accessibilityIdentifier("chat.message.action.bookmark")
                 }
 
-                if canInspectRun, let runId = message.runId {
+                if (canInspectRun && message.runId != nil) || canOpenActivity {
                     Menu {
-                        Button {
-                            onInspectRun?(runId)
-                        } label: {
-                            Label(
-                                NSLocalizedString("chat.action.inspect_run", comment: ""),
-                                systemImage: "gauge.with.dots.needle.33percent"
-                            )
+                        if canOpenActivity {
+                            Button {
+                                onOpenActivity?(presentation)
+                            } label: {
+                                Label(
+                                    NSLocalizedString("chat.activity.action.view_details", comment: ""),
+                                    systemImage: "list.bullet.rectangle.portrait"
+                                )
+                            }
                         }
-                        .disabled(isOffline)
+
+                        if canInspectRun, let runId = message.runId {
+                            Button {
+                                onInspectRun?(runId)
+                            } label: {
+                                Label(
+                                    NSLocalizedString("chat.action.inspect_run", comment: ""),
+                                    systemImage: "gauge.with.dots.needle.33percent"
+                                )
+                            }
+                            .disabled(isOffline)
+                        }
 
                         if canCopy {
                             Button {
@@ -393,10 +425,12 @@ struct StreamingAssistantRow: View {
     var knownBots: [BotSummary] = []
     var elapsedSeconds: Int? = nil
     var onOpenSources: (([SourceCitation]) -> Void)? = nil
+    var onOpenActivity: (() -> Void)? = nil
 
     var body: some View {
         let presentation = AssistantTurnPresentation.from(streamingTurn: turn, knownBots: knownBots)
         let liveStatus = ChatStatusUpdateFormatter.resolve(from: presentation, turn: turn)
+        let canOpenActivity = presentation.hasActivityDetails && onOpenActivity != nil
 
         VStack(alignment: .leading, spacing: 8) {
             if let botName = turn.speakingBotName {
@@ -408,7 +442,16 @@ struct StreamingAssistantRow: View {
             }
 
             if let liveStatus {
-                LiveStatusTickerView(status: liveStatus)
+                LiveStatusTickerView(
+                    status: liveStatus,
+                    onTap: canOpenActivity ? onOpenActivity : nil
+                )
+            } else if canOpenActivity, let onOpenActivity {
+                TurnActivitySummaryLink(
+                    presentation: presentation,
+                    thoughtDurationSeconds: turn.isFinished ? elapsedSeconds : nil,
+                    onTap: onOpenActivity
+                )
             }
 
             if !turn.combinedText.isEmpty {
@@ -525,16 +568,18 @@ private struct AssistantMessageContextMenuModifier: ViewModifier {
     let canBranch: Bool
     let canBookmark: Bool
     let canInspectRun: Bool
+    let canOpenActivity: Bool
     let isBookmarked: Bool
     let onCopy: () -> Void
     let onRetry: () -> Void
     let onBranch: () -> Void
     let onToggleBookmark: () -> Void
     let onInspectRun: () -> Void
+    let onOpenActivity: () -> Void
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if enabled && (canCopy || canRetry || canBranch || canBookmark || canInspectRun) {
+        if enabled && (canCopy || canRetry || canBranch || canBookmark || canInspectRun || canOpenActivity) {
             content.contextMenu {
                 if canCopy {
                     Button(action: onCopy) {
@@ -570,13 +615,23 @@ private struct AssistantMessageContextMenuModifier: ViewModifier {
                         )
                     }
                 }
-                if canInspectRun {
+                if canOpenActivity || canInspectRun {
                     Divider()
-                    Button(action: onInspectRun) {
-                        Label(
-                            NSLocalizedString("chat.action.inspect_run", comment: ""),
-                            systemImage: "gauge.with.dots.needle.33percent"
-                        )
+                    if canOpenActivity {
+                        Button(action: onOpenActivity) {
+                            Label(
+                                NSLocalizedString("chat.activity.action.view_details", comment: ""),
+                                systemImage: "list.bullet.rectangle.portrait"
+                            )
+                        }
+                    }
+                    if canInspectRun {
+                        Button(action: onInspectRun) {
+                            Label(
+                                NSLocalizedString("chat.action.inspect_run", comment: ""),
+                                systemImage: "gauge.with.dots.needle.33percent"
+                            )
+                        }
                     }
                 }
             }

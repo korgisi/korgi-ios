@@ -24,11 +24,15 @@ private enum ActiveAttachmentSheet: Identifiable {
 private enum ActiveChatDetailSheet: Identifiable {
     case runInspector(runId: String)
     case sources(id: UUID, items: [SourceCitation])
+    case storedActivity(id: UUID, presentation: AssistantTurnPresentation, runId: String?, canInspectRun: Bool)
+    case liveActivity
 
     var id: String {
         switch self {
         case .runInspector(let runId): "run:\(runId)"
         case .sources(let id, _): "sources:\(id.uuidString)"
+        case .storedActivity(let id, _, _, _): "activity:\(id.uuidString)"
+        case .liveActivity: "activity:live"
         }
     }
 }
@@ -339,6 +343,19 @@ struct ChatScreenView: View {
                 RunInspectorSheetView(controller: controller, runId: runId)
             case .sources(_, let items):
                 SourcesSheetView(sources: items)
+            case .storedActivity(_, let presentation, let runId, let canInspectRun):
+                TurnActivitySheetView(
+                    presentation: presentation,
+                    controller: controller,
+                    runId: runId,
+                    canInspectRun: canInspectRun && !viewModel.isOffline,
+                    isStreaming: false
+                )
+            case .liveActivity:
+                LiveTurnActivitySheetView(
+                    viewModel: viewModel,
+                    controller: controller
+                )
             }
         }
         .alert(
@@ -630,6 +647,14 @@ struct ChatScreenView: View {
                                 },
                                 onOpenSources: { sources in
                                     activeDetailSheet = .sources(id: UUID(), items: sources)
+                                },
+                                onOpenActivity: { presentation in
+                                    activeDetailSheet = .storedActivity(
+                                        id: UUID(),
+                                        presentation: presentation,
+                                        runId: message.runId,
+                                        canInspectRun: viewModel.canInspectRun(for: message)
+                                    )
                                 }
                             )
                             .id(message.id)
@@ -644,6 +669,9 @@ struct ChatScreenView: View {
                                 elapsedSeconds: viewModel.currentStreamingElapsedSeconds,
                                 onOpenSources: { sources in
                                     activeDetailSheet = .sources(id: UUID(), items: sources)
+                                },
+                                onOpenActivity: {
+                                    activeDetailSheet = .liveActivity
                                 }
                             )
                             .id("streaming-assistant-turn")

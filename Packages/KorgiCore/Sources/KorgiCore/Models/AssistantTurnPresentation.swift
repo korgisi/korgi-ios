@@ -969,6 +969,23 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
             || !inlineTodos.isEmpty
     }
 
+    public var hasActivityDetails: Bool {
+        hasChainOfThoughtContent || hasDedicatedCards
+    }
+
+    /// Tool calls not already represented by a dedicated section
+    /// (follow-up, HTTP fetch, MCP tool, sub-agent, or bot consultation).
+    public var otherToolCalls: [ToolCallRecord] {
+        toolCalls.filter { call in
+            switch call.kind {
+            case .scheduleFollowUp, .httpFetch, .mcp, .task, .askBot:
+                return false
+            default:
+                return true
+            }
+        }
+    }
+
     public init(
         steps: [WorkflowStepItem] = [],
         reasoningBlocks: [String] = [],
