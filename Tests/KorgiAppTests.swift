@@ -1936,41 +1936,79 @@ struct KorgiAppTests {
 
         let ids = sentMessageIds.withLock { $0 }
         let texts = sentTexts.withLock { $0 }
-        #expect(ids.count == 1)
+        try #require(ids.count == 1)
         #expect(ids[0] != "u2")
         #expect(texts == ["Second prompt"])
         #expect(vm.thoughtDurationByRunId["run-retried"] != nil)
+
+        // Scheduled-run boundary: Retry must not cross a data-scheduled-trigger to resend an earlier user message
+        let scheduledAssistant = ChatMessage(
+            id: "a-scheduled",
+            role: .assistant,
+            parts: [.text(.init(text: "Scheduled digest ready."))],
+            runId: "run-sched-1"
+        )
+        let scheduledDetail = ChatDetail(
+            id: "chat-scheduled-retry",
+            title: "Digest",
+            modelId: "anthropic/claude-sonnet-4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: [
+                ChatMessage(id: "u1", role: .user, parts: [.text(.init(text: "Earlier unrelated prompt"))], runId: "r1"),
+                firstAssistant,
+                ChatMessage(
+                    id: "d-sched",
+                    role: .data,
+                    parts: [.data(.init(type: "data-scheduled-trigger", id: "trig-1", data: .object(["title": .string("Morning check")])))],
+                    runId: "run-sched-1"
+                ),
+                scheduledAssistant,
+            ]
+        )
+        let scheduledVM = ChatViewModel(controller: controller, initialDetail: scheduledDetail)
+        #expect(!scheduledVM.canRetry(message: scheduledAssistant))
     }
 
     @Test("ChatViewModel Branch posts messageId, returns new ChatSummary, and enforces incognito guards")
     @MainActor
     func branchChatAndIncognitoGuards() async throws {
+        let recordedBranchPaths = OSAllocatedUnfairLock<[String]>(initialState: [])
         let branchedMessageIds = OSAllocatedUnfairLock<[String]>(initialState: [])
 
         let urlSession = AppMockURLProtocol.makeSession { request in
             let path = request.url?.path ?? ""
-            if request.httpMethod == "POST" && path == "/api/v1/chats/chat-src/branch" {
+            if request.httpMethod == "POST" && path.hasSuffix("/branch") {
+                recordedBranchPaths.withLock { $0.append(path) }
                 let body = Self.readRequestBody(request)
                 if let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                    let msgId = json["messageId"] as? String
                 {
                     branchedMessageIds.withLock { $0.append(msgId) }
                 }
-                let responseJSON = """
-                {
-                  "id": "chat-branched-99",
-                  "botId": null,
-                  "title": "Branched Chat",
-                  "modelId": "anthropic/claude-sonnet-4",
-                  "isIncognito": false,
-                  "pinnedAt": null,
-                  "createdAt": "2026-12-04T11:00:00Z",
-                  "updatedAt": "2026-12-04T11:00:00Z"
+                if path == "/api/v1/chats/chat-src/branch" {
+                    let responseJSON = """
+                    {
+                      "id": "chat-branched-99",
+                      "botId": null,
+                      "title": "Branched Chat",
+                      "modelId": "anthropic/claude-sonnet-4",
+                      "isIncognito": false,
+                      "pinnedAt": null,
+                      "createdAt": "2026-12-04T11:00:00Z",
+                      "updatedAt": "2026-12-04T11:00:00Z"
+                    }
+                    """
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        Data(responseJSON.utf8)
+                    )
                 }
-                """
                 return (
-                    HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
-                    Data(responseJSON.utf8)
+                    HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"error":{"code":"forbidden","message":"Unexpected branch POST"}}"#.utf8)
                 )
             }
             return Self.emptyOKResponse(for: request)
@@ -2030,12 +2068,16 @@ struct KorgiAppTests {
         #expect(!assistantMsg.canBookmark(inIncognitoChat: incognitoVM.isIncognito))
         let blocked = await incognitoVM.branchChat(at: assistantMsg)
         #expect(blocked == nil)
-        #expect(branchedMessageIds.withLock { $0.count } == 1)
+        #expect(recordedBranchPaths.withLock { $0 } == ["/api/v1/chats/chat-src/branch"])
+        #expect(branchedMessageIds.withLock { $0 } == ["msg-a-branch"])
     }
 
     @Test("ChatViewModel updates todos, sub-agents, bot calls, and steps live over SSE and preserves them after reload")
     @MainActor
     func liveSSEAndReloadedCardsConsistency() async throws {
+        let reloadRequested = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let allowReload = DispatchSemaphore(value: 0)
+
         let urlSession = AppMockURLProtocol.makeSession { request in
             let path = request.url?.path ?? ""
             if request.httpMethod == "POST" && path == "/api/v1/chats/chat-cards/messages" {
@@ -2064,6 +2106,8 @@ struct KorgiAppTests {
                 )
             }
             if request.httpMethod == "GET" && path == "/api/v1/chats/chat-cards" {
+                reloadRequested.withLock { $0 = true }
+                _ = allowReload.wait(timeout: .now() + 5)
                 let json = """
                 {
                   "id": "chat-cards",
@@ -2104,21 +2148,52 @@ struct KorgiAppTests {
         }
 
         let (controller, cleanup) = try Self.makeMockController(urlSession: urlSession)
-        defer { cleanup() }
+        defer {
+            allowReload.signal()
+            cleanup()
+        }
 
         let vm = ChatViewModel(controller: controller, chatId: "chat-cards")
         await vm.sendPrompt("Run analysis")
+
+        // Wait until SSE has finished and GET /api/v1/chats/chat-cards is blocked before releasing reload
+        var reachedReload = false
+        for _ in 0..<200 {
+            if reloadRequested.withLock({ $0 }) {
+                reachedReload = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(reachedReload)
+
+        // Assert LIVE presentation from SSE before stored reload overwrites state
+        let liveTurn = try #require(vm.streamingTurn)
+        let livePresentation = AssistantTurnPresentation.from(streamingTurn: liveTurn)
+        try #require(livePresentation.steps.count == 1)
+        #expect(livePresentation.steps[0].step == "chat")
+        #expect(livePresentation.steps[0].status == .complete)
+        try #require(livePresentation.inlineTodos.count == 1)
+        #expect(livePresentation.inlineTodos[0].status == .inProgress)
+        try #require(livePresentation.subagents.count == 1)
+        #expect(livePresentation.subagents[0].agentType == .research)
+        try #require(livePresentation.botCalls.count == 1)
+        #expect(livePresentation.botCalls[0].botName == "Ops")
+        #expect(livePresentation.botCalls[0].answer == "All green")
+
+        // Release reload and assert stored presentation separately
+        allowReload.signal()
         await vm.waitForActiveStream()
 
-        #expect(vm.todos.count == 1)
+        try #require(vm.todos.count == 1)
         #expect(vm.todos[0].status == .completed)
         #expect(vm.todos[0].priority == .high)
 
         let storedAssistant = try #require(vm.storedMessages.last(where: { $0.role == .assistant }))
         let presentation = AssistantTurnPresentation.from(message: storedAssistant)
-        #expect(presentation.subagents.count == 1)
+        try #require(presentation.subagents.count == 1)
         #expect(presentation.subagents[0].agentType == .research)
-        #expect(presentation.botCalls.count == 1)
+        try #require(presentation.botCalls.count == 1)
         #expect(presentation.botCalls[0].botName == "Ops")
         #expect(presentation.botCalls[0].answer == "All green")
     }
@@ -2196,6 +2271,40 @@ struct KorgiAppTests {
         // Empty tool-only waiting assistant message is hidden so only user + pending question card appear
         #expect(viewModel.visibleStoredMessages.map(\.id) == ["u-news-1"])
         #expect(viewModel.shouldShowAssistantActions(for: partialWaitingAssistant) == false)
+
+        // Completed tool-only assistant message (e.g. schedule_follow_up without prose or stopReason) is RETAINED
+        let completedFollowUpOnly = ChatMessage(
+            id: "a-followup-only",
+            role: .assistant,
+            parts: [],
+            metadata: [
+                "runStatus": .string("completed"),
+                "toolCalls": .array([
+                    .object([
+                        "toolCallId": .string("tc-fu-1"),
+                        "toolName": .string("schedule_follow_up"),
+                        "input": .object(["title": .string("Check back tomorrow")]),
+                        "output": .object(["success": .bool(true), "scheduled_for": .string("2026-12-06T09:00:00Z")]),
+                    ]),
+                ]),
+            ],
+            runId: "run-fu-1",
+            createdAt: now.addingTimeInterval(5)
+        )
+        let detailWithToolOnly = ChatDetail(
+            id: "chat-news",
+            title: "News",
+            modelId: "qwen/qwen4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now.addingTimeInterval(5),
+            messages: [userMsg, completedFollowUpOnly],
+            pendingRequests: []
+        )
+        let vmWithToolOnly = ChatViewModel(controller: controller, initialDetail: detailWithToolOnly)
+        defer { vmWithToolOnly.resetForNewChat() }
+        #expect(vmWithToolOnly.visibleStoredMessages.map(\.id) == ["u-news-1", "a-followup-only"])
 
         // Completed assistant message with real text IS shown and allows actions
         let completedAssistant = ChatMessage(
@@ -2298,6 +2407,16 @@ struct KorgiAppTests {
             turn: state
         )
         #expect(whileStreamingText == nil)
+
+        // If reasoning begins AFTER earlier preamble text, the status ticker reappears with "Thinking…"
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"text-end","id":"t1"}"#))
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"reasoning-start","id":"r-after"}"#))
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"reasoning-delta","id":"r-after","delta":"Double checking dates."}"#))
+        let reasoningAfterText = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(reasoningAfterText?.text == "Thinking…")
 
         // Activity summary link provides concise label for opening the details sheet
         let finishedPresentation = AssistantTurnPresentation.from(streamingTurn: state)

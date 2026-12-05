@@ -909,7 +909,7 @@ struct TurnActivitySheetView: View {
                 .buttonStyle(.plain)
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView([.horizontal, .vertical], showsIndicators: true) {
                 Text(content)
                     .font(.caption2.monospaced())
                     .foregroundStyle(KorgiTheme.textPrimary)
@@ -950,21 +950,29 @@ enum ChatStatusUpdateFormatter {
             return LiveStatusUpdate(text: formatToolCallStatus(pendingTool))
         }
 
-        // Once final prose has started streaming and no tool/subagent/bot is actively running,
-        // hide the status line so the response flows cleanly without a stuck banner.
-        guard turn.combinedText.isEmpty else {
-            return nil
+        // Keep the ticker visible when reasoning is actively streaming, even if earlier
+        // preamble text already arrived before a tool call.
+        if case .reasoning(let block) = turn.segments.last, !block.isClosed {
+            return LiveStatusUpdate(text: NSLocalizedString("chat.status.thinking", comment: ""))
         }
 
-        if case .reasoning = turn.segments.last {
-            return LiveStatusUpdate(text: NSLocalizedString("chat.status.thinking", comment: ""))
+        // Once final prose is actively streaming and no tool/subagent/bot/reasoning is active,
+        // hide the status line so the response flows cleanly without a stuck banner.
+        if case .text(let block) = turn.segments.last,
+           !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            return nil
         }
 
         if let runningStep = presentation.steps.last(where: { $0.status == .running }) {
             return LiveStatusUpdate(text: formatStepStatus(runningStep.step))
         }
 
-        if !presentation.reasoningBlocks.isEmpty {
+        if case .reasoning = turn.segments.last {
+            return LiveStatusUpdate(text: NSLocalizedString("chat.status.thinking", comment: ""))
+        }
+
+        if !presentation.reasoningBlocks.isEmpty && turn.combinedText.isEmpty {
             return LiveStatusUpdate(text: NSLocalizedString("chat.status.thinking", comment: ""))
         }
 

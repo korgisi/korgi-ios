@@ -129,7 +129,14 @@ final class ChatViewModel {
                 if let currentWaitingRunId, message.runId == currentWaitingRunId {
                     return false
                 }
-                if message.metadata?["stopReason"]?.stringValue == nil {
+                if message.metadata?["runStatus"]?.stringValue == "waiting_input" {
+                    return false
+                }
+                let presentation = AssistantTurnPresentation.from(
+                    message: message,
+                    knownBots: controller.cachedBots
+                )
+                if !presentation.hasActivityDetails && message.metadata?["stopReason"]?.stringValue == nil {
                     return false
                 }
             }
@@ -1192,13 +1199,35 @@ final class ChatViewModel {
         guard let assistantIndex = storedMessages.firstIndex(where: { $0.id == assistantMessageId }) else {
             return nil
         }
+        let targetRunId = storedMessages[assistantIndex].runId
         for idx in stride(from: assistantIndex - 1, through: 0, by: -1) {
             let candidate = storedMessages[idx]
-            if candidate.role == .user {
+            switch candidate.role {
+            case .user:
                 return candidate
+            case .data:
+                if isScheduledTriggerMessage(candidate) {
+                    return nil
+                }
+            case .assistant:
+                if let targetRunId, !targetRunId.isEmpty, candidate.runId == targetRunId {
+                    continue
+                }
+                return nil
+            case .system, .unknown:
+                continue
             }
         }
         return nil
+    }
+
+    private func isScheduledTriggerMessage(_ message: ChatMessage) -> Bool {
+        message.parts.contains { part in
+            if case .data(let dataPart) = part {
+                return dataPart.type == "data-scheduled-trigger"
+            }
+            return false
+        }
     }
 
     private func retryFileParts(from userMessage: ChatMessage) -> [MessagePart] {

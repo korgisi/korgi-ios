@@ -27,23 +27,23 @@ struct ToolCardsAndRunInspectorTests {
         }
 
         #expect(state.hasReceivedTodos)
-        #expect(state.todos.count == 2)
+        try #require(state.todos.count == 2)
         #expect(state.todos[0].status == .inProgress)
         #expect(state.todos[0].priority == .high)
         #expect(state.todos[1].priority == .low)
 
         let presentation = AssistantTurnPresentation.from(streamingTurn: state)
-        #expect(presentation.steps.count == 1)
+        try #require(presentation.steps.count == 1)
         #expect(presentation.steps[0].step == "chat")
         #expect(presentation.steps[0].status == .complete)
         #expect(presentation.reasoningBlocks == ["Checking plan and delegating research."])
 
-        #expect(presentation.subagents.count == 1)
+        try #require(presentation.subagents.count == 1)
         #expect(presentation.subagents[0].agentType == .research)
         #expect(presentation.subagents[0].status == .completed)
         #expect(presentation.subagents[0].stopReason == "end_turn")
 
-        #expect(presentation.botCalls.count == 1)
+        try #require(presentation.botCalls.count == 1)
         #expect(presentation.botCalls[0].botName == "Finance")
         #expect(presentation.botCalls[0].botAvatar == "📊")
         #expect(presentation.botCalls[0].prompt == "Check Q4 margin")
@@ -206,36 +206,36 @@ struct ToolCardsAndRunInspectorTests {
         #expect(presentation.toolCalls.count == 6)
         #expect(presentation.otherToolCalls.map(\.toolName) == ["todo_write"])
 
-        #expect(presentation.scheduledFollowUps.count == 1)
+        try #require(presentation.scheduledFollowUps.count == 1)
         #expect(presentation.scheduledFollowUps[0].title == "Check deployment health")
         #expect(presentation.scheduledFollowUps[0].timezone == "Europe/Ljubljana")
         #expect(presentation.scheduledFollowUps[0].scheduledForDate != nil)
 
-        #expect(presentation.httpFetches.count == 1)
+        try #require(presentation.httpFetches.count == 1)
         #expect(presentation.httpFetches[0].method == "GET")
         #expect(presentation.httpFetches[0].statusCode == 200)
         #expect(presentation.httpFetches[0].host == "api.example.com")
 
-        #expect(presentation.mcpTools.count == 1)
+        try #require(presentation.mcpTools.count == 1)
         #expect(presentation.mcpTools[0].serverSlug == "tavily")
         #expect(presentation.mcpTools[0].toolName == "search")
         #expect(presentation.mcpTools[0].sourceCount == 2)
 
-        #expect(presentation.subagents.count == 1)
+        try #require(presentation.subagents.count == 1)
         #expect(presentation.subagents[0].agentType == SubagentKind.analyst)
         #expect(presentation.subagents[0].runId == "child-sub-1")
         #expect(presentation.subagents[0].answer == "Error rate dropped to 0.02%.")
 
-        #expect(presentation.botCalls.count == 1)
+        try #require(presentation.botCalls.count == 1)
         #expect(presentation.botCalls[0].botName == "Legal")
         #expect(presentation.botCalls[0].botAvatar == "⚖️")
         #expect(presentation.botCalls[0].answer == "30-day retention is approved.")
 
-        #expect(presentation.inlineTodos.count == 1)
+        try #require(presentation.inlineTodos.count == 1)
         #expect(presentation.inlineTodos[0].content == "Verify status")
 
         // Deduplicated and unsafe javascript: URL stripped
-        #expect(presentation.sources.count == 2)
+        try #require(presentation.sources.count == 2)
         #expect(presentation.sources.map(\SourceCitation.host) == ["api.example.com", "swift.org"])
         #expect(presentation.sources[0].title == "Duplicate API")
         #expect(presentation.sources[1].title == "Swift.org Docs")
@@ -362,7 +362,7 @@ struct ToolCardsAndRunInspectorTests {
         #expect(run.costUsd == 0.0123)
         #expect(abs((run.duration() ?? 0) - 8.5) < 0.01)
 
-        #expect(run.childRuns.count == 1)
+        try #require(run.childRuns.count == 1)
         let child = run.childRuns[0]
         #expect(child.resolvedTrigger == RunTrigger.botConsult)
         #expect(child.botName == "Finance")
@@ -373,5 +373,150 @@ struct ToolCardsAndRunInspectorTests {
         #expect(branched.id == "chat-branch-1")
         #expect(branched.title == "Branched Architecture Review")
         #expect(branched.botId == "bot-main")
+    }
+
+    @Test("parseScheduleDate honors supplied timezone for offset-less timestamps while keeping explicit offsets")
+    func parseScheduleDateRespectsTimezone() throws {
+        let localDate = try #require(
+            ScheduledFollowUpCardData.parseScheduleDate(
+                "2026-12-05T09:30:00",
+                timezoneIdentifier: "Europe/Ljubljana"
+            )
+        )
+        // Europe/Ljubljana is UTC+1 in December -> 09:30 local == 08:30 UTC
+        let expectedUTC = try #require(KorgiCoding.parseISO8601Date("2026-12-05T08:30:00Z"))
+        #expect(abs(localDate.timeIntervalSince(expectedUTC)) < 1)
+
+        let explicitOffsetDate = try #require(
+            ScheduledFollowUpCardData.parseScheduleDate(
+                "2026-12-05T09:30:00+02:00",
+                timezoneIdentifier: "Europe/Ljubljana"
+            )
+        )
+        let expectedFromOffset = try #require(KorgiCoding.parseISO8601Date("2026-12-05T07:30:00Z"))
+        #expect(abs(explicitOffsetDate.timeIntervalSince(expectedFromOffset)) < 1)
+    }
+
+    @Test("Stored presentation keeps synthetic IDs out of runId, prefers exact botId, preserves empty todo snapshots, and does not merge identical tool calls")
+    func presentationEdgeCases() throws {
+        let bots = [
+            BotSummary(id: "bot-first", name: "Ops", persona: nil, modelId: nil, avatarEmoji: "🔧"),
+            BotSummary(id: "bot-second", name: "Ops", persona: nil, modelId: nil, avatarEmoji: "🚀"),
+        ]
+
+        let message = ChatMessage(
+            id: "msg-edge",
+            role: .assistant,
+            parts: [
+                .data(.init(
+                    type: "data-subagent",
+                    id: nil,
+                    data: .object([
+                        "agentType": .string("research"),
+                        "description": .string("No run ID event"),
+                        "status": .string("completed"),
+                    ])
+                )),
+                .data(.init(
+                    type: "data-bot-call",
+                    id: nil,
+                    data: .object([
+                        "botId": .string("bot-second"),
+                        "botName": .string("Ops"),
+                        "prompt": .string("Check prod"),
+                        "status": .string("completed"),
+                    ])
+                )),
+                .data(.init(
+                    type: "data-todo",
+                    id: "todo:cleared",
+                    data: .object(["todos": .array([])])
+                )),
+            ],
+            metadata: [
+                "toolCalls": .array([
+                    .object([
+                        "toolCallId": .string("tc-todo"),
+                        "toolName": .string("todo_write"),
+                        "input": .object([:]),
+                        "output": .object([
+                            "todos": .array([
+                                .object(["id": .string("old-1"), "content": .string("Stale item"), "status": .string("pending"), "priority": .string("low"), "position": .integer(0)]),
+                            ]),
+                        ]),
+                    ]),
+                    .object([
+                        "toolCallId": .string("tc-task-1"),
+                        "toolName": .string("task"),
+                        "input": .object(["agent_type": .string("research"), "description": .string("Same prompt")]),
+                    ]),
+                    .object([
+                        "toolCallId": .string("tc-task-2"),
+                        "toolName": .string("task"),
+                        "input": .object(["agent_type": .string("research"), "description": .string("Same prompt")]),
+                    ]),
+                    .object([
+                        "toolCallId": .string("tc-bot-1"),
+                        "toolName": .string("ask_bot"),
+                        "input": .object(["bot_name": .string("Ops"), "prompt": .string("")]),
+                    ]),
+                    .object([
+                        "toolCallId": .string("tc-bot-2"),
+                        "toolName": .string("ask_bot"),
+                        "input": .object(["bot_name": .string("Ops"), "prompt": .string("")]),
+                    ]),
+                ]),
+            ]
+        )
+
+        let presentation = AssistantTurnPresentation.from(message: message, knownBots: bots)
+
+        // Explicitly empty data-todo snapshot must not fall back to stale todo_write output
+        #expect(presentation.inlineTodos.isEmpty)
+
+        // Synthetic fallback row IDs stay out of runId, and identical pending task calls stay separate
+        try #require(presentation.subagents.count == 3)
+        #expect(presentation.subagents[0].id == "subagent-0")
+        #expect(presentation.subagents[0].runId == nil)
+        #expect(presentation.subagents[1].id == "tc-task-1")
+        #expect(presentation.subagents[2].id == "tc-task-2")
+
+        // Exact botId match wins over earlier same-name bot; empty-prompt ask_bot calls do not merge
+        try #require(presentation.botCalls.count == 3)
+        #expect(presentation.botCalls[0].id == "bot-call-1")
+        #expect(presentation.botCalls[0].runId == nil)
+        #expect(presentation.botCalls[0].botId == "bot-second")
+        #expect(presentation.botCalls[0].botAvatar == "🚀")
+        #expect(presentation.botCalls[1].id == "tc-bot-1")
+        #expect(presentation.botCalls[2].id == "tc-bot-2")
+    }
+
+    @Test("ChatStreamReducer closes in_progress/missing-status step markers and avoids internal ID collisions")
+    func stepMarkerNormalizationAndCollisionAvoidance() throws {
+        var state = StreamingTurnState()
+
+        // in_progress + end closes in place
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"data-step","data":{"step":"chat","status":"in_progress"}}"#))
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"data-step","data":{"step":"chat","status":"end"}}"#))
+
+        // missing status defaults to start and closes in place on end
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"data-step","data":{"step":"plan"}}"#))
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"data-step","data":{"step":"plan","status":"end"}}"#))
+
+        // Three ID-less completed markers named "tools", "tools-1", and "tools" stay distinct (3 rows)
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"data-step","data":{"step":"tools","status":"end"}}"#))
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"data-step","data":{"step":"tools-1","status":"end"}}"#))
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"data-step","data":{"step":"tools","status":"end"}}"#))
+
+        let presentation = AssistantTurnPresentation.from(streamingTurn: state)
+        try #require(presentation.steps.count == 5)
+        #expect(presentation.steps[0].step == "chat")
+        #expect(presentation.steps[0].status == .complete)
+        #expect(presentation.steps[1].step == "plan")
+        #expect(presentation.steps[1].status == .complete)
+        #expect(presentation.steps[2].step == "tools")
+        #expect(presentation.steps[3].step == "tools-1")
+        #expect(presentation.steps[4].step == "tools")
+        #expect(Set(presentation.steps.map(\.id)).count == 5)
     }
 }

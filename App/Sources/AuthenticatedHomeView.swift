@@ -297,9 +297,10 @@ struct AuthenticatedHomeView: View {
     }
 
     private func chatView(showDrawerButton: Bool) -> some View {
-        ChatScreenView(
+        let sourceViewModel = activeChatViewModel
+        return ChatScreenView(
             controller: controller,
-            viewModel: activeChatViewModel,
+            viewModel: sourceViewModel,
             showDrawerButton: showDrawerButton,
             onOpenDrawer: { setDrawer(open: true) },
             onOpenNotifications: { isNotificationsPresented = true },
@@ -319,7 +320,7 @@ struct AuthenticatedHomeView: View {
                 isSettingsPresented = true
             },
             onOpenBranchedChat: { summary in
-                openBranchedChat(summary)
+                openBranchedChat(summary, from: sourceViewModel)
             }
         )
     }
@@ -434,7 +435,10 @@ struct AuthenticatedHomeView: View {
         }
     }
 
-    private func openBranchedChat(_ summary: ChatSummary) {
+    private func openBranchedChat(_ summary: ChatSummary, from sourceViewModel: ChatViewModel) {
+        guard activeDestination == .chat, activeChatViewModel === sourceViewModel else {
+            return
+        }
         bookmarksViewModel.cancelPendingNavigation()
         activeChatViewModel.disconnectStream()
         let bot = summary.botId.flatMap { botId in

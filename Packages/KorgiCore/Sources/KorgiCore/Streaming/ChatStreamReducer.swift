@@ -322,9 +322,11 @@ public enum ChatStreamReducer {
             let subagentCandidates: [String?] = [
                 id,
                 data["runId"]?.stringValue,
+                data["run_id"]?.stringValue,
                 data["id"]?.stringValue,
             ]
-            let eventId = subagentCandidates.compactMap { $0 }.first ?? "subagent-\(state.segments.count)"
+            let eventId = subagentCandidates.compactMap { $0 }.first(where: { !$0.isEmpty })
+                ?? "__synthetic_subagent_\(state.segments.count)"
             upsertDataSegment(&state, type: type, id: eventId, data: data)
 
         case "data-goal":
@@ -352,10 +354,12 @@ public enum ChatStreamReducer {
             let botCandidates: [String?] = [
                 id,
                 data["runId"]?.stringValue,
+                data["run_id"]?.stringValue,
                 data["id"]?.stringValue,
                 data["callId"]?.stringValue,
             ]
-            let eventId = botCandidates.compactMap { $0 }.first ?? "bot-call-\(state.segments.count)"
+            let eventId = botCandidates.compactMap { $0 }.first(where: { !$0.isEmpty })
+                ?? "__synthetic_bot_call_\(state.segments.count)"
             upsertDataSegment(&state, type: type, id: eventId, data: data)
 
         case "data-file":
@@ -437,17 +441,22 @@ public enum ChatStreamReducer {
         }
 
         let stepName = data["step"]?.stringValue ?? "step"
-        let incomingStatus = (data["status"]?.stringValue ?? "").lowercased()
+        let rawIncoming = data["status"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let incomingStatus = (rawIncoming?.isEmpty == false ? rawIncoming! : "start").lowercased()
 
-        // Match an open ("start" / "running") step marker with the same step name and update it in place.
+        // Match an open running step marker (normalized via WorkflowStepStatus so "start",
+        // "running", "in_progress", and missing status all match presentation) and update it in place.
         if incomingStatus != "start",
            let openIndex = state.segments.lastIndex(where: { segment in
                guard case .dataEvent(let existing) = segment, existing.type == "data-step" else {
                    return false
                }
                let existingName = existing.data["step"]?.stringValue ?? "step"
-               let existingStatus = (existing.data["status"]?.stringValue ?? "").lowercased()
-               return existingName == stepName && (existingStatus == "start" || existingStatus == "running")
+               let rawExisting = existing.data["status"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+               let normalizedExisting = WorkflowStepStatus(
+                   rawValue: (rawExisting?.isEmpty == false ? rawExisting! : "start")
+               )
+               return existingName == stepName && normalizedExisting == .running
            }),
            case .dataEvent(let existing) = state.segments[openIndex]
         {
@@ -457,15 +466,18 @@ public enum ChatStreamReducer {
             return
         }
 
-        let occurrence = state.segments.reduce(into: 0) { count, segment in
-            if case .dataEvent(let existing) = segment,
-               existing.type == "data-step",
-               (existing.data["step"]?.stringValue ?? "step") == stepName
-            {
-                count += 1
+        let existingStepIds = Set(state.segments.compactMap { segment -> String? in
+            guard case .dataEvent(let existing) = segment, existing.type == "data-step" else {
+                return nil
             }
+            return existing.id
+        })
+        var suffix = 0
+        var generatedId = stepName
+        while existingStepIds.contains(generatedId) {
+            suffix += 1
+            generatedId = "\(stepName)-\(suffix)"
         }
-        let generatedId = occurrence == 0 ? stepName : "\(stepName)-\(occurrence)"
         upsertDataSegment(&state, type: "data-step", id: generatedId, data: data)
     }
 

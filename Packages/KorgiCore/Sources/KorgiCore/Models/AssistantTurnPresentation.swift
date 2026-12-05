@@ -316,7 +316,7 @@ public struct ScheduledFollowUpCardData: Equatable, Hashable, Sendable, Identifi
     public static func parseScheduleDate(_ raw: String, timezoneIdentifier: String?) -> Date? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if let iso = KorgiCoding.parseISO8601Date(trimmed) {
+        if hasExplicitTimezoneOffset(trimmed), let iso = KorgiCoding.parseISO8601Date(trimmed) {
             return iso
         }
         // Handle local ISO-8601 timestamps without an explicit offset using the provided timezone (or local).
@@ -336,7 +336,18 @@ public struct ScheduledFollowUpCardData: Equatable, Hashable, Sendable, Identifi
                 return date
             }
         }
-        return nil
+        return KorgiCoding.parseISO8601Date(trimmed)
+    }
+
+    private static func hasExplicitTimezoneOffset(_ raw: String) -> Bool {
+        if raw.hasSuffix("Z") || raw.hasSuffix("z") {
+            return true
+        }
+        guard let timeStart = raw.firstIndex(where: { $0 == "T" || $0 == "t" || $0 == " " }) else {
+            return false
+        }
+        let timePortion = raw[raw.index(after: timeStart)...]
+        return timePortion.range(of: #"[+-]\d{2}(?::?\d{2})?$"#, options: .regularExpression) != nil
     }
 }
 
@@ -772,7 +783,18 @@ public struct SubagentCardData: Equatable, Hashable, Sendable, Identifiable {
     }
 
     public static func from(dataEventId: String, data: JSONValue) -> SubagentCardData {
-        let runId = data["runId"]?.stringValue ?? data["run_id"]?.stringValue ?? data["id"]?.stringValue ?? dataEventId
+        from(dataEventId: dataEventId, fallbackRowId: dataEventId, data: data)
+    }
+
+    public static func from(
+        dataEventId: String?,
+        fallbackRowId: String,
+        data: JSONValue
+    ) -> SubagentCardData {
+        let explicitRunId = data["runId"]?.stringValue?.nilIfEmpty
+            ?? data["run_id"]?.stringValue?.nilIfEmpty
+            ?? data["id"]?.stringValue?.nilIfEmpty
+            ?? dataEventId?.nilIfEmpty
         let rawType = data["agentType"]?.stringValue ?? data["agent_type"]?.stringValue ?? "general"
         let description = data["description"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let rawStatus = data["status"]?.stringValue ?? "running"
@@ -780,8 +802,8 @@ public struct SubagentCardData: Equatable, Hashable, Sendable, Identifiable {
         let answer = data["answer"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let error = data["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         return SubagentCardData(
-            id: runId.isEmpty ? dataEventId : runId,
-            runId: runId.nilIfEmpty,
+            id: explicitRunId ?? fallbackRowId,
+            runId: explicitRunId,
             agentType: SubagentKind(rawValue: rawType),
             description: description,
             status: ChildCardStatus(rawValue: rawStatus),
@@ -865,12 +887,27 @@ public struct BotCallCardData: Equatable, Hashable, Sendable, Identifiable {
     }
 
     public static func from(dataEventId: String, data: JSONValue, knownBots: [BotSummary] = []) -> BotCallCardData {
-        let runId = data["runId"]?.stringValue ?? data["run_id"]?.stringValue ?? data["id"]?.stringValue ?? dataEventId
-        let botId = data["botId"]?.stringValue ?? data["bot_id"]?.stringValue
+        from(dataEventId: dataEventId, fallbackRowId: dataEventId, data: data, knownBots: knownBots)
+    }
+
+    public static func from(
+        dataEventId: String?,
+        fallbackRowId: String,
+        data: JSONValue,
+        knownBots: [BotSummary] = []
+    ) -> BotCallCardData {
+        let explicitRunId = data["runId"]?.stringValue?.nilIfEmpty
+            ?? data["run_id"]?.stringValue?.nilIfEmpty
+            ?? data["id"]?.stringValue?.nilIfEmpty
+            ?? dataEventId?.nilIfEmpty
+        let botId = (data["botId"]?.stringValue ?? data["bot_id"]?.stringValue)?.nilIfEmpty
         let botName = data["botName"]?.stringValue ?? data["bot_name"]?.stringValue ?? ""
-        let matchedBot = knownBots.first {
-            (botId != nil && $0.id == botId)
-                || (!botName.isEmpty && $0.name.caseInsensitiveCompare(botName) == .orderedSame)
+        let matchedBot: BotSummary? = if let botId {
+            knownBots.first { $0.id == botId }
+        } else if !botName.isEmpty {
+            knownBots.first { $0.name.caseInsensitiveCompare(botName) == .orderedSame }
+        } else {
+            nil
         }
         let botAvatar = data["botAvatar"]?.stringValue
             ?? data["bot_avatar"]?.stringValue
@@ -883,9 +920,9 @@ public struct BotCallCardData: Equatable, Hashable, Sendable, Identifiable {
         let error = data["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
 
         return BotCallCardData(
-            id: runId.isEmpty ? dataEventId : runId,
-            runId: runId.nilIfEmpty,
-            botId: botId?.nilIfEmpty ?? matchedBot?.id,
+            id: explicitRunId ?? fallbackRowId,
+            runId: explicitRunId,
+            botId: botId ?? matchedBot?.id,
             botName: botName.isEmpty ? (matchedBot?.name ?? "") : botName,
             botAvatar: botAvatar?.nilIfEmpty,
             prompt: prompt,
@@ -897,16 +934,19 @@ public struct BotCallCardData: Equatable, Hashable, Sendable, Identifiable {
     }
 
     public static func from(askBotToolCall call: ToolCallRecord, knownBots: [BotSummary] = []) -> BotCallCardData {
-        let runId = call.output?["run_id"]?.stringValue ?? call.output?["runId"]?.stringValue
-        let botId = call.output?["bot_id"]?.stringValue ?? call.output?["botId"]?.stringValue
+        let runId = (call.output?["run_id"]?.stringValue ?? call.output?["runId"]?.stringValue)?.nilIfEmpty
+        let botId = (call.output?["bot_id"]?.stringValue ?? call.output?["botId"]?.stringValue)?.nilIfEmpty
         let botName = call.output?["bot_name"]?.stringValue
             ?? call.output?["botName"]?.stringValue
             ?? call.input["bot_name"]?.stringValue
             ?? call.input["botName"]?.stringValue
             ?? ""
-        let matchedBot = knownBots.first {
-            (botId != nil && $0.id == botId)
-                || (!botName.isEmpty && $0.name.caseInsensitiveCompare(botName) == .orderedSame)
+        let matchedBot: BotSummary? = if let botId {
+            knownBots.first { $0.id == botId }
+        } else if !botName.isEmpty {
+            knownBots.first { $0.name.caseInsensitiveCompare(botName) == .orderedSame }
+        } else {
+            nil
         }
         let botAvatar = call.output?["bot_avatar"]?.stringValue
             ?? call.output?["botAvatar"]?.stringValue
@@ -1054,10 +1094,23 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
                         )
                     )
                 case "data-subagent":
-                    subagentEvents.append(SubagentCardData.from(dataEventId: event.id, data: event.data))
+                    let isSynthetic = event.id.hasPrefix("__synthetic_subagent_")
+                    subagentEvents.append(
+                        SubagentCardData.from(
+                            dataEventId: isSynthetic ? nil : event.id,
+                            fallbackRowId: event.id,
+                            data: event.data
+                        )
+                    )
                 case "data-bot-call":
+                    let isSynthetic = event.id.hasPrefix("__synthetic_bot_call_")
                     botCallEvents.append(
-                        BotCallCardData.from(dataEventId: event.id, data: event.data, knownBots: knownBots)
+                        BotCallCardData.from(
+                            dataEventId: isSynthetic ? nil : event.id,
+                            fallbackRowId: event.id,
+                            data: event.data,
+                            knownBots: knownBots
+                        )
                     )
                 default:
                     break
@@ -1087,6 +1140,7 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
         var subagentEvents: [SubagentCardData] = []
         var botCallEvents: [BotCallCardData] = []
         var inlineTodos: [TodoItem] = []
+        var hasDecodedTodoSnapshot = false
 
         for (offset, part) in message.parts.enumerated() {
             switch part {
@@ -1111,14 +1165,16 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
                 case "data-subagent":
                     subagentEvents.append(
                         SubagentCardData.from(
-                            dataEventId: dataPart.id ?? "subagent-\(offset)",
+                            dataEventId: dataPart.id,
+                            fallbackRowId: "subagent-\(offset)",
                             data: dataPart.data
                         )
                     )
                 case "data-bot-call":
                     botCallEvents.append(
                         BotCallCardData.from(
-                            dataEventId: dataPart.id ?? "bot-call-\(offset)",
+                            dataEventId: dataPart.id,
+                            fallbackRowId: "bot-call-\(offset)",
                             data: dataPart.data,
                             knownBots: knownBots
                         )
@@ -1129,6 +1185,7 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
                        let decoded = try? KorgiCoding.makeDecoder().decode([TodoItem].self, from: encoded)
                     {
                         inlineTodos = decoded
+                        hasDecodedTodoSnapshot = true
                     }
                 default:
                     break
@@ -1153,9 +1210,9 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
             }
         }()
 
-        // Fallback: if no `data-todo` part existed on the message, inspect latest `todo_write` output
-        // so standalone message rendering (e.g. Bookmarks) can still display the checklist.
-        if inlineTodos.isEmpty {
+        // Fallback: if no `data-todo` snapshot decoded on the message, inspect latest `todo_write`
+        // output so standalone message rendering (e.g. Bookmarks) can still display the checklist.
+        if !hasDecodedTodoSnapshot {
             for call in toolCalls.reversed() where call.kind == .todoWrite {
                 if let todosValue = call.output?["todos"],
                    let encoded = try? KorgiCoding.makeEncoder().encode(todosValue),
@@ -1199,8 +1256,12 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
         var scheduledFollowUps: [ScheduledFollowUpCardData] = []
         var httpFetches: [HttpFetchCardData] = []
         var mcpTools: [McpToolCardData] = []
-        var subagents = subagentEvents
-        var botCalls = botCallEvents
+        var subagents: [TrackedChildCard<SubagentCardData>] = subagentEvents.map {
+            TrackedChildCard(card: $0, isFromEvent: true)
+        }
+        var botCalls: [TrackedChildCard<BotCallCardData>] = botCallEvents.map {
+            TrackedChildCard(card: $0, isFromEvent: true)
+        }
 
         for call in toolCalls {
             switch call.kind {
@@ -1230,25 +1291,36 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
             scheduledFollowUps: scheduledFollowUps,
             httpFetches: httpFetches,
             mcpTools: mcpTools,
-            subagents: subagents,
-            botCalls: botCalls,
+            subagents: subagents.map(\.card),
+            botCalls: botCalls.map(\.card),
             inlineTodos: inlineTodos.sorted { $0.position < $1.position },
             sources: sources,
             metadataDurationSeconds: metadataDurationSeconds
         )
     }
 
-    private static func mergeSubagent(_ incoming: SubagentCardData, into list: inout [SubagentCardData]) {
-        if let idx = list.firstIndex(where: { existing in
+    private struct TrackedChildCard<Card> {
+        var card: Card
+        let isFromEvent: Bool
+        var hasMergedToolCall: Bool = false
+    }
+
+    private static func mergeSubagent(
+        _ incoming: SubagentCardData,
+        into list: inout [TrackedChildCard<SubagentCardData>]
+    ) {
+        if let idx = list.firstIndex(where: { entry in
+            let existing = entry.card
             if let existingRun = existing.runId, let incomingRun = incoming.runId {
                 return existingRun == incomingRun
             }
+            guard entry.isFromEvent, !entry.hasMergedToolCall else { return false }
             return existing.agentType == incoming.agentType
                 && !existing.description.isEmpty
                 && existing.description == incoming.description
         }) {
-            let existing = list[idx]
-            list[idx] = SubagentCardData(
+            let existing = list[idx].card
+            list[idx].card = SubagentCardData(
                 id: existing.runId ?? incoming.runId ?? existing.id,
                 runId: existing.runId ?? incoming.runId,
                 agentType: existing.agentType,
@@ -1258,22 +1330,29 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
                 answer: incoming.answer ?? existing.answer,
                 error: incoming.error ?? existing.error
             )
+            list[idx].hasMergedToolCall = true
         } else {
-            list.append(incoming)
+            list.append(TrackedChildCard(card: incoming, isFromEvent: false))
         }
     }
 
-    private static func mergeBotCall(_ incoming: BotCallCardData, into list: inout [BotCallCardData]) {
-        if let idx = list.firstIndex(where: { existing in
+    private static func mergeBotCall(
+        _ incoming: BotCallCardData,
+        into list: inout [TrackedChildCard<BotCallCardData>]
+    ) {
+        if let idx = list.firstIndex(where: { entry in
+            let existing = entry.card
             if let existingRun = existing.runId, let incomingRun = incoming.runId {
                 return existingRun == incomingRun
             }
+            guard entry.isFromEvent, !entry.hasMergedToolCall else { return false }
             return !existing.botName.isEmpty
                 && existing.botName.caseInsensitiveCompare(incoming.botName) == .orderedSame
-                && (existing.prompt == incoming.prompt || existing.prompt.isEmpty || incoming.prompt.isEmpty)
+                && !existing.prompt.isEmpty
+                && existing.prompt == incoming.prompt
         }) {
-            let existing = list[idx]
-            list[idx] = BotCallCardData(
+            let existing = list[idx].card
+            list[idx].card = BotCallCardData(
                 id: existing.runId ?? incoming.runId ?? existing.id,
                 runId: existing.runId ?? incoming.runId,
                 botId: existing.botId ?? incoming.botId,
@@ -1285,8 +1364,9 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
                 answer: incoming.answer ?? existing.answer,
                 error: incoming.error ?? existing.error
             )
+            list[idx].hasMergedToolCall = true
         } else {
-            list.append(incoming)
+            list.append(TrackedChildCard(card: incoming, isFromEvent: false))
         }
     }
 }
