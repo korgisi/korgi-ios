@@ -90,6 +90,25 @@ public enum ToolCallStatus: Equatable, Hashable, Sendable {
             return false
         }
     }
+
+    /// Extracts a human-readable error description from a failed tool/event payload,
+    /// covering common server shapes (`error`, `message`, `detail`, `content`, `reason`)
+    /// and falling back to pretty-printed JSON so failed tool output is never hidden.
+    public static func extractErrorMessage(from output: JSONValue?) -> String? {
+        guard let output else { return nil }
+        if case .object(let dict) = output {
+            for key in ["error", "message", "detail", "content", "reason"] {
+                if let text = dict[key]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !text.isEmpty
+                {
+                    return text
+                }
+            }
+        }
+        guard !output.isEffectivelyEmpty else { return nil }
+        let formatted = output.prettyPrintedString.trimmingCharacters(in: .whitespacesAndNewlines)
+        return formatted.isEmpty ? nil : formatted
+    }
 }
 
 public struct ParsedMcpTool: Equatable, Hashable, Sendable {
@@ -295,9 +314,7 @@ public struct ScheduledFollowUpCardData: Equatable, Hashable, Sendable, Identifi
             ?? toolCall.input["timezone"]?.stringValue
         let parsedDate = scheduledRaw.flatMap { parseScheduleDate($0, timezoneIdentifier: tz) }
         let errorMessage: String? = if toolCall.status == .error {
-            toolCall.output?["message"]?.stringValue
-                ?? toolCall.output?["error"]?.stringValue
-                ?? toolCall.output?["content"]?.stringValue
+            ToolCallStatus.extractErrorMessage(from: toolCall.output)
         } else {
             nil
         }
@@ -798,15 +815,23 @@ public struct SubagentCardData: Equatable, Hashable, Sendable, Identifiable {
         let rawType = data["agentType"]?.stringValue ?? data["agent_type"]?.stringValue ?? "general"
         let description = data["description"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let rawStatus = data["status"]?.stringValue ?? "running"
+        let resolvedStatus = ChildCardStatus(rawValue: rawStatus)
         let stopReason = data["stopReason"]?.stringValue ?? data["stop_reason"]?.stringValue
         let answer = data["answer"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let error = data["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let explicitError = data["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let error: String? = if let explicitError {
+            explicitError
+        } else if resolvedStatus == .failed || ToolCallStatus.isErrorOutput(data) {
+            ToolCallStatus.extractErrorMessage(from: data)
+        } else {
+            nil
+        }
         return SubagentCardData(
             id: explicitRunId ?? fallbackRowId,
             runId: explicitRunId,
             agentType: SubagentKind(rawValue: rawType),
             description: description,
-            status: ChildCardStatus(rawValue: rawStatus),
+            status: resolvedStatus,
             stopReason: stopReason?.nilIfEmpty,
             answer: answer,
             error: error
@@ -833,16 +858,24 @@ public struct SubagentCardData: Equatable, Hashable, Sendable, Identifiable {
             case .error: return "failed"
             }
         }()
+        let resolvedStatus = ChildCardStatus(rawValue: rawStatus)
         let stopReason = call.output?["stop_reason"]?.stringValue ?? call.output?["stopReason"]?.stringValue
         let answer = call.output?["answer"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let error = call.output?["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let explicitError = call.output?["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let error: String? = if let explicitError {
+            explicitError
+        } else if call.status == .error || resolvedStatus == .failed {
+            ToolCallStatus.extractErrorMessage(from: call.output)
+        } else {
+            nil
+        }
 
         return SubagentCardData(
             id: runId?.nilIfEmpty ?? call.toolCallId,
             runId: runId?.nilIfEmpty,
             agentType: SubagentKind(rawValue: rawType),
             description: description.trimmingCharacters(in: .whitespacesAndNewlines),
-            status: ChildCardStatus(rawValue: rawStatus),
+            status: resolvedStatus,
             stopReason: stopReason?.nilIfEmpty,
             answer: answer,
             error: error
@@ -915,9 +948,17 @@ public struct BotCallCardData: Equatable, Hashable, Sendable, Identifiable {
             ?? matchedBot?.avatarEmoji
         let prompt = data["prompt"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let rawStatus = data["status"]?.stringValue ?? "running"
+        let resolvedStatus = ChildCardStatus(rawValue: rawStatus)
         let stopReason = data["stopReason"]?.stringValue ?? data["stop_reason"]?.stringValue
         let answer = data["answer"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let error = data["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let explicitError = data["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let error: String? = if let explicitError {
+            explicitError
+        } else if resolvedStatus == .failed || ToolCallStatus.isErrorOutput(data) {
+            ToolCallStatus.extractErrorMessage(from: data)
+        } else {
+            nil
+        }
 
         return BotCallCardData(
             id: explicitRunId ?? fallbackRowId,
@@ -926,7 +967,7 @@ public struct BotCallCardData: Equatable, Hashable, Sendable, Identifiable {
             botName: botName.isEmpty ? (matchedBot?.name ?? "") : botName,
             botAvatar: botAvatar?.nilIfEmpty,
             prompt: prompt,
-            status: ChildCardStatus(rawValue: rawStatus),
+            status: resolvedStatus,
             stopReason: stopReason?.nilIfEmpty,
             answer: answer,
             error: error
@@ -962,9 +1003,17 @@ public struct BotCallCardData: Equatable, Hashable, Sendable, Identifiable {
             case .error: return "failed"
             }
         }()
+        let resolvedStatus = ChildCardStatus(rawValue: rawStatus)
         let stopReason = call.output?["stop_reason"]?.stringValue ?? call.output?["stopReason"]?.stringValue
         let answer = call.output?["answer"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let error = call.output?["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let explicitError = call.output?["error"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let error: String? = if let explicitError {
+            explicitError
+        } else if call.status == .error || resolvedStatus == .failed {
+            ToolCallStatus.extractErrorMessage(from: call.output)
+        } else {
+            nil
+        }
 
         return BotCallCardData(
             id: runId?.nilIfEmpty ?? call.toolCallId,
@@ -973,7 +1022,7 @@ public struct BotCallCardData: Equatable, Hashable, Sendable, Identifiable {
             botName: botName.isEmpty ? (matchedBot?.name ?? "") : botName,
             botAvatar: botAvatar?.nilIfEmpty,
             prompt: prompt,
-            status: ChildCardStatus(rawValue: rawStatus),
+            status: resolvedStatus,
             stopReason: stopReason?.nilIfEmpty,
             answer: answer,
             error: error
@@ -1309,16 +1358,26 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
         _ incoming: SubagentCardData,
         into list: inout [TrackedChildCard<SubagentCardData>]
     ) {
-        if let idx = list.firstIndex(where: { entry in
-            let existing = entry.card
-            if let existingRun = existing.runId, let incomingRun = incoming.runId {
-                return existingRun == incomingRun
+        let exactIndex: Int? = if let incomingRun = incoming.runId {
+            list.firstIndex { $0.card.runId == incomingRun }
+        } else {
+            nil
+        }
+        let fallbackIndex: Int? = if exactIndex == nil {
+            list.firstIndex { entry in
+                guard entry.isFromEvent, !entry.hasMergedToolCall else { return false }
+                let existing = entry.card
+                if let existingRun = existing.runId, let incomingRun = incoming.runId, existingRun != incomingRun {
+                    return false
+                }
+                return existing.agentType == incoming.agentType
+                    && !existing.description.isEmpty
+                    && existing.description == incoming.description
             }
-            guard entry.isFromEvent, !entry.hasMergedToolCall else { return false }
-            return existing.agentType == incoming.agentType
-                && !existing.description.isEmpty
-                && existing.description == incoming.description
-        }) {
+        } else {
+            nil
+        }
+        if let idx = exactIndex ?? fallbackIndex {
             let existing = list[idx].card
             list[idx].card = SubagentCardData(
                 id: existing.runId ?? incoming.runId ?? existing.id,
@@ -1340,17 +1399,27 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
         _ incoming: BotCallCardData,
         into list: inout [TrackedChildCard<BotCallCardData>]
     ) {
-        if let idx = list.firstIndex(where: { entry in
-            let existing = entry.card
-            if let existingRun = existing.runId, let incomingRun = incoming.runId {
-                return existingRun == incomingRun
+        let exactIndex: Int? = if let incomingRun = incoming.runId {
+            list.firstIndex { $0.card.runId == incomingRun }
+        } else {
+            nil
+        }
+        let fallbackIndex: Int? = if exactIndex == nil {
+            list.firstIndex { entry in
+                guard entry.isFromEvent, !entry.hasMergedToolCall else { return false }
+                let existing = entry.card
+                if let existingRun = existing.runId, let incomingRun = incoming.runId, existingRun != incomingRun {
+                    return false
+                }
+                return !existing.botName.isEmpty
+                    && existing.botName.caseInsensitiveCompare(incoming.botName) == .orderedSame
+                    && !existing.prompt.isEmpty
+                    && existing.prompt == incoming.prompt
             }
-            guard entry.isFromEvent, !entry.hasMergedToolCall else { return false }
-            return !existing.botName.isEmpty
-                && existing.botName.caseInsensitiveCompare(incoming.botName) == .orderedSame
-                && !existing.prompt.isEmpty
-                && existing.prompt == incoming.prompt
-        }) {
+        } else {
+            nil
+        }
+        if let idx = exactIndex ?? fallbackIndex {
             let existing = list[idx].card
             list[idx].card = BotCallCardData(
                 id: existing.runId ?? incoming.runId ?? existing.id,

@@ -950,15 +950,27 @@ enum ChatStatusUpdateFormatter {
             return LiveStatusUpdate(text: formatToolCallStatus(pendingTool))
         }
 
+        // Ignore telemetry-only `.dataEvent` segments (e.g. `data-todo`, `data-step`) when
+        // determining whether prose or reasoning is actively streaming, because later deltas
+        // update the earlier text/reasoning block in place while the data event stays last.
+        let lastContentSegment = turn.segments.last { segment in
+            switch segment {
+            case .text, .reasoning, .toolCall:
+                return true
+            case .dataEvent:
+                return false
+            }
+        }
+
         // Keep the ticker visible when reasoning is actively streaming, even if earlier
         // preamble text already arrived before a tool call.
-        if case .reasoning(let block) = turn.segments.last, !block.isClosed {
+        if case .reasoning(let block) = lastContentSegment, !block.isClosed {
             return LiveStatusUpdate(text: NSLocalizedString("chat.status.thinking", comment: ""))
         }
 
         // Once final prose is actively streaming and no tool/subagent/bot/reasoning is active,
         // hide the status line so the response flows cleanly without a stuck banner.
-        if case .text(let block) = turn.segments.last,
+        if case .text(let block) = lastContentSegment,
            !block.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
             return nil
@@ -968,7 +980,7 @@ enum ChatStatusUpdateFormatter {
             return LiveStatusUpdate(text: formatStepStatus(runningStep.step))
         }
 
-        if case .reasoning = turn.segments.last {
+        if case .reasoning = lastContentSegment {
             return LiveStatusUpdate(text: NSLocalizedString("chat.status.thinking", comment: ""))
         }
 

@@ -519,4 +519,108 @@ struct ToolCardsAndRunInspectorTests {
         #expect(presentation.steps[4].step == "tools")
         #expect(Set(presentation.steps.map(\.id)).count == 5)
     }
+
+    @Test("Failed child-tool outputs surface error text and exact runId matches take precedence over description fallback")
+    func failedChildToolErrorExtractionAndExactRunIdPriority() throws {
+        let message = ChatMessage(
+            id: "a-child-edge",
+            role: .assistant,
+            parts: [
+                // ID-less subagent event precedes an exact-ID subagent event with the same description
+                .data(.init(
+                    type: "data-subagent",
+                    id: nil,
+                    data: .object([
+                        "agentType": .string("research"),
+                        "description": .string("Check sources"),
+                        "status": .string("completed"),
+                        "answer": .string("Separate ID-less activity"),
+                    ])
+                )),
+                .data(.init(
+                    type: "data-subagent",
+                    id: "run-B",
+                    data: .object([
+                        "runId": .string("run-B"),
+                        "agentType": .string("research"),
+                        "description": .string("Check sources"),
+                        "status": .string("running"),
+                    ])
+                )),
+                // ID-less bot-call event precedes an exact-ID bot-call event with the same bot/prompt
+                .data(.init(
+                    type: "data-bot-call",
+                    id: nil,
+                    data: .object([
+                        "botName": .string("Helper"),
+                        "prompt": .string("Review query"),
+                        "status": .string("completed"),
+                        "answer": .string("Separate ID-less consultation"),
+                    ])
+                )),
+                .data(.init(
+                    type: "data-bot-call",
+                    id: "bot-run-B",
+                    data: .object([
+                        "runId": .string("bot-run-B"),
+                        "botName": .string("Helper"),
+                        "prompt": .string("Review query"),
+                        "status": .string("running"),
+                    ])
+                )),
+            ],
+            metadata: [
+                "toolCalls": .array([
+                    // Tool result for run-B must match the exact-ID event, not the earlier ID-less event
+                    .object([
+                        "toolCallId": .string("tc-run-B"),
+                        "toolName": .string("task"),
+                        "input": .object(["agent_type": .string("research"), "description": .string("Check sources")]),
+                        "output": .object(["run_id": .string("run-B"), "status": .string("completed"), "answer": .string("Result for B")]),
+                    ]),
+                    // Failed task with {retry: true, content: "Validation failed"} exposes error text on the card
+                    .object([
+                        "toolCallId": .string("tc-task-fail"),
+                        "toolName": .string("task"),
+                        "input": .object(["agent_type": .string("analyst"), "description": .string("Run query")]),
+                        "output": .object(["retry": .bool(true), "content": .string("Validation failed")]),
+                    ]),
+                    // Tool result for bot-run-B must match exact-ID bot event
+                    .object([
+                        "toolCallId": .string("tc-bot-run-B"),
+                        "toolName": .string("ask_bot"),
+                        "input": .object(["bot_name": .string("Helper"), "prompt": .string("Review query")]),
+                        "output": .object(["run_id": .string("bot-run-B"), "status": .string("completed"), "answer": .string("Bot answer B")]),
+                    ]),
+                    // Failed ask_bot with {retry: true, content: "Bot unavailable"} exposes error text on the card
+                    .object([
+                        "toolCallId": .string("tc-bot-fail"),
+                        "toolName": .string("ask_bot"),
+                        "input": .object(["bot_name": .string("Helper"), "prompt": .string("Second check")]),
+                        "output": .object(["retry": .bool(true), "content": .string("Bot unavailable")]),
+                    ]),
+                ]),
+            ]
+        )
+
+        let presentation = AssistantTurnPresentation.from(message: message)
+
+        // Subagents: ID-less event stays separate, run-B merged with exact-ID event, failed task carries error text
+        try #require(presentation.subagents.count == 3)
+        #expect(presentation.subagents[0].runId == nil)
+        #expect(presentation.subagents[0].answer == "Separate ID-less activity")
+        #expect(presentation.subagents[1].runId == "run-B")
+        #expect(presentation.subagents[1].answer == "Result for B")
+        #expect(presentation.subagents[2].status == .failed)
+        #expect(presentation.subagents[2].error == "Validation failed")
+
+        // Bot calls: ID-less event stays separate, bot-run-B merged with exact-ID event, failed ask_bot carries error text
+        try #require(presentation.botCalls.count == 3)
+        #expect(presentation.botCalls[0].runId == nil)
+        #expect(presentation.botCalls[0].answer == "Separate ID-less consultation")
+        #expect(presentation.botCalls[1].runId == "bot-run-B")
+        #expect(presentation.botCalls[1].answer == "Bot answer B")
+        #expect(presentation.botCalls[2].status == .failed)
+        #expect(presentation.botCalls[2].error == "Bot unavailable")
+    }
 }

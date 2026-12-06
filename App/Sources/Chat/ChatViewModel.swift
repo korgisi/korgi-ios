@@ -1168,7 +1168,7 @@ final class ChatViewModel {
             NSLocalizedString("chat.action.retrying", comment: ""),
             systemImage: "arrow.clockwise"
         )
-        await sendPrompt(text, fileParts: fileParts)
+        await sendPrompt(text, fileParts: fileParts, startAsGoal: false)
     }
 
     /// Branches this non-incognito chat at the given assistant message via `POST /api/v1/chats/{id}/branch`.

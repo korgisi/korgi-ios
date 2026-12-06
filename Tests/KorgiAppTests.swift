@@ -2062,6 +2062,7 @@ struct KorgiAppTests {
     func retryLastAssistantTurnAction() async throws {
         let sentMessageIds = OSAllocatedUnfairLock<[String]>(initialState: [])
         let sentTexts = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let sentGoalFlags = OSAllocatedUnfairLock<[Bool]>(initialState: [])
 
         let urlSession = AppMockURLProtocol.makeSession { request in
             let path = request.url?.path ?? ""
@@ -2074,7 +2075,9 @@ struct KorgiAppTests {
                 {
                     sentMessageIds.withLock { $0.append(id) }
                     let text = parts.compactMap { $0["text"] as? String }.joined()
+                    let isGoal = (json["goal"] as? Bool) ?? false
                     sentTexts.withLock { $0.append(text) }
+                    sentGoalFlags.withLock { $0.append(isGoal) }
                 }
                 let sse = [
                     #"data: {"type":"start","messageId":"msg-retried"}"#,
@@ -2150,14 +2153,20 @@ struct KorgiAppTests {
         await vm.retryAssistantTurn(for: firstAssistant)
         #expect(sentMessageIds.withLock { $0.isEmpty })
 
+        // Arm Goal Mode in the composer before retrying an ordinary turn: Retry must still send an ordinary turn
+        vm.goalModeEnabled = true
+
         await vm.retryAssistantTurn(for: lastAssistant)
         await vm.waitForActiveStream()
 
         let ids = sentMessageIds.withLock { $0 }
         let texts = sentTexts.withLock { $0 }
+        let goalFlags = sentGoalFlags.withLock { $0 }
         try #require(ids.count == 1)
         #expect(ids[0] != "u2")
         #expect(texts == ["Second prompt"])
+        #expect(goalFlags == [false])
+        #expect(vm.goalModeEnabled == true)
         #expect(vm.thoughtDurationByRunId["run-retried"] != nil)
 
         // Scheduled-run boundary: Retry must not cross a data-scheduled-trigger to resend an earlier user message
@@ -2626,6 +2635,25 @@ struct KorgiAppTests {
             turn: state
         )
         #expect(whileStreamingText == nil)
+
+        // Telemetry-only events (such as data-todo) arriving mid-prose must not resurrect "Processing…"
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"data-todo","data":{"items":[{"id":"td-1","content":"Summarize headlines","status":"completed","position":0}]}}"#
+            )
+        )
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"text-delta","id":"t1","delta":" More details follow."}"#
+            )
+        )
+        let whileStreamingAfterTelemetry = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(whileStreamingAfterTelemetry == nil)
 
         // If reasoning begins AFTER earlier preamble text, the status ticker reappears with "Thinking…"
         ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"text-end","id":"t1"}"#))
