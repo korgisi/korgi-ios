@@ -118,7 +118,9 @@ struct LoginView: View {
                         HStack(spacing: 8) {
                             if isSubmitting {
                                 ProgressView()
+                                    .controlSize(.small)
                                     .tint(.white)
+                                    .frame(width: 18, height: 18)
                             }
                             Text(
                                 isSubmitting
@@ -126,8 +128,9 @@ struct LoginView: View {
                                     : NSLocalizedString("login.submit", comment: "")
                             )
                             .fontWeight(.semibold)
+                            .lineLimit(1)
                         }
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 22)
                         .padding(.vertical, 6)
                     }
                     .buttonStyle(.borderedProminent)

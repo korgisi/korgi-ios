@@ -33,6 +33,7 @@ struct BookmarksView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var activeAttachmentSheet: BookmarkAttachmentSheet?
+    @State private var expandedBookmarkIds: Set<String> = []
     @State private var isPreparingFileAction = false
     @State private var fileActionError: String?
 
@@ -161,9 +162,20 @@ struct BookmarksView: View {
                     sourceChatTitle: viewModel.displaySourceChatTitle(for: bookmark),
                     isSourceChatDeleted: viewModel.isKnownDeletedSourceChat(bookmark),
                     isOpeningSourceChat: viewModel.openingSourceChatForMessageId == bookmark.id,
+                    isExpanded: expandedBookmarkIds.contains(bookmark.id),
                     knownBots: controller.cachedBots,
                     transferManager: controller.attachmentTransferManager,
                     attachmentActions: attachmentActions,
+                    onToggleExpanded: {
+                        triggerHaptic(.light)
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                            if expandedBookmarkIds.contains(bookmark.id) {
+                                expandedBookmarkIds.remove(bookmark.id)
+                            } else {
+                                expandedBookmarkIds.insert(bookmark.id)
+                            }
+                        }
+                    },
                     onTapSourceHeader: {
                         Task {
                             await viewModel.openSourceChat(
@@ -380,16 +392,22 @@ struct BookmarksView: View {
 // MARK: - Bookmark Card
 
 private struct BookmarkCardView: View {
+    private static let collapsedMaxHeight: CGFloat = 180
+
     let bookmark: ChatMessage
     let sourceChatTitle: String?
     let isSourceChatDeleted: Bool
     let isOpeningSourceChat: Bool
+    let isExpanded: Bool
     let knownBots: [BotSummary]
     let transferManager: AttachmentTransferManager
     let attachmentActions: AttachmentActions
+    let onToggleExpanded: () -> Void
     let onTapSourceHeader: () -> Void
     let onOpenSources: ([SourceCitation]) -> Void
     let onOpenActivity: (AssistantTurnPresentation) -> Void
+
+    @State private var isOverflowing: Bool = false
 
     private var headerTitle: String {
         if let sourceChatTitle, !sourceChatTitle.isEmpty {
@@ -406,6 +424,10 @@ private struct BookmarkCardView: View {
             return nil
         }
         return raw.split(separator: "/").last.map(String.init) ?? raw
+    }
+
+    private var isCollapsedPreview: Bool {
+        !isExpanded && isOverflowing
     }
 
     var body: some View {
@@ -450,28 +472,94 @@ private struct BookmarkCardView: View {
             Divider()
                 .overlay(KorgiTheme.border.opacity(0.6))
 
-            StoredMessageRow(
-                message: bookmark,
-                transferManager: transferManager,
-                attachmentActions: attachmentActions,
-                knownBots: knownBots,
-                showInlineTodos: true,
-                onOpenSources: onOpenSources,
-                onOpenActivity: onOpenActivity
-            )
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            ZStack(alignment: .bottom) {
+                StoredMessageRow(
+                    message: bookmark,
+                    transferManager: transferManager,
+                    attachmentActions: attachmentActions,
+                    knownBots: knownBots,
+                    showInlineTodos: true,
+                    onOpenSources: onOpenSources,
+                    onOpenActivity: onOpenActivity
+                )
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .fixedSize(horizontal: false, vertical: true)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear
+                            .onAppear {
+                                updateOverflow(height: geo.size.height)
+                            }
+                            .onChange(of: geo.size.height) { _, newHeight in
+                                updateOverflow(height: newHeight)
+                            }
+                    }
+                )
+                .allowsHitTesting(!isCollapsedPreview)
+                .frame(
+                    maxHeight: isExpanded ? nil : Self.collapsedMaxHeight,
+                    alignment: .top
+                )
+                .clipped()
 
-            if let modelName = shortModelName {
-                HStack(spacing: 6) {
-                    Image(systemName: "bookmark.fill")
-                        .font(.caption2)
-                        .foregroundStyle(KorgiTheme.primary)
-                    Text(modelName)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(KorgiTheme.textMuted)
-                        .lineLimit(1)
-                    Spacer()
+                if isCollapsedPreview {
+                    LinearGradient(
+                        colors: [
+                            KorgiTheme.surface.opacity(0.0),
+                            KorgiTheme.surface.opacity(0.88),
+                            KorgiTheme.surface,
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 52)
+                    .allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if isCollapsedPreview {
+                    onToggleExpanded()
+                }
+            }
+
+            if shortModelName != nil || isOverflowing {
+                HStack(spacing: 8) {
+                    if let modelName = shortModelName {
+                        HStack(spacing: 6) {
+                            Image(systemName: "bookmark.fill")
+                                .font(.caption2)
+                                .foregroundStyle(KorgiTheme.primary)
+                            Text(modelName)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(KorgiTheme.textMuted)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 8)
+
+                    if isOverflowing {
+                        Button(action: onToggleExpanded) {
+                            HStack(spacing: 4) {
+                                Text(
+                                    isExpanded
+                                        ? NSLocalizedString("bookmarks.action.show_less", comment: "")
+                                        : NSLocalizedString("bookmarks.action.show_more", comment: "")
+                                )
+                                .font(.caption.weight(.semibold))
+                                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                                    .accessibilityHidden(true)
+                            }
+                            .foregroundStyle(KorgiTheme.primary)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("bookmarks.card.\(bookmark.id).expand_toggle")
+                    }
                 }
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
@@ -482,6 +570,13 @@ private struct BookmarkCardView: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75)
         )
+    }
+
+    private func updateOverflow(height: CGFloat) {
+        let overflowing = height > Self.collapsedMaxHeight + 8
+        if isOverflowing != overflowing {
+            isOverflowing = overflowing
+        }
     }
 
     private func formattedDate(_ date: Date) -> String {

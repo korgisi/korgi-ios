@@ -94,7 +94,9 @@ struct ServerOnboardingView: View {
                         HStack(spacing: 8) {
                             if isVerifying {
                                 ProgressView()
+                                    .controlSize(.small)
                                     .tint(.white)
+                                    .frame(width: 18, height: 18)
                             }
                             Text(
                                 isVerifying
@@ -102,8 +104,9 @@ struct ServerOnboardingView: View {
                                     : NSLocalizedString("onboarding.continue", comment: "")
                             )
                             .fontWeight(.semibold)
+                            .lineLimit(1)
                         }
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 22)
                         .padding(.vertical, 6)
                     }
                     .buttonStyle(.borderedProminent)

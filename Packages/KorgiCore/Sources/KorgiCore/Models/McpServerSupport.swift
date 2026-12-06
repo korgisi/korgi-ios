@@ -56,14 +56,11 @@ public struct McpServerPreset: Equatable, Hashable, Sendable, Identifiable {
     public static let parallel = McpServerPreset(
         id: "parallel",
         name: "Parallel",
-        url: "https://mcp.parallel.ai/mcp",
-        authType: .headers,
+        url: "https://mcp.parallel.ai/mcp?login",
+        authType: .oauth,
         category: .webSearch,
         systemImage: "magnifyingglass.circle",
-        summaryLocalizationKey: "settings.mcp.preset.parallel.summary",
-        headerTemplates: [
-            McpHeaderTemplate(name: "x-api-key", valuePlaceholder: "Parallel API key")
-        ]
+        summaryLocalizationKey: "settings.mcp.preset.parallel.summary"
     )
 
     public static let tavily = McpServerPreset(

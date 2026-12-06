@@ -43,6 +43,7 @@ struct ChatScreenView: View {
     let showDrawerButton: Bool
     let onOpenDrawer: () -> Void
     let onOpenNotifications: () -> Void
+    let onCreateBotTapped: () -> Void
     let onEditBotTapped: (BotSummary) -> Void
     let onManageBotMemoryTapped: (BotSummary) -> Void
     let onResetBotConversationTapped: (BotSummary) -> Void
@@ -51,6 +52,7 @@ struct ChatScreenView: View {
     let onOpenBranchedChat: (ChatDetail) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .largeTitle) private var botEmojiSize: CGFloat = 52
     @ScaledMetric(relativeTo: .largeTitle) private var incognitoHeroSize: CGFloat = 42
@@ -280,14 +282,39 @@ struct ChatScreenView: View {
                 } else {
                     incognitoToolbarButton
 
-                    Button {
-                        KeyboardDismiss.dismiss()
-                        viewModel.resetForNewChat()
+                    Menu {
+                        Button {
+                            KeyboardDismiss.dismiss()
+                            if hapticsEnabled {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                            viewModel.resetForNewChat()
+                        } label: {
+                            Label(
+                                NSLocalizedString("chat.nav.new_chat", comment: ""),
+                                systemImage: "square.and.pencil"
+                            )
+                        }
+
+                        Button {
+                            KeyboardDismiss.dismiss()
+                            if hapticsEnabled {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                            onCreateBotTapped()
+                        } label: {
+                            Label(
+                                NSLocalizedString("chat.nav.new_bot", comment: ""),
+                                systemImage: "sparkles"
+                            )
+                        }
+                        .disabled(viewModel.isOffline)
                     } label: {
                         Image(systemName: "square.and.pencil")
                             .foregroundStyle(KorgiTheme.textPrimary)
                     }
-                    .accessibilityLabel(NSLocalizedString("chat.nav.new_chat", comment: ""))
+                    .accessibilityLabel(NSLocalizedString("chat.nav.new_menu", comment: ""))
+                    .accessibilityIdentifier("chat.new_menu_button")
                 }
             }
         }
@@ -595,23 +622,18 @@ struct ChatScreenView: View {
                                     .font(.system(size: incognitoHeroSize))
                                     .foregroundStyle(KorgiTheme.incognito)
                                     .accessibilityHidden(true)
+                                Text(NSLocalizedString("chat.incognito.banner", comment: ""))
+                                    .font(.subheadline)
+                                    .foregroundStyle(KorgiTheme.textSecondary)
+                                    .multilineTextAlignment(.center)
                             } else {
                                 Image("LaunchLogo")
                                     .interpolation(.none)
                                     .resizable()
                                     .scaledToFit()
-                                    .frame(height: 76)
+                                    .frame(height: 88)
+                                    .opacity(colorScheme == .dark ? 0.22 : 0.18)
                                     .accessibilityHidden(true)
-                            }
-                            Text(NSLocalizedString("chat.empty.greeting", comment: ""))
-                                .font(.title.bold())
-                                .foregroundStyle(KorgiTheme.textPrimary)
-                                .accessibilityAddTraits(.isHeader)
-                            if viewModel.isIncognito {
-                                Text(NSLocalizedString("chat.incognito.banner", comment: ""))
-                                    .font(.subheadline)
-                                    .foregroundStyle(KorgiTheme.textSecondary)
-                                    .multilineTextAlignment(.center)
                             }
                         }
                         .padding(.horizontal, 24)
@@ -708,6 +730,14 @@ struct ChatScreenView: View {
                             .id(message.id)
                         }
 
+                        let answeredRequests = viewModel.answeredDisplayRequests
+                        if !answeredRequests.isEmpty {
+                            ForEach(answeredRequests) { request in
+                                pendingRequestCard(request)
+                                    .id(Self.pendingRequestAnchorID(for: request.id))
+                            }
+                        }
+
                         if let streamingTurn = viewModel.streamingTurn {
                             StreamingAssistantRow(
                                 turn: streamingTurn,
@@ -730,9 +760,9 @@ struct ChatScreenView: View {
                                 .id("chat-persisted-todos")
                         }
 
-                        let visiblePendingRequests = viewModel.displayPendingRequests
-                        if !visiblePendingRequests.isEmpty {
-                            ForEach(visiblePendingRequests) { request in
+                        let activePendingRequests = viewModel.activeDisplayPendingRequests
+                        if !activePendingRequests.isEmpty {
+                            ForEach(activePendingRequests) { request in
                                 pendingRequestCard(request)
                                     .id(Self.pendingRequestAnchorID(for: request.id))
                             }

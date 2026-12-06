@@ -16,6 +16,19 @@ struct AnsweredRequestRecord: Equatable, Hashable {
         repliedInChatText != nil
     }
 
+    var compactAnswerSummary: String? {
+        if let replyText = repliedInChatText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !replyText.isEmpty
+        {
+            return replyText
+        }
+        let answers = entries
+            .map { $0.answer.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !answers.isEmpty else { return nil }
+        return answers.joined(separator: " · ")
+    }
+
     static func question(entries: [(question: String, answer: String)]) -> AnsweredRequestRecord {
         AnsweredRequestRecord(
             entries: entries.enumerated().map { offset, entry in
@@ -81,6 +94,9 @@ struct PendingQuestionCardView: View {
     let isOffline: Bool
     let onSubmit: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isAnsweredExpanded: Bool = false
+
     private var isAnswered: Bool {
         request.status == .answered || submissionState.answeredRecord != nil
     }
@@ -93,19 +109,30 @@ struct PendingQuestionCardView: View {
         !isOffline && !isSubmitting && !isAnswered && draft.isComplete
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            cardHeader
+    private var answeredSummaryLine: String {
+        if let summary = submissionState.answeredRecord?.compactAnswerSummary {
+            return summary
+        }
+        return "\(headerTitle) · \(NSLocalizedString("chat.hitl.status.answered", comment: ""))"
+    }
 
-            if let record = submissionState.answeredRecord {
-                answeredBody(record)
-            } else if request.status == .answered {
-                genericAnsweredBody
+    private var canExpandAnsweredDetails: Bool {
+        guard let record = submissionState.answeredRecord else { return false }
+        return !record.entries.isEmpty || record.repliedInChatText != nil
+    }
+
+    var body: some View {
+        Group {
+            if isAnswered {
+                answeredCollapsibleCard
             } else {
-                interactiveBody
+                VStack(alignment: .leading, spacing: 14) {
+                    cardHeader
+                    interactiveBody
+                }
+                .padding(14)
             }
         }
-        .padding(14)
         .background(cardBackground)
         .overlay(cardBorder)
         .shadow(
@@ -113,10 +140,75 @@ struct PendingQuestionCardView: View {
             radius: isHighlighted ? 12 : 6,
             y: 2
         )
-        .animation(.easeInOut(duration: 0.25), value: isHighlighted)
-        .animation(.easeInOut(duration: 0.2), value: isAnswered)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isHighlighted)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isAnswered)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.pending_question.\(request.id)")
+    }
+
+    private var answeredCollapsibleCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    isAnsweredExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.green)
+                        .accessibilityHidden(true)
+
+                    Text(answeredSummaryLine)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Spacer(minLength: 6)
+
+                    if let record = submissionState.answeredRecord, record.isViaChatMessage {
+                        Text(NSLocalizedString("chat.hitl.status.replied_in_chat", comment: ""))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.green.opacity(0.14), in: Capsule())
+                            .fixedSize()
+                    }
+
+                    if canExpandAnsweredDetails {
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textMuted)
+                            .rotationEffect(.degrees(isAnsweredExpanded ? 180 : 0))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canExpandAnsweredDetails)
+            .accessibilityIdentifier("chat.pending_question.\(request.id).answered_toggle")
+            .accessibilityValue(
+                isAnsweredExpanded
+                    ? NSLocalizedString("settings.mcp.tools.a11y.expanded", comment: "")
+                    : NSLocalizedString("settings.mcp.tools.a11y.collapsed", comment: "")
+            )
+
+            if isAnsweredExpanded, let record = submissionState.answeredRecord {
+                Divider()
+                    .overlay(KorgiTheme.border.opacity(0.45))
+                    .padding(.horizontal, 12)
+
+                answeredBody(record)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 12)
+            }
+        }
     }
 
     private var cardHeader: some View {
@@ -423,34 +515,44 @@ struct PendingQuestionCardView: View {
                     .font(.caption2)
                     .foregroundStyle(KorgiTheme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(0)
 
                 Spacer(minLength: 8)
 
+                let submitTitle = payload.isMultiQuestion
+                    ? NSLocalizedString("chat.hitl.submit_answers", comment: "")
+                    : NSLocalizedString("chat.hitl.submit_answer", comment: "")
+                let isPrimaryFilled = canSubmit || isSubmitting
+
                 Button(action: onSubmit) {
-                    HStack(spacing: 6) {
+                    ZStack {
+                        Text(submitTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .opacity(isSubmitting ? 0 : 1)
+
                         if isSubmitting {
                             ProgressView()
                                 .controlSize(.small)
                                 .tint(.white)
                         }
-                        Text(
-                            payload.isMultiQuestion
-                                ? NSLocalizedString("chat.hitl.submit_answers", comment: "")
-                                : NSLocalizedString("chat.hitl.submit_answer", comment: "")
-                        )
-                        .font(.subheadline.weight(.semibold))
                     }
-                    .foregroundStyle(canSubmit ? Color.white : KorgiTheme.textMuted)
+                    .foregroundStyle(isPrimaryFilled ? Color.white : KorgiTheme.textMuted)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .frame(minHeight: 44)
                     .background(
-                        canSubmit ? KorgiTheme.primary : KorgiTheme.surfaceSubtle,
+                        isPrimaryFilled
+                            ? KorgiTheme.primary.opacity(isSubmitting ? 0.85 : 1)
+                            : KorgiTheme.surfaceSubtle,
                         in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                     )
                 }
                 .buttonStyle(.plain)
                 .disabled(!canSubmit)
+                .layoutPriority(1)
+                .accessibilityLabel(submitTitle)
                 .accessibilityIdentifier("chat.pending_question.\(request.id).submit")
             }
         }
@@ -522,13 +624,17 @@ struct PendingQuestionCardView: View {
         return selected ? "largecircle.fill.circle" : "circle"
     }
 
+    private var cardCornerRadius: CGFloat {
+        isAnswered ? 14 : 16
+    }
+
     private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
+        RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
             .fill(isHighlighted ? Color.orange.opacity(0.14) : KorgiTheme.surface)
     }
 
     private var cardBorder: some View {
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
+        RoundedRectangle(cornerRadius: cardCornerRadius, style: .continuous)
             .stroke(
                 isHighlighted
                     ? Color.orange.opacity(0.85)
@@ -758,16 +864,20 @@ struct PendingPermissionCardView: View {
                 onDecide(.deny)
             } label: {
                 HStack(spacing: 6) {
-                    if submissionState.submittingDecision == .deny {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.bold))
-                            .accessibilityHidden(true)
+                    Group {
+                        if submissionState.submittingDecision == .deny {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.bold))
+                                .accessibilityHidden(true)
+                        }
                     }
+                    .frame(width: 16, height: 16)
                     Text(NSLocalizedString("chat.hitl.permission.deny", comment: ""))
                         .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(.red)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -785,17 +895,21 @@ struct PendingPermissionCardView: View {
                 onDecide(.allow)
             } label: {
                 HStack(spacing: 6) {
-                    if submissionState.submittingDecision == .allow {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(.white)
-                    } else {
-                        Image(systemName: "checkmark")
-                            .font(.caption.weight(.bold))
-                            .accessibilityHidden(true)
+                    Group {
+                        if submissionState.submittingDecision == .allow {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        } else {
+                            Image(systemName: "checkmark")
+                                .font(.caption.weight(.bold))
+                                .accessibilityHidden(true)
+                        }
                     }
+                    .frame(width: 16, height: 16)
                     Text(NSLocalizedString("chat.hitl.permission.allow", comment: ""))
                         .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, minHeight: 44)

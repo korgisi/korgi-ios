@@ -6,11 +6,11 @@ import UIKit
 ///
 /// Features:
 /// - Compact top nav items (Artifacts, Bookmarks, Notifications with unread badge).
-/// - Persistent Bots roster directly above conversations (with `+` create button, live presence,
+/// - Persistent Bots roster directly above conversations (with live presence,
 ///   and context actions for Edit, Memory, Reset conversation, Delete).
 /// - Server-grouped recency sections (`Pinned`, `Today`, `This Week`, `This Month`, `Older`) for
 ///   regular chats with smooth icon-only swipe actions, long-press context menu, and haptics.
-/// - Floating bottom dock: Settings circular button, crisp Search pill, and solid New Chat button.
+/// - Floating bottom dock: Settings circular button, crisp Search pill, and New Chat / New Bot menu.
 struct SidebarView: View {
     @Bindable var controller: AppSessionController
     let session: ActiveServerSession
@@ -99,7 +99,7 @@ struct SidebarView: View {
                 await controller.refreshUnreadNotifications()
             }
         }
-        .background(KorgiSunbeamBackground())
+        .background(KorgiTheme.background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             bottomDock
         }
@@ -316,35 +316,13 @@ struct SidebarView: View {
     private var botsRosterSection: some View {
         if searchQuery.isEmpty || !displayedBots.isEmpty {
             LazyVStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(NSLocalizedString("sidebar.nav.bots", comment: ""))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.textMuted)
-                        .accessibilityAddTraits(.isHeader)
-
-                    Spacer()
-
-                    Button {
-                        KeyboardDismiss.dismiss()
-                        closeAnyOpenSwipe()
-                        triggerHaptic(.light)
-                        onCreateBot()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(KorgiTheme.textSecondary)
-                            .frame(width: 24, height: 24)
-                            .background(KorgiTheme.surfaceSubtle, in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(controller.isOffline)
-                    .accessibilityLabel(NSLocalizedString("chat.empty.create_bot", comment: ""))
-                    .accessibilityIdentifier("sidebar.bots.add_button")
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, 3)
+                Text(NSLocalizedString("sidebar.nav.bots", comment: ""))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(KorgiTheme.textMuted)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, 3)
 
                 if controller.cachedBots.isEmpty {
                     Button {
@@ -821,11 +799,31 @@ struct SidebarView: View {
             .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
             .keepKeyboardOpenOnTap()
 
-            Button {
-                KeyboardDismiss.dismiss()
-                closeAnyOpenSwipe()
-                triggerHaptic(.light)
-                onStartNewChat()
+            Menu {
+                Button {
+                    KeyboardDismiss.dismiss()
+                    closeAnyOpenSwipe()
+                    triggerHaptic(.light)
+                    onStartNewChat()
+                } label: {
+                    Label(
+                        NSLocalizedString("chat.nav.new_chat", comment: ""),
+                        systemImage: "square.and.pencil"
+                    )
+                }
+
+                Button {
+                    KeyboardDismiss.dismiss()
+                    closeAnyOpenSwipe()
+                    triggerHaptic(.light)
+                    onCreateBot()
+                } label: {
+                    Label(
+                        NSLocalizedString("chat.nav.new_bot", comment: ""),
+                        systemImage: "sparkles"
+                    )
+                }
+                .disabled(controller.isOffline)
             } label: {
                 Image(systemName: "square.and.pencil")
                     .font(.body.weight(.semibold))
@@ -835,7 +833,8 @@ struct SidebarView: View {
                     .shadow(color: .black.opacity(0.14), radius: 10, y: 3)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(NSLocalizedString("chat.nav.new_chat", comment: ""))
+            .accessibilityLabel(NSLocalizedString("chat.nav.new_menu", comment: ""))
+            .accessibilityIdentifier("sidebar.new_menu_button")
         }
         .padding(.horizontal, 14)
         .padding(.top, 10)
