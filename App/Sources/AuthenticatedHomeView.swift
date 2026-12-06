@@ -165,9 +165,6 @@ struct AuthenticatedHomeView: View {
                                 systemImage: "sparkles"
                             )
                         }
-                    },
-                    onResetConversation: { updated in
-                        activeChatViewModel.applyConversationReset(bot: updated)
                     }
                 )
             }
@@ -208,6 +205,10 @@ struct AuthenticatedHomeView: View {
             }
             .onChange(of: controller.lastBotUpdatedSignal) { _, _ in
                 activeChatViewModel.syncActiveBot(from: controller.cachedBots)
+            }
+            .onChange(of: controller.lastBotConversationResetSignal) { _, signal in
+                guard let signal else { return }
+                activeChatViewModel.applyConversationReset(bot: signal.bot)
             }
             .onChange(of: controller.lastBookmarkChangedSignal) { _, signal in
                 guard let signal else { return }
@@ -444,16 +445,32 @@ struct AuthenticatedHomeView: View {
     }
 
     private func selectBot(_ bot: BotSummary, scrollTarget: ChatScrollTarget? = nil) {
+        let latest = controller.cachedBots.first(where: { $0.id == bot.id }) ?? bot
+        guard let botChatId = latest.chatId else {
+            // Legacy offline cache record predating canonical `chatId`: resolve from server
+            // before opening so we never route to a bogus `bot.id` conversation.
+            guard !controller.isOffline else { return }
+            Task {
+                _ = await controller.refreshBots()
+                if let resolved = controller.cachedBots.first(where: { $0.id == bot.id }),
+                   resolved.chatId != nil
+                {
+                    selectBot(resolved, scrollTarget: scrollTarget)
+                }
+            }
+            return
+        }
+
         bookmarksViewModel.cancelPendingNavigation()
         if activeDestination == .chat,
            activeChatViewModel.isExistingChat,
-           activeChatViewModel.chatId == bot.chatId
+           activeChatViewModel.chatId == botChatId
         {
             if let scrollTarget {
                 activeChatViewModel.applyScrollTarget(scrollTarget)
             }
             Task {
-                await controller.markNotificationsRead(forChatId: bot.chatId)
+                await controller.markNotificationsRead(forChatId: botChatId)
                 await activeChatViewModel.handleForegroundResume()
             }
             setDrawer(open: false)
@@ -463,14 +480,14 @@ struct AuthenticatedHomeView: View {
         activeChatViewModel.disconnectStream()
         activeChatViewModel = ChatViewModel(
             controller: controller,
-            chatId: bot.chatId,
-            initialTitle: bot.name,
+            chatId: botChatId,
+            initialTitle: latest.name,
             initialModelId: nil,
             isIncognito: false,
-            botId: bot.id,
-            bot: bot,
-            initialGoalDetail: controller.liveGoalStatusByChatId[bot.chatId]?.goal,
-            initialGoalStatus: controller.effectiveGoalStatus(for: bot),
+            botId: latest.id,
+            bot: latest,
+            initialGoalDetail: controller.liveGoalStatusByChatId[botChatId]?.goal,
+            initialGoalStatus: controller.effectiveGoalStatus(for: latest),
             initialScrollTarget: scrollTarget
         )
         if let scrollTarget {
@@ -484,8 +501,7 @@ struct AuthenticatedHomeView: View {
     private func performResetBotConversation(_ bot: BotSummary) {
         Task {
             do {
-                let updated = try await controller.resetBotConversation(id: bot.id)
-                activeChatViewModel.applyConversationReset(bot: updated)
+                _ = try await controller.resetBotConversation(id: bot.id)
             } catch let error as KorgiAPIError {
                 comingSoonAlert = (
                     NSLocalizedString("sidebar.error.title", comment: ""),

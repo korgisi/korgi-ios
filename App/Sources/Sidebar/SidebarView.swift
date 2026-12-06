@@ -425,6 +425,7 @@ struct SidebarView: View {
         let isSelected = selectedBotId == bot.id
         let isConfirmingDelete = botToDelete?.id == bot.id
         let goalStatusRaw = controller.effectiveGoalStatus(for: bot)
+        let isUnresolvedOffline = bot.chatId == nil && controller.isOffline
 
         return Button {
             closeAnyOpenSwipe()
@@ -441,7 +442,7 @@ struct SidebarView: View {
                         .lineLimit(1)
 
                     if let goalStatusRaw, !goalStatusRaw.isEmpty {
-                        sidebarGoalStatusBadge(rawStatus: goalStatusRaw, chatId: bot.chatId)
+                        sidebarGoalStatusBadge(rawStatus: goalStatusRaw, chatId: bot.chatId ?? bot.id)
                     } else if let description = bot.description?.trimmingCharacters(in: .whitespacesAndNewlines),
                               !description.isEmpty
                     {
@@ -465,7 +466,7 @@ struct SidebarView: View {
                     .background(Color.orange.opacity(0.14), in: Capsule())
                     .accessibilityLabel(NSLocalizedString("sidebar.badge.waiting_input", comment: ""))
                     .accessibilityIdentifier("sidebar.bot.\(bot.id).waiting_badge")
-                } else if controller.isChatRunning(bot.chatId) {
+                } else if let botChatId = bot.chatId, controller.isChatRunning(botChatId) {
                     ProgressView()
                         .controlSize(.mini)
                         .tint(KorgiTheme.primary)
@@ -480,6 +481,7 @@ struct SidebarView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .opacity(isUnresolvedOffline ? 0.55 : 1)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(
@@ -502,6 +504,7 @@ struct SidebarView: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
+        .disabled(isUnresolvedOffline)
         .accessibilityIdentifier("sidebar.bot_row.\(bot.id)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {

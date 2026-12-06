@@ -22,7 +22,7 @@ public enum BotAvatarPresets {
 /// User-created Korgi bot returned by `/api/v1/bots`.
 public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let id: String
-    public let chatId: String
+    public let chatId: String?
     public let name: String
     public let description: String?
     public let avatar: String?
@@ -64,9 +64,8 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
         updatedAt: Date? = nil
     ) {
         self.id = id
-        self.chatId = (chatId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? chatId!
-            : id
+        let trimmedChatId = chatId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.chatId = (trimmedChatId?.isEmpty == false) ? trimmedChatId : nil
         self.name = name
         self.description = description
         self.avatar = avatar
@@ -91,7 +90,7 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
     ) {
         self.init(
             id: id,
-            chatId: id,
+            chatId: nil,
             name: name,
             description: nil,
             avatar: avatarEmoji,
@@ -127,9 +126,8 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
         let decodedLastActivity = try container.decodeIfPresent(Date.self, forKey: .lastActivityAt)
 
         self.id = decodedId
-        self.chatId = (decodedChatId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? decodedChatId!
-            : decodedId
+        let trimmedChatId = decodedChatId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.chatId = (trimmedChatId?.isEmpty == false) ? trimmedChatId : nil
         self.name = try container.decode(String.self, forKey: .name)
         self.description = try container.decodeIfPresent(String.self, forKey: .description)
         self.avatar = try container.decodeIfPresent(String.self, forKey: .avatar)
@@ -149,7 +147,7 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(id, forKey: .id)
-        try container.encode(chatId, forKey: .chatId)
+        try container.encodeIfPresent(chatId, forKey: .chatId)
         try container.encode(name, forKey: .name)
         try container.encodeIfPresent(description, forKey: .description)
         try container.encodeIfPresent(avatar, forKey: .avatar)

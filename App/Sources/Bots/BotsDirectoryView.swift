@@ -427,6 +427,7 @@ struct BotsDirectoryView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(bot.chatId == nil && controller.isOffline)
             .accessibilityIdentifier("bots.directory.row.\(bot.id)")
 
             Menu {

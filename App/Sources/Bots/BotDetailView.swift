@@ -46,6 +46,7 @@ struct BotDetailView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(KorgiTheme.primary)
+                .disabled(bot.chatId == nil && controller.isOffline)
                 .accessibilityIdentifier("bots.detail.open_chat_button")
 
                 if let persona = bot.persona,

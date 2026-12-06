@@ -175,7 +175,7 @@ struct BotEditorSheet: View {
                     Button(NSLocalizedString("common.cancel", comment: "")) {
                         dismiss()
                     }
-                    .disabled(isSaving || isDeleting)
+                    .disabled(isSaving || isResetting || isDeleting)
                 }
 
                 ToolbarItem(placement: .confirmationAction) {
@@ -244,7 +244,7 @@ struct BotEditorSheet: View {
                 }
             }
         }
-        .interactiveDismissDisabled(isSaving || isDeleting)
+        .interactiveDismissDisabled(isSaving || isResetting || isDeleting)
         .presentationCornerRadius(32)
     }
 

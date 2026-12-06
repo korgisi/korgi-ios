@@ -1051,11 +1051,12 @@ struct KorgiAppTests {
         }
 
         // Open the bot's single canonical chat & verify ChatViewModel syncs edits, resets conversation, and resets on bot deletion
+        let coderChatId = try #require(coder.chatId)
         let chatVM = ChatViewModel(
             controller: controller,
             bot: coder,
             initialDetail: ChatDetail(
-                id: coder.chatId,
+                id: coderChatId,
                 botId: coder.id,
                 title: coder.name,
                 modelId: "openai/gpt-4o-mini",
@@ -1076,7 +1077,7 @@ struct KorgiAppTests {
         #expect(chatVM.canToggleIncognito == false)
         #expect(chatVM.activeBot?.defaultModelId == "anthropic/claude-sonnet-4")
 
-        controller.updateLocalChatWaitingState(chatId: coder.chatId, waitingRunId: "run-wait-1")
+        controller.updateLocalChatWaitingState(chatId: coderChatId, waitingRunId: "run-wait-1")
         #expect(controller.isBotWaitingInput(controller.cachedBots[0]) == true)
 
         let edited = try await controller.updateBot(
@@ -1092,8 +1093,9 @@ struct KorgiAppTests {
         #expect(chatVM.activeBot?.defaultModelId == nil)
         #expect(chatVM.selectedModelId == nil)
 
-        // Resetting the bot's conversation clears messages, todos, and live waiting state while keeping the bot
+        // Resetting the bot's conversation emits lastBotConversationResetSignal and clears messages/todos/waiting state
         let resetBot = try await controller.resetBotConversation(id: coder.id)
+        #expect(controller.lastBotConversationResetSignal?.bot.id == coder.id)
         chatVM.applyConversationReset(bot: resetBot)
         #expect(chatVM.chatId == "chat-bot-1")
         #expect(chatVM.activeBot?.id == coder.id)
@@ -1105,6 +1107,10 @@ struct KorgiAppTests {
         try await controller.deleteBot(id: coder.id)
         #expect(controller.cachedBots.isEmpty)
         #expect(try await controller.offlineCache.loadBots(for: serverURL).isEmpty)
+
+        // A delayed reset response after deleteBot must NOT resurrect the confirmed-deleted bot
+        _ = try await controller.resetBotConversation(id: coder.id)
+        #expect(controller.cachedBots.isEmpty)
 
         chatVM.syncActiveBot(from: controller.cachedBots)
         #expect(chatVM.activeBot == nil)

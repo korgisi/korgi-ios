@@ -12,6 +12,11 @@ struct ChatUpdatedSignal: Equatable {
     let nonce: UUID
 }
 
+struct BotConversationResetSignal: Equatable {
+    let bot: BotSummary
+    let nonce: UUID
+}
+
 struct RealtimeRunStatusSignal: Equatable {
     let runId: String
     let chatId: String
@@ -84,6 +89,7 @@ final class AppSessionController {
     var pendingPushRoute: PendingPushRoute?
     var lastChatUpdatedSignal: ChatUpdatedSignal?
     var lastBotUpdatedSignal: UUID?
+    var lastBotConversationResetSignal: BotConversationResetSignal?
     var lastRunStatusSignal: RealtimeRunStatusSignal?
     var lastGoalUpdatedSignal: RealtimeGoalUpdatedSignal?
     var lastRealtimeReconnectSignal: UUID?
@@ -252,6 +258,7 @@ final class AppSessionController {
                     self.cachedBots = []
                     self.confirmedDeletedBotIds = []
                     self.lastBotUpdatedSignal = nil
+                    self.lastBotConversationResetSignal = nil
                     self.lastBookmarkChangedSignal = nil
                     self.isOffline = false
                     self.notifications = []
@@ -596,24 +603,36 @@ final class AppSessionController {
     func resetBotConversation(id: String) async throws(KorgiAPIError) -> BotSummary {
         let generation = authSessionGeneration
         let reset = try await apiClient.resetBotConversation(id: id)
-        if authSessionGeneration == generation {
-            isOffline = false
-            botMutationVersion += 1
-            if let index = cachedBots.firstIndex(where: { $0.id == id }) {
-                cachedBots[index] = reset
-            } else {
-                cachedBots.append(reset)
-            }
-            liveRunStatusByChatId.removeValue(forKey: reset.chatId)
-            liveGoalStatusByChatId.removeValue(forKey: reset.chatId)
-            if let serverURL = activeSession?.serverURL {
-                try? await offlineCache.deleteChat(id: reset.chatId, for: serverURL)
-                try? await offlineCache.saveBots(cachedBots, for: serverURL)
-            }
-            lastBotUpdatedSignal = UUID()
-            lastChatUpdatedSignal = ChatUpdatedSignal(chatId: reset.chatId, nonce: UUID())
-            _ = await refreshNotifications()
+        guard authSessionGeneration == generation else { return reset }
+
+        isOffline = false
+        botMutationVersion += 1
+        let wasDeleted = confirmedDeletedBotIds.contains(id)
+        if let index = cachedBots.firstIndex(where: { $0.id == id }) {
+            cachedBots[index] = reset
+        } else if !wasDeleted {
+            cachedBots.append(reset)
         }
+        if let resetChatId = reset.chatId {
+            liveRunStatusByChatId.removeValue(forKey: resetChatId)
+            liveGoalStatusByChatId.removeValue(forKey: resetChatId)
+        }
+        if let serverURL = activeSession?.serverURL {
+            if let resetChatId = reset.chatId {
+                try? await offlineCache.deleteChat(id: resetChatId, for: serverURL)
+                guard authSessionGeneration == generation else { return reset }
+            }
+            try? await offlineCache.saveBots(cachedBots, for: serverURL)
+            guard authSessionGeneration == generation else { return reset }
+        }
+        lastBotUpdatedSignal = UUID()
+        if !wasDeleted {
+            lastBotConversationResetSignal = BotConversationResetSignal(bot: reset, nonce: UUID())
+            if let resetChatId = reset.chatId {
+                lastChatUpdatedSignal = ChatUpdatedSignal(chatId: resetChatId, nonce: UUID())
+            }
+        }
+        _ = await refreshNotifications()
         return reset
     }
 
@@ -651,7 +670,7 @@ final class AppSessionController {
             botDeletionVersion += 1
             let deletedBotChatIds = cachedBots
                 .filter { $0.id == id }
-                .map(\.chatId)
+                .compactMap(\.chatId)
             confirmedDeletedBotIds.insert(id)
             cachedBots.removeAll { $0.id == id }
             let inMemoryBotChatIds = cachedChatList.allItems
@@ -817,7 +836,12 @@ final class AppSessionController {
     }
 
     private func reconcileLiveBotStatuses(against bots: [BotSummary]) {
-        let botsByChatId = Dictionary(uniqueKeysWithValues: bots.map { ($0.chatId, $0) })
+        let botsByChatId = Dictionary(
+            uniqueKeysWithValues: bots.compactMap { bot -> (String, BotSummary)? in
+                guard let chatId = bot.chatId else { return nil }
+                return (chatId, bot)
+            }
+        )
         for (chatId, goalSignal) in liveGoalStatusByChatId {
             if let bot = botsByChatId[chatId],
                bot.activeGoalStatus == goalSignal.status || bot.activeGoalStatus == nil
@@ -991,6 +1015,7 @@ final class AppSessionController {
         guard authSessionGeneration == generation else { return }
         if hadFailure {
             _ = await refreshNotifications()
+            _ = await refreshBots()
         }
         await reloadFilteredChats()
     }
@@ -1022,6 +1047,7 @@ final class AppSessionController {
         guard authSessionGeneration == generation else { return }
         if hadFailure {
             _ = await refreshNotifications()
+            _ = await refreshBots()
         }
         await reloadFilteredChats()
     }
@@ -1426,7 +1452,8 @@ final class AppSessionController {
     }
 
     func effectiveGoalStatus(for bot: BotSummary) -> String? {
-        if let liveRaw = liveGoalStatusByChatId[bot.chatId]?.status?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let botChatId = bot.chatId,
+           let liveRaw = liveGoalStatusByChatId[botChatId]?.status?.trimmingCharacters(in: .whitespacesAndNewlines),
            !liveRaw.isEmpty
         {
             let liveStatus = GoalStatus(rawValue: liveRaw)
@@ -1480,7 +1507,9 @@ final class AppSessionController {
     }
 
     func isBotWaitingInput(_ bot: BotSummary) -> Bool {
-        if liveRunStatusByChatId[bot.chatId]?.status == .waitingInput {
+        if let botChatId = bot.chatId,
+           liveRunStatusByChatId[botChatId]?.status == .waitingInput
+        {
             return true
         }
         return bot.waitingRunId != nil
@@ -1820,6 +1849,7 @@ final class AppSessionController {
         lastBookmarkChangedSignal = nil
         lastChatUpdatedSignal = nil
         lastBotUpdatedSignal = nil
+        lastBotConversationResetSignal = nil
         lastRunStatusSignal = nil
         lastGoalUpdatedSignal = nil
         lastRealtimeReconnectSignal = nil

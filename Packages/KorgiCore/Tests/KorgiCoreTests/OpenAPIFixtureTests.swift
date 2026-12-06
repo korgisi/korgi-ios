@@ -525,6 +525,13 @@ struct OpenAPIFixtureTests {
         #expect(bot.activeGoalStatusEnum == .active)
         try assertEncodedObjectContainsRequiredKeys(bot, schemaName: "BotResponse")
 
+        let legacyBot = try KorgiCoding.makeDecoder().decode(
+            BotSummary.self,
+            from: Data(#"{"id":"bot-legacy","name":"Legacy"}"#.utf8)
+        )
+        #expect(legacyBot.id == "bot-legacy")
+        #expect(legacyBot.chatId == nil)
+
         let createBot = CreateBotRequest(
             name: "Researcher",
             description: "Deep web and document research",

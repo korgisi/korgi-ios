@@ -604,12 +604,15 @@ final class ChatViewModel {
     }
 
     func applyConversationReset(bot: BotSummary) {
-        guard chatId == bot.chatId || activeBotId == bot.id else { return }
+        let matchesChat = bot.chatId.map { $0 == chatId } ?? false
+        guard matchesChat || activeBotId == bot.id else { return }
         disconnectStream()
         titlePollTask?.cancel()
         highlightClearTask?.cancel()
         cancelAllPendingUploads()
-        chatId = bot.chatId
+        if let resolvedChatId = bot.chatId {
+            chatId = resolvedChatId
+        }
         isExistingChat = true
         title = bot.name
         isIncognito = false
