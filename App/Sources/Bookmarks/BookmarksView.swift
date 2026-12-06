@@ -6,12 +6,16 @@ private enum BookmarkAttachmentSheet: Identifiable {
     case quickLook(url: URL, title: String)
     case exportFile(url: URL)
     case share(url: URL)
+    case sources(id: UUID, items: [SourceCitation])
+    case activity(id: UUID, presentation: AssistantTurnPresentation, runId: String?)
 
     var id: String {
         switch self {
         case .quickLook(let url, _): "ql:\(url.path)"
         case .exportFile(let url): "export:\(url.path)"
         case .share(let url): "share:\(url.path)"
+        case .sources(let id, _): "sources:\(id.uuidString)"
+        case .activity(let id, _, _): "activity:\(id.uuidString)"
         }
     }
 }
@@ -118,6 +122,18 @@ struct BookmarksView: View {
             case .share(let url):
                 ShareSheetView(items: [url])
                     .presentationDetents([.medium, .large])
+
+            case .sources(_, let items):
+                SourcesSheetView(sources: items)
+
+            case .activity(_, let presentation, let runId):
+                TurnActivitySheetView(
+                    presentation: presentation,
+                    controller: controller,
+                    runId: runId,
+                    canInspectRun: runId != nil,
+                    isStreaming: false
+                )
             }
         }
         .alert(
@@ -145,6 +161,7 @@ struct BookmarksView: View {
                     sourceChatTitle: viewModel.displaySourceChatTitle(for: bookmark),
                     isSourceChatDeleted: viewModel.isKnownDeletedSourceChat(bookmark),
                     isOpeningSourceChat: viewModel.openingSourceChatForMessageId == bookmark.id,
+                    knownBots: controller.cachedBots,
                     transferManager: controller.attachmentTransferManager,
                     attachmentActions: attachmentActions,
                     onTapSourceHeader: {
@@ -155,6 +172,16 @@ struct BookmarksView: View {
                                 onOpen: onOpenSourceChat
                             )
                         }
+                    },
+                    onOpenSources: { sources in
+                        activeAttachmentSheet = .sources(id: UUID(), items: sources)
+                    },
+                    onOpenActivity: { presentation in
+                        activeAttachmentSheet = .activity(
+                            id: UUID(),
+                            presentation: presentation,
+                            runId: bookmark.runId
+                        )
                     }
                 )
                 .listRowBackground(Color.clear)
@@ -357,9 +384,12 @@ private struct BookmarkCardView: View {
     let sourceChatTitle: String?
     let isSourceChatDeleted: Bool
     let isOpeningSourceChat: Bool
+    let knownBots: [BotSummary]
     let transferManager: AttachmentTransferManager
     let attachmentActions: AttachmentActions
     let onTapSourceHeader: () -> Void
+    let onOpenSources: ([SourceCitation]) -> Void
+    let onOpenActivity: (AssistantTurnPresentation) -> Void
 
     private var headerTitle: String {
         if let sourceChatTitle, !sourceChatTitle.isEmpty {
@@ -423,7 +453,11 @@ private struct BookmarkCardView: View {
             StoredMessageRow(
                 message: bookmark,
                 transferManager: transferManager,
-                attachmentActions: attachmentActions
+                attachmentActions: attachmentActions,
+                knownBots: knownBots,
+                showInlineTodos: true,
+                onOpenSources: onOpenSources,
+                onOpenActivity: onOpenActivity
             )
             .padding(.horizontal, 14)
             .padding(.vertical, 12)

@@ -88,6 +88,10 @@ public enum RunTrigger: Equatable, Hashable, Sendable, Codable {
 public struct ChildRunSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let id: String
     public let parentRunId: String
+    public let trigger: RunTrigger?
+    public let botId: String?
+    public let botName: String?
+    public let botAvatar: String?
     public let status: RunStatus
     public let stopReason: String?
     public let error: String?
@@ -106,9 +110,33 @@ public struct ChildRunSummary: Equatable, Hashable, Sendable, Codable, Identifia
     public let completedAt: Date?
     public let active: Bool
 
+    public var resolvedTrigger: RunTrigger {
+        if let trigger {
+            return trigger
+        }
+        if botId != nil || botName != nil {
+            return .botConsult
+        }
+        return .subagent
+    }
+
+    public func duration(now: Date = Date()) -> TimeInterval? {
+        if let completedAt {
+            return max(0, completedAt.timeIntervalSince(startedAt))
+        }
+        if active {
+            return max(0, now.timeIntervalSince(startedAt))
+        }
+        return nil
+    }
+
     public init(
         id: String,
         parentRunId: String,
+        trigger: RunTrigger? = nil,
+        botId: String? = nil,
+        botName: String? = nil,
+        botAvatar: String? = nil,
         status: RunStatus,
         stopReason: String?,
         error: String?,
@@ -129,6 +157,10 @@ public struct ChildRunSummary: Equatable, Hashable, Sendable, Codable, Identifia
     ) {
         self.id = id
         self.parentRunId = parentRunId
+        self.trigger = trigger
+        self.botId = botId
+        self.botName = botName
+        self.botAvatar = botAvatar
         self.status = status
         self.stopReason = stopReason
         self.error = error
@@ -147,12 +179,42 @@ public struct ChildRunSummary: Equatable, Hashable, Sendable, Codable, Identifia
         self.completedAt = completedAt
         self.active = active
     }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.parentRunId = try container.decode(String.self, forKey: .parentRunId)
+        self.trigger = try container.decodeIfPresent(RunTrigger.self, forKey: .trigger)
+        self.botId = try container.decodeIfPresent(String.self, forKey: .botId)
+        self.botName = try container.decodeIfPresent(String.self, forKey: .botName)
+        self.botAvatar = try container.decodeIfPresent(String.self, forKey: .botAvatar)
+        self.status = try container.decode(RunStatus.self, forKey: .status)
+        self.stopReason = try container.decodeIfPresent(String.self, forKey: .stopReason)
+        self.error = try container.decodeIfPresent(String.self, forKey: .error)
+        self.model = try container.decodeIfPresent(String.self, forKey: .model)
+        self.agentType = try container.decodeIfPresent(String.self, forKey: .agentType)
+        self.description = try container.decodeIfPresent(String.self, forKey: .description)
+        self.inputTokens = try container.decode(Int.self, forKey: .inputTokens)
+        self.outputTokens = try container.decode(Int.self, forKey: .outputTokens)
+        self.cacheReadTokens = try container.decode(Int.self, forKey: .cacheReadTokens)
+        self.cacheWriteTokens = try container.decode(Int.self, forKey: .cacheWriteTokens)
+        self.totalTokens = try container.decode(Int.self, forKey: .totalTokens)
+        self.requests = try container.decode(Int.self, forKey: .requests)
+        self.toolCalls = try container.decode(Int.self, forKey: .toolCalls)
+        self.costUsd = try container.decodeIfPresent(Double.self, forKey: .costUsd)
+        self.startedAt = try container.decode(Date.self, forKey: .startedAt)
+        self.completedAt = try container.decodeIfPresent(Date.self, forKey: .completedAt)
+        self.active = try container.decode(Bool.self, forKey: .active)
+    }
 }
 
 public struct RunDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let id: String
     public let chatId: String?
     public let parentRunId: String?
+    public let botId: String?
+    public let botName: String?
+    public let botAvatar: String?
     public let goalId: String?
     public let status: RunStatus
     public let stopReason: String?
@@ -175,10 +237,23 @@ public struct RunDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let pendingRequests: [PendingRunRequest]
     public let childRuns: [ChildRunSummary]
 
+    public func duration(now: Date = Date()) -> TimeInterval? {
+        if let completedAt {
+            return max(0, completedAt.timeIntervalSince(startedAt))
+        }
+        if active {
+            return max(0, now.timeIntervalSince(startedAt))
+        }
+        return nil
+    }
+
     public init(
         id: String,
         chatId: String?,
         parentRunId: String? = nil,
+        botId: String? = nil,
+        botName: String? = nil,
+        botAvatar: String? = nil,
         goalId: String? = nil,
         status: RunStatus,
         stopReason: String?,
@@ -204,6 +279,9 @@ public struct RunDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.id = id
         self.chatId = chatId
         self.parentRunId = parentRunId
+        self.botId = botId
+        self.botName = botName
+        self.botAvatar = botAvatar
         self.goalId = goalId
         self.status = status
         self.stopReason = stopReason
@@ -232,6 +310,9 @@ public struct RunDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.id = try container.decode(String.self, forKey: .id)
         self.chatId = try container.decodeIfPresent(String.self, forKey: .chatId)
         self.parentRunId = try container.decodeIfPresent(String.self, forKey: .parentRunId)
+        self.botId = try container.decodeIfPresent(String.self, forKey: .botId)
+        self.botName = try container.decodeIfPresent(String.self, forKey: .botName)
+        self.botAvatar = try container.decodeIfPresent(String.self, forKey: .botAvatar)
         self.goalId = try container.decodeIfPresent(String.self, forKey: .goalId)
         self.status = try container.decode(RunStatus.self, forKey: .status)
         self.stopReason = try container.decodeIfPresent(String.self, forKey: .stopReason)

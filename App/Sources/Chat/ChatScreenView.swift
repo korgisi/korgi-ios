@@ -21,6 +21,22 @@ private enum ActiveAttachmentSheet: Identifiable {
     }
 }
 
+private enum ActiveChatDetailSheet: Identifiable {
+    case runInspector(runId: String)
+    case sources(id: UUID, items: [SourceCitation])
+    case storedActivity(id: UUID, presentation: AssistantTurnPresentation, runId: String?, canInspectRun: Bool)
+    case liveActivity
+
+    var id: String {
+        switch self {
+        case .runInspector(let runId): "run:\(runId)"
+        case .sources(let id, _): "sources:\(id.uuidString)"
+        case .storedActivity(let id, _, _, _): "activity:\(id.uuidString)"
+        case .liveActivity: "activity:live"
+        }
+    }
+}
+
 struct ChatScreenView: View {
     @Bindable var controller: AppSessionController
     @Bindable var viewModel: ChatViewModel
@@ -30,6 +46,7 @@ struct ChatScreenView: View {
     let onCreateBotTapped: () -> Void
     let onTapModelPicker: () -> Void
     let onOpenGoalLimitsSettings: () -> Void
+    let onOpenBranchedChat: (ChatSummary) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -47,6 +64,7 @@ struct ChatScreenView: View {
     @State private var isPhotosPickerPresented = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var activeAttachmentSheet: ActiveAttachmentSheet?
+    @State private var activeDetailSheet: ActiveChatDetailSheet?
     @State private var isPreparingFileAction = false
     @State private var fileActionError: String?
     @State private var composerFocusToken: Int = 0
@@ -321,6 +339,27 @@ struct ChatScreenView: View {
                     .presentationDetents([.medium, .large])
             }
         }
+        .sheet(item: $activeDetailSheet) { sheet in
+            switch sheet {
+            case .runInspector(let runId):
+                RunInspectorSheetView(controller: controller, runId: runId)
+            case .sources(_, let items):
+                SourcesSheetView(sources: items)
+            case .storedActivity(_, let presentation, let runId, let canInspectRun):
+                TurnActivitySheetView(
+                    presentation: presentation,
+                    controller: controller,
+                    runId: runId,
+                    canInspectRun: canInspectRun && !viewModel.isOffline,
+                    isStreaming: false
+                )
+            case .liveActivity:
+                LiveTurnActivitySheetView(
+                    viewModel: viewModel,
+                    controller: controller
+                )
+            }
+        }
         .alert(
             NSLocalizedString("chat.attachments.error.title", comment: ""),
             isPresented: Binding(
@@ -559,14 +598,20 @@ struct ChatScreenView: View {
                             .frame(height: 1)
                             .id(goalBannerAnchorID)
 
-                        ForEach(viewModel.storedMessages) { message in
+                        ForEach(viewModel.visibleStoredMessages) { message in
                             StoredMessageRow(
                                 message: message,
                                 transferManager: controller.attachmentTransferManager,
                                 attachmentActions: attachmentActions,
+                                knownBots: controller.cachedBots,
                                 isIncognito: viewModel.isIncognito,
-                                showAssistantActions: true,
+                                showAssistantActions: viewModel.shouldShowAssistantActions(for: message),
                                 isOffline: viewModel.isOffline,
+                                canRetry: viewModel.canRetry(message: message),
+                                canBranch: viewModel.canBranch(message: message),
+                                canInspectRun: viewModel.canInspectRun(for: message),
+                                isBranching: viewModel.isBranching,
+                                thoughtDurationSeconds: viewModel.thoughtDurationSeconds(for: message),
                                 onCopyMessage: { msg in
                                     let text = msg.plainTextContent
                                     guard !text.isEmpty else { return }
@@ -579,11 +624,44 @@ struct ChatScreenView: View {
                                         systemImage: "checkmark"
                                     )
                                 },
+                                onRetryMessage: { msg in
+                                    if hapticsEnabled {
+                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    }
+                                    Task { await viewModel.retryAssistantTurn(for: msg) }
+                                },
+                                onBranchMessage: { msg in
+                                    if hapticsEnabled {
+                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                    }
+                                    Task {
+                                        if let branched = await viewModel.branchChat(at: msg) {
+                                            onOpenBranchedChat(branched)
+                                        }
+                                    }
+                                },
                                 onToggleBookmark: { msg in
                                     if hapticsEnabled {
                                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                     }
                                     Task { await viewModel.toggleBookmark(for: msg) }
+                                },
+                                onInspectRun: { runId in
+                                    if hapticsEnabled {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    }
+                                    activeDetailSheet = .runInspector(runId: runId)
+                                },
+                                onOpenSources: { sources in
+                                    activeDetailSheet = .sources(id: UUID(), items: sources)
+                                },
+                                onOpenActivity: { presentation in
+                                    activeDetailSheet = .storedActivity(
+                                        id: UUID(),
+                                        presentation: presentation,
+                                        runId: message.runId,
+                                        canInspectRun: viewModel.canInspectRun(for: message)
+                                    )
                                 }
                             )
                             .id(message.id)
@@ -593,9 +671,22 @@ struct ChatScreenView: View {
                             StreamingAssistantRow(
                                 turn: streamingTurn,
                                 transferManager: controller.attachmentTransferManager,
-                                attachmentActions: attachmentActions
+                                attachmentActions: attachmentActions,
+                                knownBots: controller.cachedBots,
+                                elapsedSeconds: viewModel.currentStreamingElapsedSeconds,
+                                onOpenSources: { sources in
+                                    activeDetailSheet = .sources(id: UUID(), items: sources)
+                                },
+                                onOpenActivity: {
+                                    activeDetailSheet = .liveActivity
+                                }
                             )
                             .id("streaming-assistant-turn")
+                        }
+
+                        if !viewModel.todos.isEmpty && !viewModel.isIncognito && !viewModel.hasVisibleGoalBanner {
+                            TodoListCardView(todos: viewModel.todos)
+                                .id("chat-persisted-todos")
                         }
 
                         let visiblePendingRequests = viewModel.displayPendingRequests

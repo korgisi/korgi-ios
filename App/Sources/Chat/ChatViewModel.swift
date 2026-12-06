@@ -45,7 +45,13 @@ final class ChatViewModel {
     // MARK: - Messages & Live Stream State
 
     private(set) var storedMessages: [ChatMessage] = []
-    private(set) var streamingTurn: StreamingTurnState?
+    private(set) var streamingTurn: StreamingTurnState? {
+        didSet {
+            if streamingTurn == nil {
+                suppressedStoredRunId = nil
+            }
+        }
+    }
     private(set) var queuedMessages: [QueuedMessage] = []
     private(set) var todos: [TodoItem] = []
     private(set) var pendingRequests: [PendingRunRequest] = []
@@ -54,6 +60,7 @@ final class ChatViewModel {
     private(set) var requestSubmissionStates: [String: PendingRequestSubmissionState] = [:]
     private(set) var activeRunId: String?
     private(set) var isStreaming: Bool = false
+    private(set) var isBranching: Bool = false
     private(set) var isLoadingChat: Bool = false
     private(set) var hasLoadedChatFromServer: Bool = false
     private(set) var isOffline: Bool = false
@@ -62,6 +69,9 @@ final class ChatViewModel {
     private(set) var lastFailedPrompt: String?
     private var lastFailedFileParts: [MessagePart] = []
     private var lastFailedGoalMode: Bool = false
+    private(set) var streamingTurnStartedAt: Date?
+    private(set) var thoughtDurationByRunId: [String: Int] = [:]
+    private(set) var thoughtDurationByMessageId: [String: Int] = [:]
 
     // MARK: - Composer & Attachments
 
@@ -73,7 +83,78 @@ final class ChatViewModel {
     // MARK: - Computed Properties
 
     var hasMessages: Bool {
-        !storedMessages.isEmpty || streamingTurn != nil
+        !visibleStoredMessages.isEmpty || streamingTurn != nil
+    }
+
+    /// Stored messages filtered for rendering so an in-progress assistant message for the
+    /// active streaming run (or an empty tool-only assistant stub waiting on user input)
+    /// is never duplicated alongside the live streaming turn or pending request card.
+    var visibleStoredMessages: [ChatMessage] {
+        var activeStreamingRunIds: Set<String> = []
+        let activeStreamingMessageId = streamingTurn?.messageId
+        if let streamingTurn {
+            if let runId = streamingTurn.runId, !runId.isEmpty {
+                activeStreamingRunIds.insert(runId)
+            }
+            if let activeRunId, !activeRunId.isEmpty {
+                activeStreamingRunIds.insert(activeRunId)
+            }
+            if let suppressedStoredRunId, !suppressedStoredRunId.isEmpty {
+                activeStreamingRunIds.insert(suppressedStoredRunId)
+            }
+        }
+
+        let currentWaitingRunId = hasActivePendingRequests ? waitingInputRunId : nil
+
+        return storedMessages.filter { message in
+            guard message.role == .assistant else { return true }
+
+            if streamingTurn != nil {
+                if let activeStreamingMessageId, !activeStreamingMessageId.isEmpty,
+                   message.id == activeStreamingMessageId
+                {
+                    return false
+                }
+                if let runId = message.runId, !runId.isEmpty,
+                   activeStreamingRunIds.contains(runId)
+                {
+                    return false
+                }
+            }
+
+            let hasVisibleContent = !message.plainTextContent
+                .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !ChatFileAttachment.extract(from: message.parts).isEmpty
+
+            if !hasVisibleContent {
+                if let currentWaitingRunId, message.runId == currentWaitingRunId {
+                    return false
+                }
+                if message.metadata?["runStatus"]?.stringValue == "waiting_input" {
+                    return false
+                }
+                let presentation = AssistantTurnPresentation.from(
+                    message: message,
+                    knownBots: controller.cachedBots
+                )
+                if !presentation.hasActivityDetails && message.metadata?["stopReason"]?.stringValue == nil {
+                    return false
+                }
+            }
+
+            return true
+        }
+    }
+
+    func shouldShowAssistantActions(for message: ChatMessage) -> Bool {
+        guard message.role == .assistant else { return false }
+        if hasActivePendingRequests, let waitingRunId = waitingInputRunId, message.runId == waitingRunId {
+            return false
+        }
+        let hasVisibleContent = !message.plainTextContent
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !ChatFileAttachment.extract(from: message.parts).isEmpty
+        return hasVisibleContent
     }
 
     var hasUploadingAttachments: Bool {
@@ -205,6 +286,50 @@ final class ChatViewModel {
         }
     }
 
+    var lastAssistantMessageId: String? {
+        storedMessages.last(where: { $0.role == .assistant })?.id
+    }
+
+    func canRetry(message: ChatMessage) -> Bool {
+        guard !isStreaming,
+              waitingInputRunId == nil,
+              message.role == .assistant,
+              message.id == lastAssistantMessageId
+        else {
+            return false
+        }
+        return precedingUserMessage(before: message.id) != nil
+    }
+
+    func canBranch(message: ChatMessage) -> Bool {
+        !isIncognito && isExistingChat && message.role == .assistant
+    }
+
+    func canInspectRun(for message: ChatMessage) -> Bool {
+        guard message.role == .assistant,
+              let runId = message.runId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !runId.isEmpty
+        else {
+            return false
+        }
+        return true
+    }
+
+    func thoughtDurationSeconds(for message: ChatMessage) -> Int? {
+        if let seconds = thoughtDurationByMessageId[message.id] {
+            return seconds
+        }
+        if let runId = message.runId, let seconds = thoughtDurationByRunId[runId] {
+            return seconds
+        }
+        return nil
+    }
+
+    var currentStreamingElapsedSeconds: Int? {
+        guard let startedAt = streamingTurnStartedAt else { return nil }
+        return max(1, Int(Date().timeIntervalSince(startedAt).rounded()))
+    }
+
     var activeStreamTaskForTesting: Task<Void, Never>? {
         streamTask
     }
@@ -228,6 +353,7 @@ final class ChatViewModel {
     private var goalMutationVersion: Int = 0
     private var streamAttachGeneration: Int = 0
     private var chatGeneration: Int = 0
+    private var suppressedStoredRunId: String?
 
     init(
         controller: AppSessionController,
@@ -347,6 +473,10 @@ final class ChatViewModel {
         lastFailedPrompt = nil
         lastFailedFileParts = []
         lastFailedGoalMode = false
+        isBranching = false
+        streamingTurnStartedAt = nil
+        thoughtDurationByRunId = [:]
+        thoughtDurationByMessageId = [:]
         composerText = ""
         pendingAttachments = []
         attachmentError = nil
@@ -1022,6 +1152,135 @@ final class ChatViewModel {
         await sendPrompt(prompt, fileParts: files, startAsGoal: retryAsGoal)
     }
 
+    /// Resends the user prompt preceding the last assistant turn with a fresh client message ID.
+    func retryAssistantTurn(for message: ChatMessage) async {
+        guard canRetry(message: message) else { return }
+        guard !isOffline else {
+            showToast(NSLocalizedString("offline.banner", comment: ""), systemImage: "wifi.slash")
+            return
+        }
+        guard let userMessage = precedingUserMessage(before: message.id) else { return }
+        let text = userMessage.plainTextContent
+        let fileParts = retryFileParts(from: userMessage)
+        guard !text.isEmpty || !fileParts.isEmpty else { return }
+
+        showToast(
+            NSLocalizedString("chat.action.retrying", comment: ""),
+            systemImage: "arrow.clockwise"
+        )
+        await sendPrompt(text, fileParts: fileParts, startAsGoal: false)
+    }
+
+    /// Branches this non-incognito chat at the given assistant message via `POST /api/v1/chats/{id}/branch`.
+    @discardableResult
+    func branchChat(at message: ChatMessage) async -> ChatSummary? {
+        guard canBranch(message: message) else { return nil }
+        guard !isBranching else { return nil }
+        guard !isOffline else {
+            showToast(NSLocalizedString("offline.banner", comment: ""), systemImage: "wifi.slash")
+            return nil
+        }
+
+        let startGeneration = chatGeneration
+        let sourceChatId = chatId
+        isBranching = true
+        defer {
+            if chatGeneration == startGeneration {
+                isBranching = false
+            }
+        }
+
+        do {
+            let branched = try await controller.apiClient.branchChat(
+                id: sourceChatId,
+                messageId: message.id
+            )
+            guard chatGeneration == startGeneration else { return nil }
+            isOffline = false
+            Task { @MainActor [weak self] in
+                await self?.controller.reloadFilteredChats()
+            }
+            return branched
+        } catch let error {
+            guard chatGeneration == startGeneration else { return nil }
+            if error.isOfflineError {
+                isOffline = true
+                showToast(NSLocalizedString("offline.banner", comment: ""), systemImage: "wifi.slash")
+            } else if error.errorCode == .notFound {
+                showToast(
+                    NSLocalizedString("chat.branch.error.unavailable", comment: ""),
+                    systemImage: "info.circle"
+                )
+            } else if error.errorCode != .unauthorized && error.errorCode != .appOutdated {
+                showToast(
+                    NSLocalizedString("chat.branch.error.failed", comment: ""),
+                    systemImage: "exclamationmark.triangle"
+                )
+            }
+            return nil
+        }
+    }
+
+    private func precedingUserMessage(before assistantMessageId: String) -> ChatMessage? {
+        guard let assistantIndex = storedMessages.firstIndex(where: { $0.id == assistantMessageId }) else {
+            return nil
+        }
+        let targetRunId = storedMessages[assistantIndex].runId
+        for idx in stride(from: assistantIndex - 1, through: 0, by: -1) {
+            let candidate = storedMessages[idx]
+            switch candidate.role {
+            case .user:
+                return candidate
+            case .data:
+                if isScheduledTriggerMessage(candidate) {
+                    return nil
+                }
+            case .assistant:
+                if let targetRunId, !targetRunId.isEmpty, candidate.runId == targetRunId {
+                    continue
+                }
+                return nil
+            case .system, .unknown:
+                continue
+            }
+        }
+        return nil
+    }
+
+    private func isScheduledTriggerMessage(_ message: ChatMessage) -> Bool {
+        message.parts.contains { part in
+            if case .data(let dataPart) = part {
+                return dataPart.type == "data-scheduled-trigger"
+            }
+            return false
+        }
+    }
+
+    private func retryFileParts(from userMessage: ChatMessage) -> [MessagePart] {
+        ChatFileAttachment.extract(from: userMessage.parts).compactMap { attachment -> MessagePart? in
+            guard let key = attachment.storageKey, !key.isEmpty else { return nil }
+            return .file(
+                .uploadReference(
+                    key: key,
+                    mediaType: attachment.mediaType,
+                    filename: attachment.filename
+                )
+            )
+        }
+    }
+
+    private func recordCompletedTurnDuration(runId: String?, messageId: String?) {
+        guard let startedAt = streamingTurnStartedAt else { return }
+        let elapsed = max(1, Int(Date().timeIntervalSince(startedAt).rounded()))
+        if let runId, !runId.isEmpty {
+            thoughtDurationByRunId[runId] = elapsed
+        }
+        if let messageId, !messageId.isEmpty, messageId != "streaming-assistant" {
+            thoughtDurationByMessageId[messageId] = elapsed
+        }
+        streamingTurnStartedAt = nil
+    }
+
     func sendPrompt(
         _ text: String,
         fileParts: [MessagePart] = [],
@@ -1123,6 +1382,8 @@ final class ChatViewModel {
         )
         storedMessages.append(optimisticUser)
         activeRunId = previousWaitingRunId ?? freshMessageId
+        suppressedStoredRunId = previousWaitingRunId
+        streamingTurnStartedAt = Date()
         streamingTurn = StreamingTurnState(
             runId: previousWaitingRunId ?? freshMessageId,
             runStatus: .running,
@@ -1148,6 +1409,7 @@ final class ChatViewModel {
                 self.isOffline = false
                 if let effectiveRunId = connection.metadata.effectiveRunId {
                     self.activeRunId = effectiveRunId
+                    self.streamingTurn?.runId = effectiveRunId
                 }
                 if let goalId = connection.metadata.goalId, !goalId.isEmpty {
                     if self.activeGoal?.id != goalId {
@@ -1359,6 +1621,8 @@ final class ChatViewModel {
             controller.updateLocalChatWaitingState(chatId: targetChatId, waitingRunId: nil)
             let effectiveRunId = connection.metadata.effectiveRunId ?? resolvedRunId
             activeRunId = effectiveRunId
+            suppressedStoredRunId = resolvedRunId
+            streamingTurnStartedAt = Date()
             streamingTurn = StreamingTurnState(
                 runId: effectiveRunId,
                 runStatus: .running,
@@ -1403,6 +1667,10 @@ final class ChatViewModel {
 
                 if Task.isCancelled { return }
                 guard self.chatGeneration == startGeneration, self.chatId == targetChatId else { return }
+                self.recordCompletedTurnDuration(
+                    runId: self.streamingTurn?.runId ?? effectiveRunId,
+                    messageId: self.streamingTurn?.messageId
+                )
                 self.isStreaming = false
                 if !self.pendingRequests.contains(where: { $0.runId == effectiveRunId && $0.status == .pending }) {
                     self.locallyAnsweredRequests.removeAll { $0.runId == effectiveRunId }
@@ -1562,6 +1830,8 @@ final class ChatViewModel {
         guard let runId = interruptedRunId, !isStreaming, !isOffline else { return }
         inlineError = nil
         activeRunId = runId
+        suppressedStoredRunId = runId
+        streamingTurnStartedAt = Date()
         streamingTurn = StreamingTurnState(
             runId: runId,
             runStatus: .running,
@@ -1667,6 +1937,7 @@ final class ChatViewModel {
 
         let streamErrorMessage = streamingTurn?.errorMessage
         let finishedRunId = streamingTurn?.runId ?? activeRunId
+        recordCompletedTurnDuration(runId: finishedRunId, messageId: streamingTurn?.messageId)
         isStreaming = false
         if let finishedRunId,
            !pendingRequests.contains(where: { $0.runId == finishedRunId && $0.status == .pending })
@@ -1729,7 +2000,7 @@ final class ChatViewModel {
                 switch chunk {
                 case .finish, .error, .start, .toolInputAvailable, .toolOutputAvailable:
                     shouldFlushImmediately = true
-                case .data(let type, _, _) where type == "data-run-status" || type == "data-queued-message" || type == "data-compaction" || type == "data-question" || type == "data-permission" || type == "data-file" || type == "data-goal" || type == "data-todo":
+                case .data(let type, _, _) where type == "data-run-status" || type == "data-queued-message" || type == "data-compaction" || type == "data-question" || type == "data-permission" || type == "data-file" || type == "data-goal" || type == "data-todo" || type == "data-step" || type == "data-subagent" || type == "data-bot-call":
                     shouldFlushImmediately = true
                 default:
                     let now = DispatchTime.now().uptimeNanoseconds
@@ -1798,7 +2069,9 @@ final class ChatViewModel {
                     return
                 }
                 self.activeRunId = attachedRunId
+                self.suppressedStoredRunId = preferredRunId ?? attachedRunId
                 self.isStreaming = true
+                self.streamingTurnStartedAt = Date()
                 self.streamingTurn = StreamingTurnState(
                     runId: attachedRunId,
                     runStatus: .running,

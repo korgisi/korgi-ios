@@ -76,6 +76,22 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "todo.status.completed", value: nil, table: nil) == "Выполнена")
         #expect(enBundle.localizedString(forKey: "chat.goal.error.cannot_start_retry", value: nil, table: nil).isEmpty == false)
         #expect(ruBundle.localizedString(forKey: "chat.goal.error.cannot_start_retry", value: nil, table: nil).isEmpty == false)
+        #expect(enBundle.localizedString(forKey: "chat.cot.processing", value: nil, table: nil) == "Processing…")
+        #expect(ruBundle.localizedString(forKey: "chat.cot.processing", value: nil, table: nil) == "Обработка…")
+        #expect(enBundle.localizedString(forKey: "chat.action.branch", value: nil, table: nil) == "Branch")
+        #expect(ruBundle.localizedString(forKey: "chat.action.branch", value: nil, table: nil) == "Ответвить")
+        #expect(enBundle.localizedString(forKey: "chat.action.inspect_run", value: nil, table: nil) == "Inspect Run")
+        #expect(ruBundle.localizedString(forKey: "chat.action.inspect_run", value: nil, table: nil) == "Инспектор запуска")
+        #expect(enBundle.localizedString(forKey: "chat.run_inspector.title", value: nil, table: nil) == "Run Inspector")
+        #expect(ruBundle.localizedString(forKey: "chat.run_inspector.title", value: nil, table: nil) == "Инспектор запуска")
+        #expect(enBundle.localizedString(forKey: "chat.status.processing", value: nil, table: nil) == "Processing…")
+        #expect(ruBundle.localizedString(forKey: "chat.status.processing", value: nil, table: nil) == "Обработка…")
+        #expect(enBundle.localizedString(forKey: "chat.status.fetching_skills", value: nil, table: nil) == "Fetching skills…")
+        #expect(ruBundle.localizedString(forKey: "chat.status.fetching_skills", value: nil, table: nil) == "Загрузка навыков…")
+        #expect(enBundle.localizedString(forKey: "chat.activity.title", value: nil, table: nil) == "Activity")
+        #expect(ruBundle.localizedString(forKey: "chat.activity.title", value: nil, table: nil) == "Ход работы")
+        #expect(enBundle.localizedString(forKey: "chat.activity.section.bot_calls", value: nil, table: nil) == "Bot Consultations")
+        #expect(ruBundle.localizedString(forKey: "chat.activity.section.bot_calls", value: nil, table: nil) == "Консультации ботов")
         #expect(enBundle.localizedString(forKey: "settings.mcp.action.add", value: nil, table: nil) == "Add MCP Server")
         #expect(ruBundle.localizedString(forKey: "settings.mcp.action.add", value: nil, table: nil) == "Добавить MCP-сервер")
         #expect(enBundle.localizedString(forKey: "settings.mcp.action.test", value: nil, table: nil) == "Test Connection")
@@ -2039,6 +2055,627 @@ struct KorgiAppTests {
         let enDuration = GoalProgressBannerView.formatDuration(5400, locale: Locale(identifier: "en"))
         let ruDuration = GoalProgressBannerView.formatDuration(5400, locale: Locale(identifier: "ru"))
         #expect(enDuration != ruDuration)
+    }
+
+    @Test("ChatViewModel Retry resends last assistant turn prompt with fresh message ID and rejects earlier turns")
+    @MainActor
+    func retryLastAssistantTurnAction() async throws {
+        let sentMessageIds = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let sentTexts = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let sentGoalFlags = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+
+        let urlSession = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST" && path == "/api/v1/chats/chat-retry/messages" {
+                let body = Self.readRequestBody(request)
+                if let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                   let message = json["message"] as? [String: Any],
+                   let id = message["id"] as? String,
+                   let parts = message["parts"] as? [[String: Any]]
+                {
+                    sentMessageIds.withLock { $0.append(id) }
+                    let text = parts.compactMap { $0["text"] as? String }.joined()
+                    let isGoal = (json["goal"] as? Bool) ?? false
+                    sentTexts.withLock { $0.append(text) }
+                    sentGoalFlags.withLock { $0.append(isGoal) }
+                }
+                let sse = [
+                    #"data: {"type":"start","messageId":"msg-retried"}"#,
+                    #"data: {"type":"text-start","id":"t1"}"#,
+                    #"data: {"type":"text-delta","id":"t1","delta":"Retried answer"}"#,
+                    #"data: {"type":"text-end","id":"t1"}"#,
+                    #"data: {"type":"finish","finishReason":"stop"}"#,
+                    "data: [DONE]",
+                    "",
+                ].joined(separator: "\n\n")
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-retried"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET" && path == "/api/v1/chats/chat-retry" {
+                let json = """
+                {
+                  "id": "chat-retry",
+                  "title": "Retry Chat",
+                  "modelId": "anthropic/claude-sonnet-4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-04T10:00:00Z",
+                  "updatedAt": "2026-12-04T10:02:00Z",
+                  "messages": [
+                    {"id":"u1","role":"user","parts":[{"type":"text","text":"First prompt"}],"runId":"r1","isForked":false},
+                    {"id":"a1","role":"assistant","parts":[{"type":"text","text":"First answer"}],"runId":"r1","isForked":false},
+                    {"id":"u2","role":"user","parts":[{"type":"text","text":"Second prompt"}],"runId":"r2","isForked":false},
+                    {"id":"a2","role":"assistant","parts":[{"type":"text","text":"Retried answer"}],"runId":"run-retried","isForked":false}
+                  ]
+                }
+                """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(json.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: urlSession)
+        defer { cleanup() }
+
+        let now = Date()
+        let firstAssistant = ChatMessage(id: "a1", role: .assistant, parts: [.text(.init(text: "First answer"))], runId: "r1")
+        let lastAssistant = ChatMessage(id: "a2", role: .assistant, parts: [.text(.init(text: "Second answer"))], runId: "r2")
+        let detail = ChatDetail(
+            id: "chat-retry",
+            title: "Retry Chat",
+            modelId: "anthropic/claude-sonnet-4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: [
+                ChatMessage(id: "u1", role: .user, parts: [.text(.init(text: "First prompt"))], runId: "r1"),
+                firstAssistant,
+                ChatMessage(id: "u2", role: .user, parts: [.text(.init(text: "Second prompt"))], runId: "r2"),
+                lastAssistant,
+            ]
+        )
+
+        let vm = ChatViewModel(controller: controller, initialDetail: detail)
+        #expect(!vm.canRetry(message: firstAssistant))
+        #expect(vm.canRetry(message: lastAssistant))
+
+        await vm.retryAssistantTurn(for: firstAssistant)
+        #expect(sentMessageIds.withLock { $0.isEmpty })
+
+        // Arm Goal Mode in the composer before retrying an ordinary turn: Retry must still send an ordinary turn
+        vm.goalModeEnabled = true
+
+        await vm.retryAssistantTurn(for: lastAssistant)
+        await vm.waitForActiveStream()
+
+        let ids = sentMessageIds.withLock { $0 }
+        let texts = sentTexts.withLock { $0 }
+        let goalFlags = sentGoalFlags.withLock { $0 }
+        try #require(ids.count == 1)
+        #expect(ids[0] != "u2")
+        #expect(texts == ["Second prompt"])
+        #expect(goalFlags == [false])
+        #expect(vm.goalModeEnabled == true)
+        #expect(vm.thoughtDurationByRunId["run-retried"] != nil)
+
+        // Scheduled-run boundary: Retry must not cross a data-scheduled-trigger to resend an earlier user message
+        let scheduledAssistant = ChatMessage(
+            id: "a-scheduled",
+            role: .assistant,
+            parts: [.text(.init(text: "Scheduled digest ready."))],
+            runId: "run-sched-1"
+        )
+        let scheduledDetail = ChatDetail(
+            id: "chat-scheduled-retry",
+            title: "Digest",
+            modelId: "anthropic/claude-sonnet-4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: [
+                ChatMessage(id: "u1", role: .user, parts: [.text(.init(text: "Earlier unrelated prompt"))], runId: "r1"),
+                firstAssistant,
+                ChatMessage(
+                    id: "d-sched",
+                    role: .data,
+                    parts: [.data(.init(type: "data-scheduled-trigger", id: "trig-1", data: .object(["title": .string("Morning check")])))],
+                    runId: "run-sched-1"
+                ),
+                scheduledAssistant,
+            ]
+        )
+        let scheduledVM = ChatViewModel(controller: controller, initialDetail: scheduledDetail)
+        #expect(!scheduledVM.canRetry(message: scheduledAssistant))
+    }
+
+    @Test("ChatViewModel Branch posts messageId, returns new ChatSummary, and enforces incognito guards")
+    @MainActor
+    func branchChatAndIncognitoGuards() async throws {
+        let recordedBranchPaths = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let branchedMessageIds = OSAllocatedUnfairLock<[String]>(initialState: [])
+
+        let urlSession = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST" && path.hasSuffix("/branch") {
+                recordedBranchPaths.withLock { $0.append(path) }
+                let body = Self.readRequestBody(request)
+                if let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                   let msgId = json["messageId"] as? String
+                {
+                    branchedMessageIds.withLock { $0.append(msgId) }
+                }
+                if path == "/api/v1/chats/chat-src/branch" {
+                    let responseJSON = """
+                    {
+                      "id": "chat-branched-99",
+                      "botId": null,
+                      "title": "Branched Chat",
+                      "modelId": "anthropic/claude-sonnet-4",
+                      "isIncognito": false,
+                      "pinnedAt": null,
+                      "createdAt": "2026-12-04T11:00:00Z",
+                      "updatedAt": "2026-12-04T11:00:00Z"
+                    }
+                    """
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 201, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        Data(responseJSON.utf8)
+                    )
+                }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"error":{"code":"forbidden","message":"Unexpected branch POST"}}"#.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: urlSession)
+        defer { cleanup() }
+
+        let now = Date()
+        let assistantMsg = ChatMessage(
+            id: "msg-a-branch",
+            role: .assistant,
+            parts: [.text(.init(text: "Here is the plan."))],
+            runId: "run-123"
+        )
+
+        // Regular chat allows Branch, Bookmark, and Run Inspector
+        let regularDetail = ChatDetail(
+            id: "chat-src",
+            title: "Original Chat",
+            modelId: "anthropic/claude-sonnet-4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: [
+                ChatMessage(id: "msg-u-1", role: .user, parts: [.text(.init(text: "Plan this"))], runId: "run-123"),
+                assistantMsg,
+            ]
+        )
+        let regularVM = ChatViewModel(controller: controller, initialDetail: regularDetail)
+        #expect(regularVM.canBranch(message: assistantMsg))
+        #expect(regularVM.canInspectRun(for: assistantMsg))
+        #expect(assistantMsg.canBookmark(inIncognitoChat: regularVM.isIncognito))
+
+        let summary = await regularVM.branchChat(at: assistantMsg)
+        #expect(summary?.id == "chat-branched-99")
+        #expect(summary?.title == "Branched Chat")
+        #expect(branchedMessageIds.withLock { $0 } == ["msg-a-branch"])
+
+        // Incognito chat hides Branch and Bookmark while keeping Copy/Retry
+        let incognitoDetail = ChatDetail(
+            id: "chat-incognito",
+            title: "Incognito",
+            modelId: "anthropic/claude-sonnet-4",
+            isIncognito: true,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: [
+                ChatMessage(id: "msg-u-inc", role: .user, parts: [.text(.init(text: "Secret"))], runId: "run-inc"),
+                assistantMsg,
+            ]
+        )
+        let incognitoVM = ChatViewModel(controller: controller, initialDetail: incognitoDetail)
+        #expect(!incognitoVM.canBranch(message: assistantMsg))
+        #expect(!assistantMsg.canBookmark(inIncognitoChat: incognitoVM.isIncognito))
+        let blocked = await incognitoVM.branchChat(at: assistantMsg)
+        #expect(blocked == nil)
+        #expect(recordedBranchPaths.withLock { $0 } == ["/api/v1/chats/chat-src/branch"])
+        #expect(branchedMessageIds.withLock { $0 } == ["msg-a-branch"])
+    }
+
+    @Test("ChatViewModel updates todos, sub-agents, bot calls, and steps live over SSE and preserves them after reload")
+    @MainActor
+    func liveSSEAndReloadedCardsConsistency() async throws {
+        let reloadRequested = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let allowReload = DispatchSemaphore(value: 0)
+
+        let urlSession = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST" && path == "/api/v1/chats/chat-cards/messages" {
+                let sse = [
+                    #"data: {"type":"start","messageId":"msg-live-1"}"#,
+                    #"data: {"type":"data-step","data":{"step":"chat","status":"start"}}"#,
+                    #"data: {"type":"data-todo","id":"todo:chat-cards","data":{"id":"todo:chat-cards","chatId":"chat-cards","todos":[{"id":"td-1","content":"Fetch metrics","status":"in_progress","priority":"high","position":0}]}}"#,
+                    #"data: {"type":"data-subagent","id":"sub-1","data":{"id":"sub-1","runId":"sub-1","agentType":"research","description":"Compare providers","status":"completed","stopReason":"end_turn"}}"#,
+                    #"data: {"type":"data-bot-call","id":"bc-1","data":{"id":"bc-1","runId":"bc-1","botId":"bot-1","botName":"Ops","botAvatar":"🛠️","prompt":"Check alerts","status":"completed","answer":"All green"}}"#,
+                    #"data: {"type":"text-start","id":"t1"}"#,
+                    #"data: {"type":"text-delta","id":"t1","delta":"Completed analysis."}"#,
+                    #"data: {"type":"text-end","id":"t1"}"#,
+                    #"data: {"type":"data-step","data":{"step":"chat","status":"end"}}"#,
+                    #"data: {"type":"finish","finishReason":"stop"}"#,
+                    "data: [DONE]",
+                    "",
+                ].joined(separator: "\n\n")
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-cards-1"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET" && path == "/api/v1/chats/chat-cards" {
+                reloadRequested.withLock { $0 = true }
+                _ = allowReload.wait(timeout: .now() + 5)
+                let json = """
+                {
+                  "id": "chat-cards",
+                  "title": "Analysis",
+                  "modelId": "anthropic/claude-sonnet-4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-04T10:00:00Z",
+                  "updatedAt": "2026-12-04T10:01:00Z",
+                  "messages": [
+                    {"id":"u-1","role":"user","parts":[{"type":"text","text":"Run analysis"}],"runId":"run-cards-1","isForked":false},
+                    {
+                      "id":"msg-live-1",
+                      "role":"assistant",
+                      "parts":[{"type":"text","text":"Completed analysis."}],
+                      "metadata":{
+                        "runStatus":"completed",
+                        "toolCalls":[
+                          {"toolCallId":"c1","toolName":"task","input":{"agent_type":"research","description":"Compare providers"},"output":{"success":true,"run_id":"sub-1","agent_type":"research","description":"Compare providers","status":"completed","stop_reason":"end_turn"}},
+                          {"toolCallId":"c2","toolName":"ask_bot","input":{"bot_name":"Ops","prompt":"Check alerts"},"output":{"success":true,"run_id":"bc-1","bot_id":"bot-1","bot_name":"Ops","status":"completed","answer":"All green"}}
+                        ]
+                      },
+                      "runId":"run-cards-1",
+                      "isForked":false
+                    }
+                  ],
+                  "todos": [
+                    {"id":"td-1","content":"Fetch metrics","status":"completed","priority":"high","position":0,"createdAt":"2026-12-04T10:00:00Z","updatedAt":"2026-12-04T10:01:00Z"}
+                  ]
+                }
+                """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(json.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: urlSession)
+        defer {
+            allowReload.signal()
+            cleanup()
+        }
+
+        let vm = ChatViewModel(controller: controller, chatId: "chat-cards")
+        await vm.sendPrompt("Run analysis")
+
+        // Wait until SSE has finished and GET /api/v1/chats/chat-cards is blocked before releasing reload
+        var reachedReload = false
+        for _ in 0..<200 {
+            if reloadRequested.withLock({ $0 }) {
+                reachedReload = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(reachedReload)
+
+        // Assert LIVE presentation from SSE before stored reload overwrites state
+        let liveTurn = try #require(vm.streamingTurn)
+        let livePresentation = AssistantTurnPresentation.from(streamingTurn: liveTurn)
+        try #require(livePresentation.steps.count == 1)
+        #expect(livePresentation.steps[0].step == "chat")
+        #expect(livePresentation.steps[0].status == .complete)
+        try #require(livePresentation.inlineTodos.count == 1)
+        #expect(livePresentation.inlineTodos[0].status == .inProgress)
+        try #require(livePresentation.subagents.count == 1)
+        #expect(livePresentation.subagents[0].agentType == .research)
+        try #require(livePresentation.botCalls.count == 1)
+        #expect(livePresentation.botCalls[0].botName == "Ops")
+        #expect(livePresentation.botCalls[0].answer == "All green")
+
+        // Release reload and assert stored presentation separately
+        allowReload.signal()
+        await vm.waitForActiveStream()
+
+        try #require(vm.todos.count == 1)
+        #expect(vm.todos[0].status == .completed)
+        #expect(vm.todos[0].priority == .high)
+
+        let storedAssistant = try #require(vm.storedMessages.last(where: { $0.role == .assistant }))
+        let presentation = AssistantTurnPresentation.from(message: storedAssistant)
+        try #require(presentation.subagents.count == 1)
+        #expect(presentation.subagents[0].agentType == .research)
+        try #require(presentation.botCalls.count == 1)
+        #expect(presentation.botCalls[0].botName == "Ops")
+        #expect(presentation.botCalls[0].answer == "All green")
+    }
+
+    @Test("ChatViewModel hides duplicate or empty waiting assistant rows and suppresses actions on mid-turn messages")
+    @MainActor
+    func visibleStoredMessagesPreventsDuplicateWaitingAssistantTurn() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let pendingQuestion = PendingRunRequest(
+            id: "req-news-1",
+            runId: "run-news-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q1",
+            toolName: "question",
+            payload: [
+                "questions": .array([
+                    .object([
+                        "header": "News topic",
+                        "question": "Which news?",
+                        "options": .array([.object(["label": "UK news"])]),
+                        "multiple": false,
+                    ]),
+                ]),
+            ],
+            createdAt: now
+        )
+
+        let userMsg = ChatMessage(
+            id: "u-news-1",
+            role: .user,
+            parts: [.text(.init(text: "Let's search for some news"))],
+            runId: "run-news-1",
+            createdAt: now
+        )
+        let partialWaitingAssistant = ChatMessage(
+            id: "a-news-1",
+            role: .assistant,
+            parts: [],
+            metadata: [
+                "runStatus": .string("waiting_input"),
+                "toolCalls": .array([
+                    .object([
+                        "toolCallId": .string("tc-q1"),
+                        "toolName": .string("question"),
+                        "input": .object(["header": .string("News topic")]),
+                    ]),
+                ]),
+            ],
+            runId: "run-news-1",
+            createdAt: now.addingTimeInterval(2)
+        )
+
+        let session = AppMockURLProtocol.makeSession { request in
+            Self.emptyOKResponse(for: request)
+        }
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let initialDetail = ChatDetail(
+            id: "chat-news",
+            title: "News",
+            modelId: "qwen/qwen4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now.addingTimeInterval(2),
+            messages: [userMsg, partialWaitingAssistant],
+            pendingRequests: [pendingQuestion]
+        )
+
+        let viewModel = ChatViewModel(controller: controller, initialDetail: initialDetail)
+        defer { viewModel.resetForNewChat() }
+
+        // Empty tool-only waiting assistant message is hidden so only user + pending question card appear
+        #expect(viewModel.visibleStoredMessages.map(\.id) == ["u-news-1"])
+        #expect(viewModel.shouldShowAssistantActions(for: partialWaitingAssistant) == false)
+
+        // Completed tool-only assistant message (e.g. schedule_follow_up without prose or stopReason) is RETAINED
+        let completedFollowUpOnly = ChatMessage(
+            id: "a-followup-only",
+            role: .assistant,
+            parts: [],
+            metadata: [
+                "runStatus": .string("completed"),
+                "toolCalls": .array([
+                    .object([
+                        "toolCallId": .string("tc-fu-1"),
+                        "toolName": .string("schedule_follow_up"),
+                        "input": .object(["title": .string("Check back tomorrow")]),
+                        "output": .object(["success": .bool(true), "scheduled_for": .string("2026-12-06T09:00:00Z")]),
+                    ]),
+                ]),
+            ],
+            runId: "run-fu-1",
+            createdAt: now.addingTimeInterval(5)
+        )
+        let detailWithToolOnly = ChatDetail(
+            id: "chat-news",
+            title: "News",
+            modelId: "qwen/qwen4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now.addingTimeInterval(5),
+            messages: [userMsg, completedFollowUpOnly],
+            pendingRequests: []
+        )
+        let vmWithToolOnly = ChatViewModel(controller: controller, initialDetail: detailWithToolOnly)
+        defer { vmWithToolOnly.resetForNewChat() }
+        #expect(vmWithToolOnly.visibleStoredMessages.map(\.id) == ["u-news-1", "a-followup-only"])
+
+        // Completed assistant message with real text IS shown and allows actions
+        let completedAssistant = ChatMessage(
+            id: "a-news-final",
+            role: .assistant,
+            parts: [.text(.init(text: "Here are today's UK news headlines."))],
+            metadata: ["runStatus": .string("completed"), "stopReason": .string("end_turn")],
+            runId: "run-news-2",
+            createdAt: now.addingTimeInterval(10)
+        )
+        #expect(viewModel.shouldShowAssistantActions(for: completedAssistant) == true)
+    }
+
+    @Test("ChatStatusUpdateFormatter produces concise plain-text live updates without JSON")
+    @MainActor
+    func liveStatusUpdateFormatterPlainTextOnly() throws {
+        defer { KorgiLocalization.resetToSystem() }
+        KorgiLocalization.setLanguage(.english)
+
+        var state = StreamingTurnState(runId: "run-1", runStatus: .running)
+        let initial = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(initial?.text == "Processing…")
+
+        // Skills tool -> plain-text "Fetching skills…"
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"tool-input-available","toolCallId":"tc-s1","toolName":"fetch_skills","input":{"scope":"all"}}"#
+            )
+        )
+        let skillsUpdate = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(skillsUpdate?.text == "Fetching skills…")
+        #expect(skillsUpdate?.text.contains("{") == false)
+
+        // Subagent with explicit description -> uses the human-readable description directly
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"data-subagent","id":"sub-1","data":{"id":"sub-1","runId":"sub-1","agentType":"research","description":"Fetch current UK news headlines","status":"running"}}"#
+            )
+        )
+        let subagentUpdate = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(subagentUpdate?.text == "Fetch current UK news headlines")
+
+        // Complete subagent, start HTTP fetch -> host name only
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"data-subagent","id":"sub-1","data":{"id":"sub-1","runId":"sub-1","agentType":"research","description":"Fetch current UK news headlines","status":"completed"}}"#
+            )
+        )
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"tool-output-available","toolCallId":"tc-s1","output":{"ok":true}}"#
+            )
+        )
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"tool-input-available","toolCallId":"tc-http","toolName":"generic_http_fetch","input":{"url":"https://feeds.bbci.co.uk/news/uk/rss.xml"}}"#
+            )
+        )
+        let httpUpdate = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(httpUpdate?.text == "Fetching feeds.bbci.co.uk…")
+
+        // Once tool finishes and final text streams -> ticker hides cleanly
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"tool-output-available","toolCallId":"tc-http","output":{"status":200,"ok":true}}"#
+            )
+        )
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"text-start","id":"t1"}"#
+            )
+        )
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"text-delta","id":"t1","delta":"Top UK headlines today..."}"#
+            )
+        )
+        let whileStreamingText = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(whileStreamingText == nil)
+
+        // Telemetry-only events (such as data-todo) arriving mid-prose must not resurrect "Processing…"
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"data-todo","data":{"items":[{"id":"td-1","content":"Summarize headlines","status":"completed","position":0}]}}"#
+            )
+        )
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"text-delta","id":"t1","delta":" More details follow."}"#
+            )
+        )
+        let whileStreamingAfterTelemetry = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(whileStreamingAfterTelemetry == nil)
+
+        // If reasoning begins AFTER earlier preamble text, the status ticker reappears with "Thinking…"
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"text-end","id":"t1"}"#))
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"reasoning-start","id":"r-after"}"#))
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"reasoning-delta","id":"r-after","delta":"Double checking dates."}"#))
+        let reasoningAfterText = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(reasoningAfterText?.text == "Thinking…")
+
+        // Activity summary link provides concise label for opening the details sheet
+        let finishedPresentation = AssistantTurnPresentation.from(streamingTurn: state)
+        #expect(finishedPresentation.hasActivityDetails)
+        #expect(
+            TurnActivitySummaryFormatter.label(for: finishedPresentation, thoughtDurationSeconds: 7)
+                == "Thought for 7 s · 2 steps"
+        )
+        #expect(
+            TurnActivitySummaryFormatter.label(for: AssistantTurnPresentation(reasoningBlocks: ["Plan"]))
+                == "Thought"
+        )
     }
 
     // MARK: - MCP Servers ViewModel Tests

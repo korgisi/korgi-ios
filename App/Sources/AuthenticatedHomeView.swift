@@ -387,9 +387,10 @@ struct AuthenticatedHomeView: View {
     }
 
     private func chatView(showDrawerButton: Bool) -> some View {
-        ChatScreenView(
+        let sourceViewModel = activeChatViewModel
+        return ChatScreenView(
             controller: controller,
-            viewModel: activeChatViewModel,
+            viewModel: sourceViewModel,
             showDrawerButton: showDrawerButton,
             onOpenDrawer: { setDrawer(open: true) },
             onOpenNotifications: { isNotificationsPresented = true },
@@ -404,6 +405,9 @@ struct AuthenticatedHomeView: View {
             onOpenGoalLimitsSettings: {
                 settingsInitialDestination = .goalLimits
                 isSettingsPresented = true
+            },
+            onOpenBranchedChat: { summary in
+                openBranchedChat(summary, from: sourceViewModel)
             }
         )
     }
@@ -525,6 +529,34 @@ struct AuthenticatedHomeView: View {
                 scrollTarget: .pendingRequest(requestId: requestId)
             )
         }
+    }
+
+    private func openBranchedChat(_ summary: ChatSummary, from sourceViewModel: ChatViewModel) {
+        guard activeDestination == .chat, activeChatViewModel === sourceViewModel else {
+            return
+        }
+        bookmarksViewModel.cancelPendingNavigation()
+        activeChatViewModel.disconnectStream()
+        let bot = summary.botId.flatMap { botId in
+            controller.cachedBots.first { $0.id == botId }
+        }
+        let nextViewModel = ChatViewModel(
+            controller: controller,
+            chatId: summary.id,
+            initialTitle: summary.title,
+            initialModelId: summary.modelId,
+            isIncognito: summary.isIncognito,
+            botId: summary.botId,
+            bot: bot
+        )
+        nextViewModel.showToast(
+            NSLocalizedString("chat.action.branched", comment: ""),
+            systemImage: "arrow.triangle.branch"
+        )
+        activeChatViewModel = nextViewModel
+        activeDestination = .chat
+        syncActiveChatId()
+        setDrawer(open: false)
     }
 
     private func openSourceChat(_ detail: ChatDetail) {

@@ -300,14 +300,34 @@ public enum ChatStreamReducer {
             reduceQueuedMessage(&state, id: id, data: data)
 
         case "data-todo":
-            if let itemsValue = data["items"] ?? data["todos"],
+            if let itemsValue = data["todos"] ?? data["items"],
                let encoded = try? KorgiCoding.makeEncoder().encode(itemsValue),
                let decoded = try? KorgiCoding.makeDecoder().decode([TodoItem].self, from: encoded)
             {
                 state.todos = decoded
                 state.hasReceivedTodos = true
             }
-            upsertDataSegment(&state, type: type, id: id ?? "todo", data: data)
+            let todoCandidates: [String?] = [
+                id,
+                data["id"]?.stringValue,
+                data["chatId"]?.stringValue.map { "todo:\($0)" },
+            ]
+            let todoId = todoCandidates.compactMap { $0 }.first ?? "todo"
+            upsertDataSegment(&state, type: type, id: todoId, data: data)
+
+        case "data-step":
+            reduceStepMarker(&state, id: id, data: data)
+
+        case "data-subagent":
+            let subagentCandidates: [String?] = [
+                id,
+                data["runId"]?.stringValue,
+                data["run_id"]?.stringValue,
+                data["id"]?.stringValue,
+            ]
+            let eventId = subagentCandidates.compactMap { $0 }.first(where: { !$0.isEmpty })
+                ?? "__synthetic_subagent_\(state.segments.count)"
+            upsertDataSegment(&state, type: type, id: eventId, data: data)
 
         case "data-goal":
             if let parsedGoal = GoalDetail.fromStreamData(data) {
@@ -331,7 +351,15 @@ public enum ChatStreamReducer {
                 state.speakingBotName = botName
                 state.speakingBotAvatar = data["botAvatar"]?.stringValue ?? data["avatarEmoji"]?.stringValue
             }
-            let eventId = id ?? data["callId"]?.stringValue ?? UUID().uuidString
+            let botCandidates: [String?] = [
+                id,
+                data["runId"]?.stringValue,
+                data["run_id"]?.stringValue,
+                data["id"]?.stringValue,
+                data["callId"]?.stringValue,
+            ]
+            let eventId = botCandidates.compactMap { $0 }.first(where: { !$0.isEmpty })
+                ?? "__synthetic_bot_call_\(state.segments.count)"
             upsertDataSegment(&state, type: type, id: eventId, data: data)
 
         case "data-file":
@@ -400,6 +428,57 @@ public enum ChatStreamReducer {
         } else {
             state.queuedMessages.append(item)
         }
+    }
+
+    private static func reduceStepMarker(
+        _ state: inout StreamingTurnState,
+        id: String?,
+        data: JSONValue
+    ) {
+        if let explicitId = id ?? data["id"]?.stringValue, !explicitId.isEmpty {
+            upsertDataSegment(&state, type: "data-step", id: explicitId, data: data)
+            return
+        }
+
+        let stepName = data["step"]?.stringValue ?? "step"
+        let rawIncoming = data["status"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let incomingStatus = (rawIncoming?.isEmpty == false ? rawIncoming! : "start").lowercased()
+
+        // Match an open running step marker (normalized via WorkflowStepStatus so "start",
+        // "running", "in_progress", and missing status all match presentation) and update it in place.
+        if incomingStatus != "start",
+           let openIndex = state.segments.lastIndex(where: { segment in
+               guard case .dataEvent(let existing) = segment, existing.type == "data-step" else {
+                   return false
+               }
+               let existingName = existing.data["step"]?.stringValue ?? "step"
+               let rawExisting = existing.data["status"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+               let normalizedExisting = WorkflowStepStatus(
+                   rawValue: (rawExisting?.isEmpty == false ? rawExisting! : "start")
+               )
+               return existingName == stepName && normalizedExisting == .running
+           }),
+           case .dataEvent(let existing) = state.segments[openIndex]
+        {
+            state.segments[openIndex] = .dataEvent(
+                StreamingDataEvent(id: existing.id, type: "data-step", data: data)
+            )
+            return
+        }
+
+        let existingStepIds = Set(state.segments.compactMap { segment -> String? in
+            guard case .dataEvent(let existing) = segment, existing.type == "data-step" else {
+                return nil
+            }
+            return existing.id
+        })
+        var suffix = 0
+        var generatedId = stepName
+        while existingStepIds.contains(generatedId) {
+            suffix += 1
+            generatedId = "\(stepName)-\(suffix)"
+        }
+        upsertDataSegment(&state, type: "data-step", id: generatedId, data: data)
     }
 
     private static func upsertPending(_ list: inout [StreamingDataEvent], event: StreamingDataEvent) {

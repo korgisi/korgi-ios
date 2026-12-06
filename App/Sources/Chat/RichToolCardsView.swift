@@ -1,0 +1,258 @@
+import KorgiCore
+import SwiftUI
+
+// MARK: - Todo List Card (`ChatDetail.todos`)
+
+struct TodoListCardView: View {
+    let todos: [TodoItem]
+
+    @State private var isExpanded: Bool = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var orderedTodos: [TodoItem] {
+        todos.sorted {
+            if $0.position != $1.position { return $0.position < $1.position }
+            return $0.id < $1.id
+        }
+    }
+
+    private var completedCount: Int {
+        orderedTodos.filter { $0.status == .completed }.count
+    }
+
+    private var activeTotalCount: Int {
+        orderedTodos.filter { $0.status != .cancelled }.count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "checklist")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.primary)
+                        .accessibilityHidden(true)
+
+                    Text(NSLocalizedString("chat.todo.card.title", comment: ""))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.textPrimary)
+
+                    Text("\(completedCount)/\(max(activeTotalCount, completedCount))")
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(
+                            activeTotalCount > 0 && completedCount == activeTotalCount
+                                ? Color.green
+                                : KorgiTheme.textSecondary
+                        )
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(KorgiTheme.surfaceSubtle, in: Capsule())
+
+                    Spacer(minLength: 8)
+
+                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.textMuted)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                Divider()
+                    .overlay(KorgiTheme.border.opacity(0.55))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(orderedTodos) { item in
+                        todoRow(item)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+        }
+        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.todo.card")
+    }
+
+    private func todoRow(_ item: TodoItem) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            todoStatusGlyph(item.status)
+                .padding(.top, 2)
+
+            Text(item.content)
+                .font(.footnote)
+                .foregroundStyle(
+                    item.status == .completed || item.status == .cancelled
+                        ? KorgiTheme.textMuted
+                        : KorgiTheme.textPrimary
+                )
+                .strikethrough(item.status == .cancelled || item.status == .completed)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            priorityBadge(item.priority)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(
+            "\(GoalProgressBannerView.localizedTodoStatus(item.status)), \(ChatToolLocalizer.localizedTodoPriority(item.priority))"
+        )
+    }
+
+    @ViewBuilder
+    private func todoStatusGlyph(_ status: TodoStatus) -> some View {
+        switch status {
+        case .completed:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .inProgress:
+            Image(systemName: "circle.inset.filled")
+                .font(.caption)
+                .foregroundStyle(KorgiTheme.primary)
+        case .cancelled:
+            Image(systemName: "xmark.circle")
+                .font(.caption)
+                .foregroundStyle(KorgiTheme.textMuted)
+        case .pending, .unknown:
+            Image(systemName: "circle")
+                .font(.caption)
+                .foregroundStyle(KorgiTheme.textMuted)
+        }
+    }
+
+    private func priorityBadge(_ priority: TodoPriority) -> some View {
+        let tint: Color = switch priority {
+        case .high: .red
+        case .medium: .orange
+        case .low, .unknown: KorgiTheme.textMuted
+        }
+        return Text(ChatToolLocalizer.localizedTodoPriority(priority))
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(tint.opacity(0.12), in: Capsule())
+    }
+}
+
+// MARK: - Sources Action Button (Inline on Message Action Row) & Sheet
+
+struct SourcesActionButton: View {
+    let sources: [SourceCitation]
+    let onTap: () -> Void
+
+    private var labelText: String {
+        if sources.count == 1 {
+            return NSLocalizedString("chat.sources.count_one", comment: "")
+        }
+        return String(format: NSLocalizedString("chat.sources.count_many", comment: ""), sources.count)
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 4) {
+                Image(systemName: "link")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(KorgiTheme.primary)
+                    .accessibilityHidden(true)
+
+                Text(labelText)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(KorgiTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(KorgiTheme.surfaceSubtle, in: Capsule())
+            .overlay(
+                Capsule().stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.65)
+            )
+            .frame(minHeight: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(labelText)
+        .accessibilityIdentifier("chat.sources.button")
+    }
+}
+
+struct SourcesSheetView: View {
+    let sources: [SourceCitation]
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(sources) { source in
+                    Button {
+                        openURL(source.url)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 6) {
+                                Text(source.host)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(KorgiTheme.primary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(KorgiTheme.primarySoft, in: Capsule())
+
+                                Spacer(minLength: 4)
+
+                                Image(systemName: "arrow.up.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(KorgiTheme.textMuted)
+                            }
+
+                            Text(source.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(KorgiTheme.textPrimary)
+                                .multilineTextAlignment(.leading)
+
+                            if let snippet = source.snippet, !snippet.isEmpty {
+                                Text(snippet)
+                                    .font(.caption)
+                                    .foregroundStyle(KorgiTheme.textSecondary)
+                                    .lineLimit(3)
+                                    .multilineTextAlignment(.leading)
+                            }
+
+                            Text(source.url.absoluteString)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(KorgiTheme.textMuted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle(NSLocalizedString("chat.sources.title", comment: ""))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(NSLocalizedString("common.close", comment: "")) {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
