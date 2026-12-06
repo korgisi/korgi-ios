@@ -303,9 +303,20 @@ struct SidebarView: View {
             .padding(.vertical, 7)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected ? KorgiTheme.surfaceSubtle : Color.clear)
+                    .fill(isSelected ? KorgiTheme.selectionTint : Color.clear)
             )
-            .contentShape(Rectangle())
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    TaperedLeftAccentBar()
+                        .fill(KorgiTheme.primary)
+                        .frame(width: 3.5)
+                        .padding(.vertical, 6)
+                        .padding(.leading, 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -610,8 +621,23 @@ struct SidebarView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isSelected || isConfirmingDelete ? KorgiTheme.surfaceSubtle : Color.clear)
+                .fill(
+                    isSelected
+                        ? KorgiTheme.selectionTint
+                        : (isConfirmingDelete ? Color.red.opacity(0.08) : Color.clear)
+                )
         )
+        .overlay(alignment: .leading) {
+            if isSelected {
+                TaperedLeftAccentBar()
+                    .fill(KorgiTheme.primary)
+                    .frame(width: 3.5)
+                    .padding(.vertical, 6)
+                    .padding(.leading, 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
@@ -1033,5 +1059,42 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
         }
         onDragActiveChange(false)
         action()
+    }
+}
+
+/// Vertical coral accent bar that rounds cleanly through the middle and thins out at both ends.
+private struct TaperedLeftAccentBar: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        guard rect.width > 0, rect.height > 0 else { return path }
+
+        let midX = rect.midX
+        let midY = rect.midY
+        let halfW = rect.width * 0.5
+        let h = rect.height
+
+        path.move(to: CGPoint(x: midX, y: rect.minY))
+        path.addCurve(
+            to: CGPoint(x: rect.maxX, y: midY),
+            control1: CGPoint(x: midX + halfW * 0.85, y: rect.minY + h * 0.14),
+            control2: CGPoint(x: rect.maxX, y: rect.minY + h * 0.32)
+        )
+        path.addCurve(
+            to: CGPoint(x: midX, y: rect.maxY),
+            control1: CGPoint(x: rect.maxX, y: rect.maxY - h * 0.32),
+            control2: CGPoint(x: midX + halfW * 0.85, y: rect.maxY - h * 0.14)
+        )
+        path.addCurve(
+            to: CGPoint(x: rect.minX, y: midY),
+            control1: CGPoint(x: midX - halfW * 0.85, y: rect.maxY - h * 0.14),
+            control2: CGPoint(x: rect.minX, y: rect.maxY - h * 0.32)
+        )
+        path.addCurve(
+            to: CGPoint(x: midX, y: rect.minY),
+            control1: CGPoint(x: rect.minX, y: rect.minY + h * 0.32),
+            control2: CGPoint(x: midX - halfW * 0.85, y: rect.minY + h * 0.14)
+        )
+        path.closeSubpath()
+        return path
     }
 }

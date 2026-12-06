@@ -60,6 +60,16 @@ enum KorgiTheme {
         dark: (0.290, 0.169, 0.141)
     )
 
+    /// Whisper-light coral tint for active sidebar selections.
+    static let selectionTint = Color(
+        uiColor: UIColor { traits in
+            if traits.userInterfaceStyle == .dark {
+                return UIColor(red: 1.000, green: 0.494, blue: 0.373, alpha: 0.09)
+            }
+            return UIColor(red: 0.910, green: 0.392, blue: 0.263, alpha: 0.065)
+        }
+    )
+
     /// Hairline border for glass composer, cards, and chips.
     static let border = adaptive(
         light: (0.878, 0.816, 0.784),
