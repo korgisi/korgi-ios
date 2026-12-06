@@ -22,11 +22,16 @@ public enum BotAvatarPresets {
 /// User-created Korgi bot returned by `/api/v1/bots`.
 public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let id: String
+    public let chatId: String?
     public let name: String
     public let description: String?
     public let avatar: String?
     public let persona: String?
     public let defaultModelId: String?
+    public let unreadNotificationCount: Int
+    public let waitingRunId: String?
+    public let activeGoalStatus: String?
+    public let lastActivityAt: Date?
     public let createdAt: Date?
     public let updatedAt: Date?
 
@@ -34,22 +39,42 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
     public var avatarEmoji: String? { avatar }
     public var modelId: String? { defaultModelId }
 
+    public var activeGoalStatusEnum: GoalStatus? {
+        guard let raw = activeGoalStatus?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty
+        else {
+            return nil
+        }
+        return GoalStatus(rawValue: raw)
+    }
+
     public init(
         id: String,
+        chatId: String? = nil,
         name: String,
         description: String? = nil,
         avatar: String? = nil,
         persona: String? = nil,
         defaultModelId: String? = nil,
+        unreadNotificationCount: Int = 0,
+        waitingRunId: String? = nil,
+        activeGoalStatus: String? = nil,
+        lastActivityAt: Date? = nil,
         createdAt: Date? = nil,
         updatedAt: Date? = nil
     ) {
         self.id = id
+        let trimmedChatId = chatId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.chatId = (trimmedChatId?.isEmpty == false) ? trimmedChatId : nil
         self.name = name
         self.description = description
         self.avatar = avatar
         self.persona = persona
         self.defaultModelId = defaultModelId
+        self.unreadNotificationCount = max(0, unreadNotificationCount)
+        self.waitingRunId = waitingRunId
+        self.activeGoalStatus = activeGoalStatus
+        self.lastActivityAt = lastActivityAt ?? updatedAt ?? createdAt
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -65,11 +90,95 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
     ) {
         self.init(
             id: id,
+            chatId: nil,
             name: name,
             description: nil,
             avatar: avatarEmoji,
             persona: persona,
             defaultModelId: modelId,
+            createdAt: createdAt,
+            updatedAt: updatedAt
+        )
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case chatId
+        case name
+        case description
+        case avatar
+        case persona
+        case defaultModelId
+        case unreadNotificationCount
+        case waitingRunId
+        case activeGoalStatus
+        case lastActivityAt
+        case createdAt
+        case updatedAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedId = try container.decode(String.self, forKey: .id)
+        let decodedChatId = try container.decodeIfPresent(String.self, forKey: .chatId)
+        let decodedCreatedAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
+        let decodedUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt)
+        let decodedLastActivity = try container.decodeIfPresent(Date.self, forKey: .lastActivityAt)
+
+        self.id = decodedId
+        let trimmedChatId = decodedChatId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.chatId = (trimmedChatId?.isEmpty == false) ? trimmedChatId : nil
+        self.name = try container.decode(String.self, forKey: .name)
+        self.description = try container.decodeIfPresent(String.self, forKey: .description)
+        self.avatar = try container.decodeIfPresent(String.self, forKey: .avatar)
+        self.persona = try container.decodeIfPresent(String.self, forKey: .persona)
+        self.defaultModelId = try container.decodeIfPresent(String.self, forKey: .defaultModelId)
+        self.unreadNotificationCount = max(
+            0,
+            try container.decodeIfPresent(Int.self, forKey: .unreadNotificationCount) ?? 0
+        )
+        self.waitingRunId = try container.decodeIfPresent(String.self, forKey: .waitingRunId)
+        self.activeGoalStatus = try container.decodeIfPresent(String.self, forKey: .activeGoalStatus)
+        self.lastActivityAt = decodedLastActivity ?? decodedUpdatedAt ?? decodedCreatedAt
+        self.createdAt = decodedCreatedAt
+        self.updatedAt = decodedUpdatedAt
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encodeIfPresent(chatId, forKey: .chatId)
+        try container.encode(name, forKey: .name)
+        try container.encodeIfPresent(description, forKey: .description)
+        try container.encodeIfPresent(avatar, forKey: .avatar)
+        try container.encodeIfPresent(persona, forKey: .persona)
+        try container.encodeIfPresent(defaultModelId, forKey: .defaultModelId)
+        try container.encode(unreadNotificationCount, forKey: .unreadNotificationCount)
+        try container.encodeIfPresent(waitingRunId, forKey: .waitingRunId)
+        try container.encodeIfPresent(activeGoalStatus, forKey: .activeGoalStatus)
+        try container.encodeIfPresent(lastActivityAt ?? updatedAt ?? createdAt, forKey: .lastActivityAt)
+        try container.encodeIfPresent(createdAt, forKey: .createdAt)
+        try container.encodeIfPresent(updatedAt, forKey: .updatedAt)
+    }
+
+    public func updating(
+        unreadNotificationCount: Int? = nil,
+        waitingRunId: String?? = nil,
+        activeGoalStatus: String?? = nil,
+        lastActivityAt: Date? = nil
+    ) -> BotSummary {
+        BotSummary(
+            id: id,
+            chatId: chatId,
+            name: name,
+            description: description,
+            avatar: avatar,
+            persona: persona,
+            defaultModelId: defaultModelId,
+            unreadNotificationCount: unreadNotificationCount ?? self.unreadNotificationCount,
+            waitingRunId: waitingRunId ?? self.waitingRunId,
+            activeGoalStatus: activeGoalStatus ?? self.activeGoalStatus,
+            lastActivityAt: lastActivityAt ?? self.lastActivityAt,
             createdAt: createdAt,
             updatedAt: updatedAt
         )

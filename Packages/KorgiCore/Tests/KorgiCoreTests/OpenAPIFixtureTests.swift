@@ -132,7 +132,9 @@ struct OpenAPIFixtureTests {
             #expect(decoded.rawValue == raw)
             if case .unknown = decoded { Issue.record("NotificationKind missing '\(raw)'") }
         }
-        #expect(try decoder.decode(NotificationKind.self, from: Data("\"goal_completed\"".utf8)) == .unknown("goal_completed"))
+        #expect(try decoder.decode(NotificationKind.self, from: Data("\"goal_completed\"".utf8)) == .goalCompleted)
+        #expect(try decoder.decode(NotificationKind.self, from: Data("\"goal_paused\"".utf8)) == .goalPaused)
+        #expect(try decoder.decode(NotificationKind.self, from: Data("\"future_notification_kind\"".utf8)) == .unknown("future_notification_kind"))
 
         for raw in try enumValues(schema: "McpServerResponse", property: "authType") {
             let decoded = try decoder.decode(McpAuthType.self, from: Data("\"\(raw)\"".utf8))
@@ -497,22 +499,38 @@ struct OpenAPIFixtureTests {
         let botJSON = """
         {
           "id": "bot-1",
+          "chatId": "chat-bot-1",
           "name": "Researcher",
           "description": "Deep web and document research",
           "avatar": "🔬",
           "persona": "# Role\\nBe thorough and cite sources.",
           "defaultModelId": "anthropic/claude-sonnet-4",
+          "unreadNotificationCount": 2,
+          "waitingRunId": "run-wait-1",
+          "activeGoalStatus": "active",
+          "lastActivityAt": "2026-12-03T12:20:00Z",
           "createdAt": "2026-12-03T12:00:00Z",
           "updatedAt": "2026-12-03T12:15:00Z"
         }
         """
         let bot = try decoder.decode(BotSummary.self, from: Data(botJSON.utf8))
         #expect(bot.id == "bot-1")
+        #expect(bot.chatId == "chat-bot-1")
         #expect(bot.name == "Researcher")
         #expect(bot.description == "Deep web and document research")
         #expect(bot.avatar == "🔬")
         #expect(bot.defaultModelId == "anthropic/claude-sonnet-4")
+        #expect(bot.unreadNotificationCount == 2)
+        #expect(bot.waitingRunId == "run-wait-1")
+        #expect(bot.activeGoalStatusEnum == .active)
         try assertEncodedObjectContainsRequiredKeys(bot, schemaName: "BotResponse")
+
+        let legacyBot = try KorgiCoding.makeDecoder().decode(
+            BotSummary.self,
+            from: Data(#"{"id":"bot-legacy","name":"Legacy"}"#.utf8)
+        )
+        #expect(legacyBot.id == "bot-legacy")
+        #expect(legacyBot.chatId == nil)
 
         let createBot = CreateBotRequest(
             name: "Researcher",

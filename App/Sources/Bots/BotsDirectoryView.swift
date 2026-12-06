@@ -13,13 +13,14 @@ struct BotsDirectoryView: View {
     var isEmbeddedInSettings: Bool = false
     var onOpenDrawer: () -> Void = {}
     var onOpenNotifications: () -> Void = {}
-    let onStartNewChat: (BotSummary?) -> Void
-    let onSelectChat: (ChatListItem) -> Void
+    let onStartNewChat: () -> Void
+    let onSelectBot: (BotSummary) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var searchQuery: String = ""
     @State private var editorMode: BotEditorSheet.Mode?
+    @State private var botToReset: BotSummary?
     @State private var botToDelete: BotSummary?
     @State private var memoryRouteBot: BotSummary?
     @State private var isLoadingBots: Bool = false
@@ -147,15 +148,22 @@ struct BotsDirectoryView: View {
                 mode: mode,
                 onSaved: { saved in
                     let isCreate = mode.existingBot == nil
-                    showToast(
-                        String(
-                            format: NSLocalizedString(
-                                isCreate ? "bots.toast.created" : "bots.toast.updated",
-                                comment: ""
+                    if isCreate {
+                        onSelectBot(saved)
+                    } else {
+                        showToast(
+                            String(
+                                format: NSLocalizedString("bots.toast.updated", comment: ""),
+                                saved.name
                             ),
-                            saved.name
-                        ),
-                        systemImage: "sparkles"
+                            systemImage: "sparkles"
+                        )
+                    }
+                },
+                onResetConversation: { _ in
+                    showToast(
+                        NSLocalizedString("bots.toast.reset", comment: ""),
+                        systemImage: "arrow.counterclockwise"
                     )
                 },
                 onDeleted: { _ in
@@ -165,6 +173,25 @@ struct BotsDirectoryView: View {
                     )
                 }
             )
+        }
+        .alert(
+            NSLocalizedString("bots.reset.title", comment: ""),
+            isPresented: Binding(
+                get: { botToReset != nil },
+                set: { if !$0 { botToReset = nil } }
+            )
+        ) {
+            Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {
+                botToReset = nil
+            }
+            Button(NSLocalizedString("bots.reset.confirm", comment: ""), role: .destructive) {
+                if let bot = botToReset {
+                    botToReset = nil
+                    Task { await performReset(bot) }
+                }
+            }
+        } message: {
+            Text(String(format: NSLocalizedString("bots.reset.message", comment: ""), botToReset?.name ?? ""))
         }
         .alert(
             NSLocalizedString("bots.delete.title", comment: ""),
@@ -281,7 +308,7 @@ struct BotsDirectoryView: View {
                         .accessibilityIdentifier("bots.empty.create_button")
 
                         Button {
-                            onStartNewChat(nil)
+                            onStartNewChat()
                         } label: {
                             Label(
                                 NSLocalizedString("chat.empty.start_chat", comment: ""),
@@ -365,15 +392,9 @@ struct BotsDirectoryView: View {
 
     private func botCard(_ bot: BotSummary) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            NavigationLink {
-                BotDetailView(
-                    controller: controller,
-                    initialBot: bot,
-                    onStartChat: { selected in
-                        onStartNewChat(selected)
-                    },
-                    onSelectChat: onSelectChat
-                )
+            Button {
+                triggerHaptic(.light)
+                onSelectBot(bot)
             } label: {
                 HStack(alignment: .top, spacing: 12) {
                     BotAvatarCircle(avatar: bot.avatar, size: 46)
@@ -406,35 +427,20 @@ struct BotsDirectoryView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(bot.chatId == nil && controller.isOffline)
             .accessibilityIdentifier("bots.directory.row.\(bot.id)")
 
-            VStack(spacing: 6) {
-                Button {
-                    triggerHaptic(.light)
-                    onStartNewChat(bot)
-                } label: {
-                    Image(systemName: "square.and.pencil")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.primary)
-                        .frame(width: 34, height: 34)
-                        .background(KorgiTheme.primarySoft, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(
-                    String(format: NSLocalizedString("sidebar.bot.new_chat", comment: ""), bot.name)
-                )
-
-                Menu {
-                    botMenuActions(for: bot)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.textSecondary)
-                        .frame(width: 34, height: 28)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(NSLocalizedString("bots.action.more", comment: ""))
+            Menu {
+                botMenuActions(for: bot)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(KorgiTheme.textSecondary)
+                    .frame(width: 34, height: 34)
+                    .background(KorgiTheme.surfaceSubtle, in: Circle())
+                    .contentShape(Circle())
             }
+            .accessibilityLabel(NSLocalizedString("bots.action.more", comment: ""))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 13)
@@ -452,11 +458,11 @@ struct BotsDirectoryView: View {
     private func botMenuActions(for bot: BotSummary) -> some View {
         Button {
             triggerHaptic(.light)
-            onStartNewChat(bot)
+            onSelectBot(bot)
         } label: {
             Label(
-                String(format: NSLocalizedString("sidebar.bot.new_chat", comment: ""), bot.name),
-                systemImage: "square.and.pencil"
+                String(format: NSLocalizedString("bots.action.open_chat", comment: ""), bot.name),
+                systemImage: "bubble.left.and.bubble.right"
             )
         }
 
@@ -477,6 +483,16 @@ struct BotsDirectoryView: View {
                 systemImage: "brain.head.profile"
             )
         }
+
+        Button {
+            botToReset = bot
+        } label: {
+            Label(
+                NSLocalizedString("bots.action.reset_conversation", comment: ""),
+                systemImage: "arrow.counterclockwise"
+            )
+        }
+        .disabled(controller.isOffline)
 
         Divider()
 
@@ -549,6 +565,20 @@ struct BotsDirectoryView: View {
                 for: error,
                 fallbackKey: "bots.error.load"
             )
+        }
+    }
+
+    private func performReset(_ bot: BotSummary) async {
+        deleteErrorMessage = nil
+        do {
+            _ = try await controller.resetBotConversation(id: bot.id)
+            triggerHaptic(.medium)
+            showToast(
+                NSLocalizedString("bots.toast.reset", comment: ""),
+                systemImage: "arrow.counterclockwise"
+            )
+        } catch let error {
+            deleteErrorMessage = BotAPIErrorFormatter.resetErrorMessage(for: error)
         }
     }
 

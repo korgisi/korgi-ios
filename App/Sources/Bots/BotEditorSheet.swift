@@ -26,6 +26,7 @@ struct BotEditorSheet: View {
     @Bindable var controller: AppSessionController
     let mode: Mode
     var onSaved: (BotSummary) -> Void = { _ in }
+    var onResetConversation: (BotSummary) -> Void = { _ in }
     var onDeleted: (String) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
@@ -33,7 +34,9 @@ struct BotEditorSheet: View {
     @State private var draft: BotDraft
     @State private var personaTab: PersonaEditorTab = .write
     @State private var isSaving: Bool = false
+    @State private var isResetting: Bool = false
     @State private var isDeleting: Bool = false
+    @State private var showResetConfirm: Bool = false
     @State private var showDeleteConfirm: Bool = false
     @State private var serverNameConflict: String?
     @State private var errorMessage: String?
@@ -47,11 +50,13 @@ struct BotEditorSheet: View {
         controller: AppSessionController,
         mode: Mode,
         onSaved: @escaping (BotSummary) -> Void = { _ in },
+        onResetConversation: @escaping (BotSummary) -> Void = { _ in },
         onDeleted: @escaping (String) -> Void = { _ in }
     ) {
         self.controller = controller
         self.mode = mode
         self.onSaved = onSaved
+        self.onResetConversation = onResetConversation
         self.onDeleted = onDeleted
         if let bot = mode.existingBot {
             self._draft = State(initialValue: BotDraft(bot: bot))
@@ -110,6 +115,7 @@ struct BotEditorSheet: View {
 
     private var canSave: Bool {
         !isSaving
+            && !isResetting
             && !isDeleting
             && !controller.isOffline
             && validationErrors.isEmpty
@@ -148,6 +154,7 @@ struct BotEditorSheet: View {
                     personaSection
 
                     if let editingBot {
+                        manageSection(for: editingBot)
                         deleteSection(for: editingBot)
                     }
                 }
@@ -168,7 +175,7 @@ struct BotEditorSheet: View {
                     Button(NSLocalizedString("common.cancel", comment: "")) {
                         dismiss()
                     }
-                    .disabled(isSaving || isDeleting)
+                    .disabled(isSaving || isResetting || isDeleting)
                 }
 
                 ToolbarItem(placement: .confirmationAction) {
@@ -189,6 +196,24 @@ struct BotEditorSheet: View {
                     .disabled(!canSave)
                     .accessibilityIdentifier("bots.editor.save_button")
                 }
+            }
+            .alert(
+                NSLocalizedString("bots.reset.title", comment: ""),
+                isPresented: $showResetConfirm
+            ) {
+                Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {}
+                Button(NSLocalizedString("bots.reset.confirm", comment: ""), role: .destructive) {
+                    if let editingBot {
+                        Task { await performReset(editingBot) }
+                    }
+                }
+            } message: {
+                Text(
+                    String(
+                        format: NSLocalizedString("bots.reset.message", comment: ""),
+                        editingBot?.name ?? ""
+                    )
+                )
             }
             .alert(
                 NSLocalizedString("bots.delete.title", comment: ""),
@@ -219,7 +244,7 @@ struct BotEditorSheet: View {
                 }
             }
         }
-        .interactiveDismissDisabled(isSaving || isDeleting)
+        .interactiveDismissDisabled(isSaving || isResetting || isDeleting)
         .presentationCornerRadius(32)
     }
 
@@ -553,7 +578,66 @@ struct BotEditorSheet: View {
         }
     }
 
-    // MARK: - Delete Section (Edit Mode)
+    // MARK: - Manage & Delete Sections (Edit Mode)
+
+    private func manageSection(for bot: BotSummary) -> some View {
+        SettingsSectionCard(
+            title: NSLocalizedString("bots.detail.section.manage", comment: "")
+        ) {
+            NavigationLink {
+                MemoriesSettingsView(controller: controller, scope: .bot(bot))
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "brain.head.profile")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(KorgiTheme.textSecondary)
+                        .frame(width: 24)
+                    Text(NSLocalizedString("bots.action.manage_memory", comment: ""))
+                        .font(.body)
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.textMuted)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isSaving || isResetting || isDeleting)
+            .accessibilityIdentifier("bots.editor.memory_row")
+
+            Divider().padding(.leading, 54)
+
+            Button {
+                showResetConfirm = true
+            } label: {
+                HStack(spacing: 14) {
+                    if isResetting {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 24)
+                    } else {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(KorgiTheme.textSecondary)
+                            .frame(width: 24)
+                    }
+                    Text(NSLocalizedString("bots.action.reset_conversation", comment: ""))
+                        .font(.body)
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isSaving || isResetting || isDeleting || controller.isOffline)
+            .accessibilityIdentifier("bots.editor.reset_button")
+        }
+    }
 
     private func deleteSection(for bot: BotSummary) -> some View {
         Button(role: .destructive) {
@@ -573,7 +657,7 @@ struct BotEditorSheet: View {
         }
         .buttonStyle(.bordered)
         .tint(.red)
-        .disabled(isSaving || isDeleting || controller.isOffline)
+        .disabled(isSaving || isResetting || isDeleting || controller.isOffline)
         .accessibilityIdentifier("bots.editor.delete_button")
     }
 
@@ -613,6 +697,21 @@ struct BotEditorSheet: View {
                     botName: draft.trimmedName
                 )
             }
+        }
+    }
+
+    private func performReset(_ bot: BotSummary) async {
+        isResetting = true
+        errorMessage = nil
+        defer { isResetting = false }
+
+        do {
+            let updated = try await controller.resetBotConversation(id: bot.id)
+            triggerHaptic(.medium)
+            onResetConversation(updated)
+            dismiss()
+        } catch let error {
+            errorMessage = BotAPIErrorFormatter.resetErrorMessage(for: error)
         }
     }
 

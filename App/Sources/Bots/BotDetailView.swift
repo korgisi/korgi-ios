@@ -2,33 +2,25 @@ import KorgiCore
 import SwiftUI
 import UIKit
 
-/// Per-bot detail screen: displays identity, preferred model, persona preview,
-/// quick actions (Start chat, Edit, Memory, Delete), and the bot's conversations (`GET /api/v1/chats?botId=...`).
+/// Per-bot detail screen in Settings: displays identity, preferred model, persona preview,
+/// and quick actions (Open conversation, Edit, Memory, Reset conversation, Delete).
 struct BotDetailView: View {
     @Bindable var controller: AppSessionController
     let initialBot: BotSummary
-    let onStartChat: (BotSummary) -> Void
-    let onSelectChat: (ChatListItem) -> Void
+    let onOpenBot: (BotSummary) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
-    @State private var botChats: ChatList = ChatList()
-    @State private var isLoadingChats: Bool = false
-    @State private var hasLoadedChats: Bool = false
-    @State private var chatsLoadGeneration: Int = 0
-    @State private var chatsErrorMessage: String?
     @State private var isPersonaExpanded: Bool = false
     @State private var isEditSheetPresented: Bool = false
+    @State private var showResetConfirm: Bool = false
     @State private var showDeleteConfirm: Bool = false
+    @State private var isResetting: Bool = false
     @State private var isDeleting: Bool = false
     @State private var errorMessage: String?
 
     private var bot: BotSummary {
         controller.cachedBots.first(where: { $0.id == initialBot.id }) ?? initialBot
-    }
-
-    private var botDoesExist: Bool {
-        controller.cachedBots.contains(where: { $0.id == initialBot.id })
     }
 
     var body: some View {
@@ -42,11 +34,11 @@ struct BotDetailView: View {
 
                 Button {
                     triggerHaptic(.light)
-                    onStartChat(bot)
+                    onOpenBot(bot)
                 } label: {
                     Label(
-                        String(format: NSLocalizedString("sidebar.bot.new_chat", comment: ""), bot.name),
-                        systemImage: "square.and.pencil"
+                        String(format: NSLocalizedString("bots.action.open_chat", comment: ""), bot.name),
+                        systemImage: "bubble.left.and.bubble.right.fill"
                     )
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity)
@@ -54,7 +46,8 @@ struct BotDetailView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(KorgiTheme.primary)
-                .accessibilityIdentifier("bots.detail.start_chat_button")
+                .disabled(bot.chatId == nil && controller.isOffline)
+                .accessibilityIdentifier("bots.detail.open_chat_button")
 
                 if let persona = bot.persona,
                    !persona.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -63,8 +56,6 @@ struct BotDetailView: View {
                 }
 
                 managementActionsCard
-
-                conversationsSection
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -78,19 +69,12 @@ struct BotDetailView: View {
                 Button(NSLocalizedString("bots.action.edit_short", comment: "")) {
                     isEditSheetPresented = true
                 }
-                .disabled(isDeleting)
+                .disabled(isDeleting || isResetting)
                 .accessibilityIdentifier("bots.detail.edit_button")
             }
         }
         .refreshable {
             await controller.refreshBots()
-            await loadBotChats()
-        }
-        .task(id: initialBot.id) {
-            await loadBotChats()
-        }
-        .onChange(of: controller.lastChatUpdatedSignal) { _, _ in
-            Task { await loadBotChats() }
         }
         .onChange(of: controller.cachedBots) { _, bots in
             if !bots.contains(where: { $0.id == initialBot.id }) {
@@ -107,6 +91,17 @@ struct BotDetailView: View {
             )
         }
         .alert(
+            NSLocalizedString("bots.reset.title", comment: ""),
+            isPresented: $showResetConfirm
+        ) {
+            Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {}
+            Button(NSLocalizedString("bots.reset.confirm", comment: ""), role: .destructive) {
+                Task { await performReset() }
+            }
+        } message: {
+            Text(String(format: NSLocalizedString("bots.reset.message", comment: ""), bot.name))
+        }
+        .alert(
             NSLocalizedString("bots.delete.title", comment: ""),
             isPresented: $showDeleteConfirm
         ) {
@@ -118,8 +113,6 @@ struct BotDetailView: View {
             Text(String(format: NSLocalizedString("bots.delete.message", comment: ""), bot.name))
         }
     }
-
-    // MARK: - Hero Card
 
     private var heroCard: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -158,8 +151,6 @@ struct BotDetailView: View {
         )
     }
 
-    // MARK: - Persona Preview
-
     private func personaPreviewCard(_ persona: String) -> some View {
         SettingsSectionCard(
             title: NSLocalizedString("bots.editor.section.persona", comment: "")
@@ -195,8 +186,6 @@ struct BotDetailView: View {
             .padding(16)
         }
     }
-
-    // MARK: - Management Actions
 
     private var managementActionsCard: some View {
         SettingsSectionCard(
@@ -251,6 +240,35 @@ struct BotDetailView: View {
 
             Divider().padding(.leading, 54)
 
+            Button {
+                showResetConfirm = true
+            } label: {
+                HStack(spacing: 14) {
+                    if isResetting {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(width: 24)
+                    } else {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(KorgiTheme.textSecondary)
+                            .frame(width: 24)
+                    }
+                    Text(NSLocalizedString("bots.action.reset_conversation", comment: ""))
+                        .font(.body)
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isResetting || isDeleting || controller.isOffline)
+            .accessibilityIdentifier("bots.detail.reset_row")
+
+            Divider().padding(.leading, 54)
+
             Button(role: .destructive) {
                 showDeleteConfirm = true
             } label: {
@@ -275,177 +293,21 @@ struct BotDetailView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isDeleting || controller.isOffline)
+            .disabled(isDeleting || isResetting || controller.isOffline)
             .accessibilityIdentifier("bots.detail.delete_row")
         }
     }
 
-    // MARK: - Bot Conversations
-
-    private var conversationsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(NSLocalizedString("bots.detail.section.conversations", comment: ""))
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(KorgiTheme.textMuted)
-                .padding(.leading, 8)
-                .accessibilityAddTraits(.isHeader)
-
-            if isLoadingChats && !hasLoadedChats {
-                SettingsSectionCard {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 28)
-                }
-            } else if let chatsErrorMessage, botChats.isEmpty {
-                SettingsSectionCard {
-                    VStack(spacing: 12) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.title3)
-                            .foregroundStyle(KorgiTheme.primary)
-                            .frame(width: 44, height: 44)
-                            .background(KorgiTheme.primarySoft, in: Circle())
-
-                        Text(chatsErrorMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(KorgiTheme.textSecondary)
-                            .multilineTextAlignment(.center)
-
-                        Button(NSLocalizedString("chat.error.retry", comment: "")) {
-                            Task { await loadBotChats() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(KorgiTheme.primary)
-                        .controlSize(.small)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(22)
-                }
-            } else if botChats.isEmpty {
-                SettingsSectionCard {
-                    VStack(spacing: 10) {
-                        Image(systemName: "bubble.left.and.text.bubble.right")
-                            .font(.title3)
-                            .foregroundStyle(KorgiTheme.primary)
-                            .frame(width: 44, height: 44)
-                            .background(KorgiTheme.primarySoft, in: Circle())
-
-                        Text(NSLocalizedString("bots.detail.conversations.empty_title", comment: ""))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(KorgiTheme.textPrimary)
-
-                        Text(
-                            String(
-                                format: NSLocalizedString("bots.detail.conversations.empty_subtitle", comment: ""),
-                                bot.name
-                            )
-                        )
-                        .font(.caption)
-                        .foregroundStyle(KorgiTheme.textMuted)
-                        .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(22)
-                }
-            } else {
-                if let chatsErrorMessage {
-                    SettingsStatusBanner(message: chatsErrorMessage, tone: .error)
-                }
-
-                let allItems = botChats.allItems
-                SettingsSectionCard {
-                    ForEach(Array(allItems.enumerated()), id: \.element.id) { index, chat in
-                        Button {
-                            onSelectChat(chat)
-                        } label: {
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 5) {
-                                        if chat.isPinned {
-                                            Image(systemName: "pin.fill")
-                                                .font(.caption2)
-                                                .foregroundStyle(KorgiTheme.primary)
-                                        }
-                                        Text(chat.title)
-                                            .font(.subheadline.weight(.medium))
-                                            .foregroundStyle(KorgiTheme.textPrimary)
-                                            .lineLimit(1)
-                                    }
-
-                                    Text(formattedTimestamp(chat.updatedAt))
-                                        .font(.caption)
-                                        .foregroundStyle(KorgiTheme.textMuted)
-                                }
-
-                                Spacer()
-
-                                if controller.isChatWaitingInput(chat) {
-                                    Image(systemName: "hand.raised.fill")
-                                        .font(.caption2)
-                                        .foregroundStyle(.orange)
-                                } else if controller.isChatRunning(chat.id) {
-                                    ProgressView()
-                                        .controlSize(.mini)
-                                        .tint(KorgiTheme.primary)
-                                }
-
-                                Image(systemName: "chevron.right")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(KorgiTheme.textMuted)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-
-                        if index < allItems.count - 1 {
-                            Divider().padding(.leading, 16)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Data & Actions
-
-    private func loadBotChats() async {
-        guard botDoesExist else { return }
-        chatsLoadGeneration += 1
-        let expectedGeneration = chatsLoadGeneration
-        isLoadingChats = true
-        chatsErrorMessage = nil
-        defer {
-            if chatsLoadGeneration == expectedGeneration {
-                isLoadingChats = false
-            }
-        }
+    private func performReset() async {
+        isResetting = true
+        errorMessage = nil
+        defer { isResetting = false }
 
         do {
-            let fetched = try await controller.apiClient.listChats(botId: initialBot.id)
-            guard chatsLoadGeneration == expectedGeneration else { return }
-            botChats = fetched
-            hasLoadedChats = true
-            chatsErrorMessage = nil
+            _ = try await controller.resetBotConversation(id: bot.id)
+            triggerHaptic(.medium)
         } catch let error {
-            guard chatsLoadGeneration == expectedGeneration else { return }
-            if error.isOfflineError,
-               let serverURL = controller.activeSession?.serverURL,
-               let cached = try? await controller.offlineCache.loadChatList(for: serverURL)
-            {
-                guard chatsLoadGeneration == expectedGeneration else { return }
-                let filtered = cached.filtered(query: "", botId: initialBot.id)
-                if !filtered.isEmpty {
-                    botChats = filtered
-                    hasLoadedChats = true
-                    chatsErrorMessage = nil
-                    return
-                }
-            }
-            chatsErrorMessage = SettingsAPIErrorFormatter.message(
-                for: error,
-                fallbackKey: "bots.detail.conversations.error.load"
-            )
+            errorMessage = BotAPIErrorFormatter.resetErrorMessage(for: error)
         }
     }
 
@@ -461,13 +323,6 @@ struct BotDetailView: View {
         } catch let error {
             errorMessage = BotAPIErrorFormatter.deleteErrorMessage(for: error)
         }
-    }
-
-    private func formattedTimestamp(_ date: Date) -> String {
-        if Calendar.current.isDateInToday(date) {
-            return date.formatted(date: .omitted, time: .shortened)
-        }
-        return date.formatted(.dateTime.month(.abbreviated).day())
     }
 
     private func triggerHaptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {

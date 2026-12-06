@@ -22,8 +22,8 @@ struct SettingsSheetView: View {
     let session: ActiveServerSession
     let initialDestination: SettingsDestination?
     let onOpenNotifications: () -> Void
-    var onStartNewChat: (BotSummary?) -> Void = { _ in }
-    var onSelectChat: (ChatListItem) -> Void = { _ in }
+    var onStartNewChat: () -> Void = {}
+    var onSelectBot: (BotSummary) -> Void = { _ in }
 
     private typealias Destination = SettingsDestination
 
@@ -42,15 +42,15 @@ struct SettingsSheetView: View {
         session: ActiveServerSession,
         initialDestination: SettingsDestination? = nil,
         onOpenNotifications: @escaping () -> Void,
-        onStartNewChat: @escaping (BotSummary?) -> Void = { _ in },
-        onSelectChat: @escaping (ChatListItem) -> Void = { _ in }
+        onStartNewChat: @escaping () -> Void = {},
+        onSelectBot: @escaping (BotSummary) -> Void = { _ in }
     ) {
         self.controller = controller
         self.session = session
         self.initialDestination = initialDestination
         self.onOpenNotifications = onOpenNotifications
         self.onStartNewChat = onStartNewChat
-        self.onSelectChat = onSelectChat
+        self.onSelectBot = onSelectBot
         self._navigationPath = State(initialValue: initialDestination.map { [$0] } ?? [])
     }
 
@@ -169,13 +169,13 @@ struct SettingsSheetView: View {
                 case .bots:
                     BotsSettingsEntryView(
                         controller: controller,
-                        onStartNewChat: { bot in
+                        onStartNewChat: {
                             dismiss()
-                            onStartNewChat(bot)
+                            onStartNewChat()
                         },
-                        onSelectChat: { chat in
+                        onSelectBot: { bot in
                             dismiss()
-                            onSelectChat(chat)
+                            onSelectBot(bot)
                         }
                     )
                 case .persona:

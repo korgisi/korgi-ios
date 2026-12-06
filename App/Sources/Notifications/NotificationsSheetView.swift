@@ -203,9 +203,10 @@ private struct NotificationRowCard: View {
             "clock.badge.checkmark"
         case .scheduledFollowUpFailed:
             "exclamationmark.triangle.fill"
+        case .goalCompleted, .goalPaused:
+            "target"
         case .unknown(let raw):
             switch raw {
-            case "goal_completed", "goal_paused": "target"
             case "input_needed": "hand.raised.fill"
             default: "bell.fill"
             }
@@ -214,7 +215,7 @@ private struct NotificationRowCard: View {
 
     private var iconColor: Color {
         switch notification.kind {
-        case .scheduledFollowUpFailed:
+        case .scheduledFollowUpFailed, .goalPaused:
             .orange
         default:
             notification.isUnread ? KorgiTheme.primary : KorgiTheme.textSecondary

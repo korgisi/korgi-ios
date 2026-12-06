@@ -61,12 +61,8 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
 
     // MARK: - Chats
 
-    public func listChats(botId: String? = nil) async throws(KorgiAPIError) -> ChatList {
-        var queryItems: [URLQueryItem] = []
-        if let botId, !botId.isEmpty {
-            queryItems.append(URLQueryItem(name: "botId", value: botId))
-        }
-        return try await http.send(APIEndpoint(method: .get, path: "/api/v1/chats", queryItems: queryItems))
+    public func listChats() async throws(KorgiAPIError) -> ChatList {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/chats"))
     }
 
     public func getChat(id: String) async throws(KorgiAPIError) -> ChatDetail {
@@ -218,6 +214,10 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
 
     public func deleteBot(id: String) async throws(KorgiAPIError) -> OkResponse {
         try await http.send(APIEndpoint(method: .delete, path: "/api/v1/bots/\(escapePath(id))"))
+    }
+
+    public func resetBotConversation(id: String) async throws(KorgiAPIError) -> BotSummary {
+        try await http.send(APIEndpoint(method: .post, path: "/api/v1/bots/\(escapePath(id))/reset"))
     }
 
     public func listBotMemories(botId: String) async throws(KorgiAPIError) -> [MemoryItem] {

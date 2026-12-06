@@ -60,6 +60,10 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "bots.editor.create_title", value: nil, table: nil) == "Создать бота Korgi")
         #expect(enBundle.localizedString(forKey: "bots.action.manage_memory", value: nil, table: nil) == "Manage memory")
         #expect(ruBundle.localizedString(forKey: "bots.action.manage_memory", value: nil, table: nil) == "Память бота")
+        #expect(enBundle.localizedString(forKey: "bots.action.reset_conversation", value: nil, table: nil) == "Reset conversation")
+        #expect(ruBundle.localizedString(forKey: "bots.action.reset_conversation", value: nil, table: nil) == "Очистить диалог")
+        #expect(enBundle.localizedString(forKey: "bots.toast.reset", value: nil, table: nil) == "Conversation reset")
+        #expect(ruBundle.localizedString(forKey: "bots.toast.reset", value: nil, table: nil) == "Диалог очищен")
         #expect(enBundle.localizedString(forKey: "chat.composer.goal_toggle_short", value: nil, table: nil) == "Goal")
         #expect(ruBundle.localizedString(forKey: "chat.composer.goal_toggle_short", value: nil, table: nil) == "Цель")
         #expect(enBundle.localizedString(forKey: "chat.goal.action.continue_extend", value: nil, table: nil) == "+Continue")
@@ -931,8 +935,10 @@ struct KorgiAppTests {
                         Data(#"{"error":{"code":"conflict","message":"Duplicate bot name"}}"#.utf8)
                     )
                 }
+                let nextIndex = botsStore.withLock { $0.count + 1 }
                 let created = BotSummary(
-                    id: "bot-\(botsStore.withLock { $0.count + 1 })",
+                    id: "bot-\(nextIndex)",
+                    chatId: "chat-bot-\(nextIndex)",
                     name: req.name,
                     description: req.description,
                     avatar: req.avatar,
@@ -951,6 +957,7 @@ struct KorgiAppTests {
             if method == "PATCH", path == "/api/v1/bots/bot-1" {
                 let updated = BotSummary(
                     id: "bot-1",
+                    chatId: "chat-bot-1",
                     name: "Swift Coder",
                     description: "iOS specialist",
                     avatar: "🦅",
@@ -967,6 +974,33 @@ struct KorgiAppTests {
                 return (
                     HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
                     try KorgiCoding.makeEncoder().encode(updated)
+                )
+            }
+
+            if method == "POST", path == "/api/v1/bots/bot-1/reset" {
+                let reset = BotSummary(
+                    id: "bot-1",
+                    chatId: "chat-bot-1",
+                    name: "Swift Coder",
+                    description: "iOS specialist",
+                    avatar: "🦅",
+                    persona: "Write Swift 6.",
+                    defaultModelId: nil,
+                    unreadNotificationCount: 0,
+                    waitingRunId: nil,
+                    activeGoalStatus: nil,
+                    lastActivityAt: now.addingTimeInterval(45),
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(30)
+                )
+                botsStore.withLock { list in
+                    if let idx = list.firstIndex(where: { $0.id == "bot-1" }) {
+                        list[idx] = reset
+                    }
+                }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(reset)
                 )
             }
 
@@ -1016,13 +1050,35 @@ struct KorgiAppTests {
             #expect(error.errorCode == .conflict)
         }
 
-        // Start a bot chat & verify ChatViewModel syncs bot edits and resets on bot deletion
-        let chatVM = ChatViewModel(controller: controller, bot: coder)
+        // Open the bot's single canonical chat & verify ChatViewModel syncs edits, resets conversation, and resets on bot deletion
+        let coderChatId = try #require(coder.chatId)
+        let chatVM = ChatViewModel(
+            controller: controller,
+            bot: coder,
+            initialDetail: ChatDetail(
+                id: coderChatId,
+                botId: coder.id,
+                title: coder.name,
+                modelId: "openai/gpt-4o-mini",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [
+                    ChatMessage(id: "m-1", role: .user, parts: [.text(.init(text: "Hello"))], createdAt: now),
+                ],
+                todos: [
+                    TodoItem(id: "t-1", content: "Task", status: .pending, priority: .medium, position: 0, createdAt: now, updatedAt: now),
+                ]
+            )
+        )
         defer { chatVM.resetForNewChat() }
+        #expect(chatVM.chatId == "chat-bot-1")
+        #expect(chatVM.canToggleIncognito == false)
         #expect(chatVM.activeBot?.defaultModelId == "anthropic/claude-sonnet-4")
 
-        await controller.setBotFilter(.bot(id: coder.id))
-        #expect(controller.activeBotFilter == .bot(id: "bot-1"))
+        controller.updateLocalChatWaitingState(chatId: coderChatId, waitingRunId: "run-wait-1")
+        #expect(controller.isBotWaitingInput(controller.cachedBots[0]) == true)
 
         let edited = try await controller.updateBot(
             id: coder.id,
@@ -1033,13 +1089,28 @@ struct KorgiAppTests {
 
         chatVM.syncActiveBot(from: controller.cachedBots)
         #expect(chatVM.activeBot?.name == "Swift Coder")
+        #expect(chatVM.title == "Swift Coder")
         #expect(chatVM.activeBot?.defaultModelId == nil)
+        #expect(chatVM.selectedModelId == nil)
 
-        // Deleting the bot removes it from cache, resets activeBotFilter to .all, and resets ChatViewModel
+        // Resetting the bot's conversation emits lastBotConversationResetSignal and clears messages/todos/waiting state
+        let resetBot = try await controller.resetBotConversation(id: coder.id)
+        #expect(controller.lastBotConversationResetSignal?.bot.id == coder.id)
+        chatVM.applyConversationReset(bot: resetBot)
+        #expect(chatVM.chatId == "chat-bot-1")
+        #expect(chatVM.activeBot?.id == coder.id)
+        #expect(chatVM.storedMessages.isEmpty)
+        #expect(chatVM.todos.isEmpty)
+        #expect(controller.isBotWaitingInput(controller.cachedBots[0]) == false)
+
+        // Deleting the bot removes it from cache and resets ChatViewModel to a fresh regular chat
         try await controller.deleteBot(id: coder.id)
         #expect(controller.cachedBots.isEmpty)
-        #expect(controller.activeBotFilter == .all)
         #expect(try await controller.offlineCache.loadBots(for: serverURL).isEmpty)
+
+        // A delayed reset response after deleteBot must NOT resurrect the confirmed-deleted bot
+        _ = try await controller.resetBotConversation(id: coder.id)
+        #expect(controller.cachedBots.isEmpty)
 
         chatVM.syncActiveBot(from: controller.cachedBots)
         #expect(chatVM.activeBot == nil)
@@ -1570,9 +1641,8 @@ struct KorgiAppTests {
             for: serverURL
         )
 
-        // Even while active filter is regularOnly (so cachedChatList only held regularChat),
-        // deleteBot cleans up both in-memory chats and offline summary + detail for bot-del.
-        controller.activeBotFilter = .regularOnly
+        // Even when cachedChatList only holds regularChat, deleteBot cleans up both in-memory
+        // and offline cached summaries + details for bot-del.
         controller.cachedChatList = ChatList(today: [regularChat])
         try await controller.deleteBot(id: "bot-del")
 

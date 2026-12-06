@@ -2,11 +2,11 @@ import KorgiCore
 import SwiftUI
 
 /// Entry screen for Korgi Bots from Settings.
-/// Hosts the full Bots directory (create, edit, per-bot memory, delete, and start chat).
+/// Hosts the Bots roster (open bot conversation, create, edit, per-bot memory, reset, and delete).
 struct BotsSettingsEntryView: View {
     @Bindable var controller: AppSessionController
-    let onStartNewChat: (BotSummary?) -> Void
-    let onSelectChat: (ChatListItem) -> Void
+    let onStartNewChat: () -> Void
+    let onSelectBot: (BotSummary) -> Void
 
     var body: some View {
         BotsDirectoryView(
@@ -14,7 +14,7 @@ struct BotsSettingsEntryView: View {
             showDrawerButton: false,
             isEmbeddedInSettings: true,
             onStartNewChat: onStartNewChat,
-            onSelectChat: onSelectChat
+            onSelectBot: onSelectBot
         )
     }
 }

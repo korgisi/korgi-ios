@@ -180,12 +180,17 @@ public actor SwiftDataOfflineCacheBackend: OfflineCacheBackend {
             let row = CachedBot(
                 serverURL: record.serverURL,
                 botId: record.botId,
+                chatId: record.chatId,
                 sortOrder: record.sortOrder,
                 name: record.name,
                 botDescription: record.botDescription,
                 persona: record.persona,
                 modelId: record.modelId,
                 avatarEmoji: record.avatarEmoji,
+                unreadNotificationCount: record.unreadNotificationCount,
+                waitingRunId: record.waitingRunId,
+                activeGoalStatus: record.activeGoalStatus,
+                lastActivityAt: record.lastActivityAt,
                 createdAt: record.createdAt,
                 updatedAt: record.updatedAt
             )
@@ -203,12 +208,17 @@ public actor SwiftDataOfflineCacheBackend: OfflineCacheBackend {
             StoredBotRecord(
                 serverURL: row.serverURL,
                 botId: row.botId,
+                chatId: row.chatId,
                 sortOrder: row.sortOrder,
                 name: row.name,
                 botDescription: row.botDescription,
                 persona: row.persona,
                 modelId: row.modelId,
                 avatarEmoji: row.avatarEmoji,
+                unreadNotificationCount: row.unreadNotificationCount ?? 0,
+                waitingRunId: row.waitingRunId,
+                activeGoalStatus: row.activeGoalStatus,
+                lastActivityAt: row.lastActivityAt,
                 createdAt: row.createdAt,
                 updatedAt: row.updatedAt
             )
