@@ -9,12 +9,14 @@ struct McpServerDetailView: View {
     let serverId: String
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var isEditSheetPresented: Bool = false
     @State private var isDeleteConfirmPresented: Bool = false
     @State private var isSignOutConfirmPresented: Bool = false
     @State private var isOAuthCredentialsSheetPresented: Bool = false
     @State private var oauthCredentialsHint: String?
+    @State private var isToolsExpanded: Bool = false
 
     private var server: McpServerResponse? {
         viewModel.server(id: serverId)
@@ -81,6 +83,9 @@ struct McpServerDetailView: View {
             {
                 await viewModel.loadTools(for: serverId)
             }
+        }
+        .onChange(of: serverId) { _, _ in
+            isToolsExpanded = false
         }
         .sheet(isPresented: $isEditSheetPresented) {
             if let server {
@@ -510,49 +515,95 @@ struct McpServerDetailView: View {
     // MARK: - Discovered Tools Section
 
     private func toolsSection(for server: McpServerResponse) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(NSLocalizedString("settings.mcp.detail.section.tools", comment: ""))
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(KorgiTheme.textMuted)
-                    .accessibilityAddTraits(.isHeader)
-
-                Spacer()
-
-                if !tools.isEmpty {
-                    Text(
-                        String(
-                            format: NSLocalizedString("settings.mcp.tools_count", comment: ""),
-                            tools.filter(\.enabled).count,
-                            tools.count
-                        )
-                    )
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(KorgiTheme.textMuted)
-                }
-
+        SettingsSectionCard(
+            footer: isToolsExpanded ? NSLocalizedString("settings.mcp.tools.footer", comment: "") : nil
+        ) {
+            HStack(spacing: 4) {
                 Button {
-                    Task { await viewModel.loadTools(for: server.id) }
+                    toggleToolsExpanded(for: server)
                 } label: {
-                    Group {
-                        if isLoadingTools {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(KorgiTheme.textSecondary)
+                    HStack(spacing: 12) {
+                        Image(systemName: "wrench.and.screwdriver")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(KorgiTheme.primary)
+                            .frame(width: 24)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(NSLocalizedString("settings.mcp.detail.section.tools", comment: ""))
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(KorgiTheme.textPrimary)
+
+                            Text(toolsSummarySubtitle(for: server))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(KorgiTheme.textMuted)
                         }
+
+                        Spacer(minLength: 8)
                     }
-                    .frame(width: 28, height: 28)
+                    .padding(.leading, 16)
+                    .padding(.vertical, 14)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(isLoadingTools || isTesting)
-                .accessibilityLabel(NSLocalizedString("settings.mcp.tools.refresh", comment: ""))
-            }
-            .padding(.horizontal, 8)
+                .accessibilityIdentifier("mcp.detail.tools.toggle")
+                .accessibilityLabel(toolsToggleAccessibilityLabel(for: server))
+                .accessibilityValue(
+                    isToolsExpanded
+                        ? NSLocalizedString("settings.mcp.tools.a11y.expanded", comment: "")
+                        : NSLocalizedString("settings.mcp.tools.a11y.collapsed", comment: "")
+                )
+                .accessibilityHint(
+                    isToolsExpanded
+                        ? NSLocalizedString("settings.mcp.tools.a11y.collapse_hint", comment: "")
+                        : NSLocalizedString("settings.mcp.tools.a11y.expand_hint", comment: "")
+                )
 
-            SettingsSectionCard(footer: NSLocalizedString("settings.mcp.tools.footer", comment: "")) {
+                if isToolsExpanded {
+                    Button {
+                        Task { await viewModel.loadTools(for: server.id) }
+                    } label: {
+                        Group {
+                            if isLoadingTools {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(KorgiTheme.textSecondary)
+                            }
+                        }
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isLoadingTools || isTesting)
+                    .accessibilityLabel(NSLocalizedString("settings.mcp.tools.refresh", comment: ""))
+                    .accessibilityIdentifier("mcp.detail.tools.refresh")
+                } else if isLoadingTools {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 28, height: 28)
+                        .accessibilityHidden(true)
+                }
+
+                Button {
+                    toggleToolsExpanded(for: server)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.textMuted)
+                        .rotationEffect(.degrees(isToolsExpanded ? 180 : 0))
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 8)
+                .accessibilityHidden(true)
+            }
+
+            if isToolsExpanded {
+                Divider().padding(.leading, 16)
+
                 if isLoadingTools && tools.isEmpty {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
@@ -584,6 +635,67 @@ struct McpServerDetailView: View {
                 }
             }
         }
+    }
+
+    private func toggleToolsExpanded(for server: McpServerResponse) {
+        let willExpand = !isToolsExpanded
+        withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.08)) {
+            isToolsExpanded = willExpand
+        }
+        if willExpand,
+           tools.isEmpty,
+           !isLoadingTools,
+           server.enabled,
+           server.status != .needsAuth,
+           !viewModel.loadedToolsServerIds.contains(server.id)
+        {
+            Task { await viewModel.loadTools(for: server.id) }
+        }
+    }
+
+    private func toolsSummarySubtitle(for server: McpServerResponse) -> String {
+        Self.toolsSummarySubtitle(
+            for: server,
+            tools: tools,
+            isLoadingTools: isLoadingTools,
+            hasLoadedTools: viewModel.loadedToolsServerIds.contains(server.id)
+        )
+    }
+
+    static func toolsSummarySubtitle(
+        for server: McpServerResponse,
+        tools: [McpToolInfo],
+        isLoadingTools: Bool,
+        hasLoadedTools: Bool
+    ) -> String {
+        if isLoadingTools && tools.isEmpty {
+            return NSLocalizedString("settings.mcp.tools.loading", comment: "")
+        }
+        if !tools.isEmpty {
+            return String(
+                format: NSLocalizedString("settings.mcp.tools_count", comment: ""),
+                tools.filter(\.enabled).count,
+                tools.count
+            )
+        }
+        if !hasLoadedTools,
+           server.toolCount > 0,
+           server.enabled,
+           server.authState != .needsAuth,
+           server.status != .needsAuth,
+           server.status != .disabled
+        {
+            return String(
+                format: NSLocalizedString("settings.mcp.tools_count", comment: ""),
+                server.enabledToolCount,
+                server.toolCount
+            )
+        }
+        return emptyToolsTitle(for: server)
+    }
+
+    private func toolsToggleAccessibilityLabel(for server: McpServerResponse) -> String {
+        "\(NSLocalizedString("settings.mcp.detail.section.tools", comment: "")), \(toolsSummarySubtitle(for: server))"
     }
 
     private func toolRow(_ tool: McpToolInfo, serverId: String) -> some View {
@@ -634,6 +746,10 @@ struct McpServerDetailView: View {
     }
 
     private func emptyToolsTitle(for server: McpServerResponse) -> String {
+        Self.emptyToolsTitle(for: server)
+    }
+
+    static func emptyToolsTitle(for server: McpServerResponse) -> String {
         switch server.status {
         case .needsAuth:
             NSLocalizedString("settings.mcp.tools.empty.needs_auth_title", comment: "")
