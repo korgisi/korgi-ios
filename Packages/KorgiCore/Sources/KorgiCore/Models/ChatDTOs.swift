@@ -449,6 +449,24 @@ public struct ChatListItem: Equatable, Hashable, Sendable, Codable, Identifiable
         self.activeGoalStatus = activeGoalStatus
     }
 
+    public static func from(_ summary: ChatSummary) -> ChatListItem {
+        ChatListItem(
+            id: summary.id,
+            title: summary.title,
+            modelId: summary.modelId,
+            isIncognito: summary.isIncognito,
+            pinnedAt: summary.pinnedAt,
+            createdAt: summary.createdAt,
+            updatedAt: summary.updatedAt,
+            unreadNotificationCount: 0,
+            waitingRunId: nil,
+            botId: summary.botId,
+            botName: nil,
+            botAvatar: nil,
+            activeGoalStatus: nil
+        )
+    }
+
     public func updating(
         title: String? = nil,
         pinnedAt: Date?? = nil,
@@ -537,6 +555,59 @@ public struct ChatList: Equatable, Hashable, Sendable, Codable {
             thisWeek: mapItems(thisWeek),
             thisMonth: mapItems(thisMonth),
             older: mapItems(older)
+        )
+    }
+
+    public func removingChat(id: String) -> ChatList {
+        ChatList(
+            pinned: pinned.filter { $0.id != id },
+            today: today.filter { $0.id != id },
+            thisWeek: thisWeek.filter { $0.id != id },
+            thisMonth: thisMonth.filter { $0.id != id },
+            older: older.filter { $0.id != id }
+        )
+    }
+
+    public func inserting(
+        _ item: ChatListItem,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> ChatList {
+        var nextPinned = pinned.filter { $0.id != item.id }
+        var nextToday = today.filter { $0.id != item.id }
+        var nextThisWeek = thisWeek.filter { $0.id != item.id }
+        var nextThisMonth = thisMonth.filter { $0.id != item.id }
+        var nextOlder = older.filter { $0.id != item.id }
+
+        if item.pinnedAt != nil {
+            nextPinned.insert(item, at: 0)
+            nextPinned.sort { ($0.pinnedAt ?? $0.updatedAt) > ($1.pinnedAt ?? $1.updatedAt) }
+        } else {
+            let startOfToday = calendar.startOfDay(for: now)
+            let startOfWeek = calendar.date(byAdding: .day, value: -7, to: startOfToday) ?? startOfToday
+            let startOfMonth = calendar.date(byAdding: .day, value: -30, to: startOfToday) ?? startOfWeek
+
+            if item.updatedAt >= startOfToday {
+                nextToday.append(item)
+                nextToday.sort { $0.updatedAt > $1.updatedAt }
+            } else if item.updatedAt >= startOfWeek {
+                nextThisWeek.append(item)
+                nextThisWeek.sort { $0.updatedAt > $1.updatedAt }
+            } else if item.updatedAt >= startOfMonth {
+                nextThisMonth.append(item)
+                nextThisMonth.sort { $0.updatedAt > $1.updatedAt }
+            } else {
+                nextOlder.append(item)
+                nextOlder.sort { $0.updatedAt > $1.updatedAt }
+            }
+        }
+
+        return ChatList(
+            pinned: nextPinned,
+            today: nextToday,
+            thisWeek: nextThisWeek,
+            thisMonth: nextThisMonth,
+            older: nextOlder
         )
     }
 

@@ -2354,6 +2354,16 @@ struct KorgiAppTests {
         #expect(summary?.id == "chat-branched-99")
         #expect(summary?.title == "Branched Chat")
         #expect(branchedMessageIds.withLock { $0 } == ["msg-a-branch"])
+        // Branched chat is optimistically added to the sidebar and seeded detail carries messages immediately
+        #expect(controller.cachedChatList.allItems.contains(where: { $0.id == "chat-branched-99" }))
+        if let summary {
+            let seeded = regularVM.seededBranchedDetail(for: summary, upTo: assistantMsg.id)
+            #expect(seeded.messages.map(\.id) == ["msg-u-1", "msg-a-branch"])
+            #expect(seeded.messages.allSatisfy { $0.isForked && $0.bookmarkedAt == nil && $0.runId == nil })
+            let branchedVM = ChatViewModel(controller: controller, initialDetail: seeded)
+            #expect(branchedVM.hasMessages)
+            #expect(branchedVM.hasResolvedInitialMessages)
+        }
 
         // Incognito chat hides Branch and Bookmark while keeping Copy/Retry
         let incognitoDetail = ChatDetail(
@@ -3374,6 +3384,98 @@ struct KorgiAppTests {
             defaults.removePersistentDomain(forName: suiteName)
         })
     }
+
+    @Test("Sidebar renameChat and deleteChat update cachedChatList optimistically before server responds and roll back on error")
+    @MainActor
+    func optimisticSidebarRenameAndDeleteWithRollback() async throws {
+        let now = Date()
+        let renameEntered = AsyncTestSignal()
+        let releaseRename = DispatchSemaphore(value: 0)
+        let deleteEntered = AsyncTestSignal()
+        let releaseDelete = DispatchSemaphore(value: 0)
+        let failDelete = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "PATCH", path == "/api/v1/chats/chat-1" {
+                renameEntered.signal()
+                _ = releaseRename.wait(timeout: .now() + 2.0)
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"error":{"code":"internal_error","message":"boom"}}"#.utf8)
+                )
+            }
+
+            if method == "DELETE", path == "/api/v1/chats/chat-1" {
+                deleteEntered.signal()
+                _ = releaseDelete.wait(timeout: .now() + 2.0)
+                if failDelete.withLock({ $0 }) {
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        Data(#"{"error":{"code":"conflict","message":"active run"}}"#.utf8)
+                    )
+                }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"ok":true}"#.utf8)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer {
+            releaseRename.signal()
+            releaseDelete.signal()
+            cleanup()
+        }
+
+        let item = ChatListItem(
+            id: "chat-1",
+            title: "Original Title",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0
+        )
+        controller.cachedChatList = ChatList(today: [item])
+
+        // 1. Optimistic rename updates immediately while PATCH is still blocked, then rolls back on 500
+        let renameTask = Task { try await controller.renameChat(id: "chat-1", title: "Renamed Instantly") }
+        try await renameEntered.wait(timeout: .seconds(2))
+        #expect(controller.cachedChatList.today.first?.title == "Renamed Instantly")
+        releaseRename.signal()
+        do {
+            try await renameTask.value
+            Issue.record("Expected rename to fail")
+        } catch {}
+        #expect(controller.cachedChatList.today.first?.title == "Original Title")
+
+        // 2. Optimistic delete removes row immediately while DELETE is blocked, then rolls back on 409 conflict
+        failDelete.withLock { $0 = true }
+        let failedDeleteTask = Task { try await controller.deleteChat(id: "chat-1") }
+        try await deleteEntered.wait(timeout: .seconds(2))
+        #expect(controller.cachedChatList.allItems.isEmpty)
+        releaseDelete.signal()
+        do {
+            try await failedDeleteTask.value
+            Issue.record("Expected delete to fail with conflict")
+        } catch {}
+        #expect(controller.cachedChatList.allItems.map(\.id) == ["chat-1"])
+
+        // 3. New chat vs existing chat without initialDetail initial-resolution flag
+        let freshVM = ChatViewModel(controller: controller)
+        #expect(freshVM.hasResolvedInitialMessages)
+        let uncachedExistingVM = ChatViewModel(controller: controller, chatId: "chat-1")
+        #expect(!uncachedExistingVM.hasResolvedInitialMessages)
+    }
+
+    // MARK: - Helpers
 
     private static func emptyOKResponse(for request: URLRequest) -> (HTTPURLResponse, Data) {
         let path = request.url?.path ?? ""

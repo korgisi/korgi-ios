@@ -434,6 +434,12 @@ struct SettingsAndUsageTests {
         let custom = ModelProviderInfo(modelId: "meta-llama/llama-4-maverick")
         #expect(custom.displayName == "Meta")
         #expect(ModelProviderInfo.shortModelName(for: "meta-llama/llama-4-maverick") == "llama-4-maverick")
+
+        let deepseekAliased = ModelProviderInfo(modelId: "~deepseek/deepseek-flash-latest")
+        #expect(deepseekAliased.slug == "deepseek")
+        #expect(deepseekAliased.displayName == "DeepSeek")
+        #expect(deepseekAliased.monogram == "D")
+        #expect(ModelProviderInfo.shortModelName(for: "~deepseek/deepseek-flash-latest") == "deepseek-flash-latest")
     }
 
     private static func readBody(from request: URLRequest) -> Data? {

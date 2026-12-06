@@ -43,7 +43,11 @@ struct ModelPickerOverlay: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             // Static blurred backdrop (isolated from search keystrokes)
-            ModelPickerBackdrop(onDismiss: onDismiss)
+            ModelPickerBackdrop {
+                isSearchFocused = false
+                KeyboardDismiss.dismiss()
+                onDismiss()
+            }
 
             VStack(spacing: 0) {
                 if allModels.count > 6 {

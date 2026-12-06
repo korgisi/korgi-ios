@@ -43,13 +43,12 @@ struct ChatScreenView: View {
     let showDrawerButton: Bool
     let onOpenDrawer: () -> Void
     let onOpenNotifications: () -> Void
-    let onCreateBotTapped: () -> Void
     let onEditBotTapped: (BotSummary) -> Void
     let onManageBotMemoryTapped: (BotSummary) -> Void
     let onResetBotConversationTapped: (BotSummary) -> Void
     let onTapModelPicker: () -> Void
     let onOpenGoalLimitsSettings: () -> Void
-    let onOpenBranchedChat: (ChatSummary) -> Void
+    let onOpenBranchedChat: (ChatDetail) -> Void
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -71,20 +70,10 @@ struct ChatScreenView: View {
     @State private var isPreparingFileAction = false
     @State private var fileActionError: String?
     @State private var showResetBotConfirm = false
-    @State private var composerFocusToken: Int = 0
 
     private let bottomAnchorID = "korgi-chat-bottom-anchor"
     private let goalBannerAnchorID = "korgi-chat-goal-banner"
     private let waitingInputAnchorID = "korgi-chat-waiting-input"
-
-    private var suggestionChips: [String] {
-        [
-            NSLocalizedString("chat.suggestion.1", comment: ""),
-            NSLocalizedString("chat.suggestion.2", comment: ""),
-            NSLocalizedString("chat.suggestion.3", comment: ""),
-            NSLocalizedString("chat.suggestion.4", comment: ""),
-        ]
-    }
 
     private var hasTopStatusBanners: Bool {
         viewModel.isOffline
@@ -96,6 +85,8 @@ struct ChatScreenView: View {
         Group {
             if viewModel.hasMessages || !viewModel.displayPendingRequests.isEmpty {
                 messagesScrollView
+            } else if viewModel.isExistingChat && !viewModel.hasResolvedInitialMessages {
+                loadingChatView
             } else {
                 emptyStateView
             }
@@ -149,11 +140,12 @@ struct ChatScreenView: View {
             ChatComposerView(
                 viewModel: viewModel,
                 availableModels: controller.models,
-                focusRequestToken: composerFocusToken,
                 onPickPhotoLibrary: {
+                    KeyboardDismiss.dismiss()
                     isPhotosPickerPresented = true
                 },
                 onPickCamera: {
+                    KeyboardDismiss.dismiss()
                     if UIImagePickerController.isSourceTypeAvailable(.camera) {
                         activeAttachmentSheet = .camera
                     } else {
@@ -161,6 +153,7 @@ struct ChatScreenView: View {
                     }
                 },
                 onPickFiles: {
+                    KeyboardDismiss.dismiss()
                     activeAttachmentSheet = .files
                 },
                 onTapModelPicker: onTapModelPicker
@@ -201,7 +194,10 @@ struct ChatScreenView: View {
         .toolbar {
             if showDrawerButton {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onOpenDrawer) {
+                    Button {
+                        KeyboardDismiss.dismiss()
+                        onOpenDrawer()
+                    } label: {
                         Image(systemName: "line.3.horizontal")
                             .foregroundStyle(KorgiTheme.textPrimary)
                     }
@@ -283,6 +279,7 @@ struct ChatScreenView: View {
                     incognitoToolbarButton
 
                     Button {
+                        KeyboardDismiss.dismiss()
                         viewModel.resetForNewChat()
                     } label: {
                         Image(systemName: "square.and.pencil")
@@ -550,128 +547,79 @@ struct ChatScreenView: View {
         }
     }
 
-    // MARK: - Empty State
+    // MARK: - Loading & Empty States
+
+    private var loadingChatView: some View {
+        VStack {
+            Spacer()
+            ProgressView()
+                .tint(KorgiTheme.primary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
 
     private var emptyStateView: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                Spacer(minLength: 32)
-
-                if let bot = viewModel.activeBot {
-                    VStack(spacing: 10) {
-                        BotAvatarCircle(avatar: bot.avatar, size: max(64, botEmojiSize + 14))
-                        Text(bot.name)
-                            .font(.title2.bold())
-                            .foregroundStyle(KorgiTheme.textPrimary)
-                            .accessibilityAddTraits(.isHeader)
-                        BotModelBadgeView(
-                            modelId: bot.defaultModelId,
-                            availableModels: controller.models
-                        )
-                        let summaryText = (bot.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-                            ? bot.description
-                            : bot.persona
-                        if let summaryText, !summaryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text(summaryText)
-                                .font(.subheadline)
-                                .foregroundStyle(KorgiTheme.textSecondary)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(3)
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                } else {
-                    VStack(spacing: 12) {
-                        if viewModel.isIncognito {
-                            Image(systemName: "eyeglasses")
-                                .font(.system(size: incognitoHeroSize))
-                                .foregroundStyle(KorgiTheme.incognito)
-                                .accessibilityHidden(true)
-                        } else {
-                            Image("LaunchLogo")
-                                .interpolation(.none)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(height: 76)
-                                .accessibilityHidden(true)
-                        }
-                        Text(NSLocalizedString("chat.empty.greeting", comment: ""))
-                            .font(.title.bold())
-                            .foregroundStyle(KorgiTheme.textPrimary)
-                            .accessibilityAddTraits(.isHeader)
-                        Text(
-                            viewModel.isIncognito
-                                ? NSLocalizedString("chat.incognito.banner", comment: "")
-                                : NSLocalizedString("chat.empty.subtitle", comment: "")
-                        )
-                        .font(.subheadline)
-                        .foregroundStyle(KorgiTheme.textSecondary)
-                        .multilineTextAlignment(.center)
-                    }
-                    .padding(.horizontal, 24)
-
-                    HStack(spacing: 12) {
-                        Button {
-                            composerFocusToken += 1
-                        } label: {
-                            Label(
-                                NSLocalizedString("chat.empty.start_chat", comment: ""),
-                                systemImage: "square.and.pencil"
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 16) {
+                    if let bot = viewModel.activeBot {
+                        VStack(spacing: 10) {
+                            BotAvatarCircle(avatar: bot.avatar, size: max(64, botEmojiSize + 14))
+                            Text(bot.name)
+                                .font(.title2.bold())
+                                .foregroundStyle(KorgiTheme.textPrimary)
+                                .accessibilityAddTraits(.isHeader)
+                            BotModelBadgeView(
+                                modelId: bot.defaultModelId,
+                                availableModels: controller.models
                             )
-                            .font(.subheadline.weight(.semibold))
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(KorgiTheme.primary)
-
-                        Button(action: onCreateBotTapped) {
-                            Label(
-                                NSLocalizedString("chat.empty.create_bot", comment: ""),
-                                systemImage: "sparkles"
-                            )
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(KorgiTheme.textPrimary)
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(KorgiTheme.textSecondary)
-                    }
-                }
-
-                // 4 tappable suggestion chips
-                VStack(spacing: 10) {
-                    ForEach(suggestionChips, id: \.self) { chip in
-                        Button {
-                            Task { await viewModel.sendSuggestion(chip) }
-                        } label: {
-                            HStack {
-                                Text(chip)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(KorgiTheme.textPrimary)
-                                    .multilineTextAlignment(.leading)
-                                Spacer()
-                                Image(systemName: "arrow.up.right")
-                                    .font(.caption.weight(.semibold))
+                            let summaryText = (bot.description?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                                ? bot.description
+                                : bot.persona
+                            if let summaryText, !summaryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text(summaryText)
+                                    .font(.subheadline)
                                     .foregroundStyle(KorgiTheme.textSecondary)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(3)
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 13)
-                            .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(KorgiTheme.border.opacity(0.8), lineWidth: 0.75)
-                            )
                         }
-                        .buttonStyle(.plain)
-                        .disabled(viewModel.isOffline)
+                        .padding(.horizontal, 24)
+                    } else {
+                        VStack(spacing: 12) {
+                            if viewModel.isIncognito {
+                                Image(systemName: "eyeglasses")
+                                    .font(.system(size: incognitoHeroSize))
+                                    .foregroundStyle(KorgiTheme.incognito)
+                                    .accessibilityHidden(true)
+                            } else {
+                                Image("LaunchLogo")
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(height: 76)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(NSLocalizedString("chat.empty.greeting", comment: ""))
+                                .font(.title.bold())
+                                .foregroundStyle(KorgiTheme.textPrimary)
+                                .accessibilityAddTraits(.isHeader)
+                            if viewModel.isIncognito {
+                                Text(NSLocalizedString("chat.incognito.banner", comment: ""))
+                                    .font(.subheadline)
+                                    .foregroundStyle(KorgiTheme.textSecondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                        }
+                        .padding(.horizontal, 24)
                     }
                 }
-                .padding(.horizontal, 20)
-                .frame(maxWidth: 520)
-
-                Spacer(minLength: 24)
+                .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
-            .frame(maxWidth: .infinity)
+            .scrollDismissesKeyboard(.interactively)
+            .modifier(SoftTopScrollEdgeModifier())
         }
-        .modifier(SoftTopScrollEdgeModifier())
     }
 
     // MARK: - Scrollable Message List
@@ -723,7 +671,11 @@ struct ChatScreenView: View {
                                     }
                                     Task {
                                         if let branched = await viewModel.branchChat(at: msg) {
-                                            onOpenBranchedChat(branched)
+                                            let seededDetail = viewModel.seededBranchedDetail(
+                                                for: branched,
+                                                upTo: msg.id
+                                            )
+                                            onOpenBranchedChat(seededDetail)
                                         }
                                     }
                                 },

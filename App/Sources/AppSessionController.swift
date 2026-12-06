@@ -110,6 +110,7 @@ final class AppSessionController {
     let sessionManager: SessionManager
 
     private var realtimeTask: Task<Void, Never>?
+    private var backgroundChatReloadTask: Task<Void, Never>?
     private var bannerDismissTask: Task<Void, Never>?
     private var pushRegisterTask: Task<Void, Never>?
     private let authGenerationLock = OSAllocatedUnfairLock<Int>(initialState: 0)
@@ -118,9 +119,15 @@ final class AppSessionController {
             let current = authSessionGeneration
             authGenerationLock.withLock { $0 = current }
             pendingPinChatIds.removeAll()
+            pendingDeletedChatIds.removeAll()
+            pendingRenameTitlesByChatId.removeAll()
+            pendingPinStatesByChatId.removeAll()
         }
     }
     private var pendingPinChatIds: Set<String> = []
+    private var pendingDeletedChatIds: Set<String> = []
+    private var pendingRenameTitlesByChatId: [String: (token: UUID, title: String)] = [:]
+    private var pendingPinStatesByChatId: [String: (token: UUID, pinnedAt: Date?)] = [:]
     private var notificationMutationVersion: Int = 0
     private let botMutationLock = OSAllocatedUnfairLock<Int>(initialState: 0)
     private var botMutationVersion: Int = 0 {
@@ -450,8 +457,17 @@ final class AppSessionController {
         }
     }
 
+    func scheduleBackgroundChatListReload() {
+        let generation = authSessionGeneration
+        backgroundChatReloadTask?.cancel()
+        backgroundChatReloadTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled, self.authSessionGeneration == generation else { return }
+            await self.reloadFilteredChats()
+        }
+    }
+
     func reloadFilteredChats() async {
-        guard let serverURL = activeSession?.serverURL else { return }
+        guard !Task.isCancelled, let serverURL = activeSession?.serverURL else { return }
         let generation = authSessionGeneration
         chatListReloadSequence += 1
         let expectedSequence = chatListReloadSequence
@@ -464,9 +480,10 @@ final class AppSessionController {
                 return
             }
             isOffline = false
-            cachedChatList = list
-            reconcileLiveStatuses(against: list)
-            try? await offlineCache.saveChatList(list, for: serverURL)
+            let reconciled = reconcilingPendingChatMutations(list)
+            cachedChatList = reconciled
+            reconcileLiveStatuses(against: reconciled)
+            try? await offlineCache.saveChatList(reconciled, for: serverURL)
         } catch let error {
             guard authSessionGeneration == generation,
                   chatListReloadSequence == expectedSequence
@@ -594,7 +611,7 @@ final class AppSessionController {
                 try? await offlineCache.saveBots(cachedBots, for: serverURL)
             }
             lastBotUpdatedSignal = UUID()
-            await reloadFilteredChats()
+            scheduleBackgroundChatListReload()
         }
         return updated
     }
@@ -649,39 +666,74 @@ final class AppSessionController {
             }
         }
 
+        // Snapshot for rollback before applying optimistic removal.
+        let removedBotIndex = cachedBots.firstIndex(where: { $0.id == id })
+        let removedBot = removedBotIndex.map { cachedBots[$0] }
+        let deletedBotChatIds = cachedBots
+            .filter { $0.id == id }
+            .compactMap(\.chatId)
+        let removedBotChats = cachedChatList.allItems.filter { $0.botId == id }
+        let affectedChatIds = Set(removedBotChats.map(\.id) + deletedBotChatIds)
+        var removedRunStatuses: [String: RealtimeRunStatusSignal] = [:]
+        var removedGoalStatuses: [String: RealtimeGoalUpdatedSignal] = [:]
+        for chatId in affectedChatIds {
+            if let runStatus = liveRunStatusByChatId[chatId] {
+                removedRunStatuses[chatId] = runStatus
+            }
+            if let goalStatus = liveGoalStatusByChatId[chatId] {
+                removedGoalStatuses[chatId] = goalStatus
+            }
+        }
+
+        // Optimistically remove the bot and its chats immediately so the sidebar responds without waiting.
+        botMutationVersion += 1
+        botDeletionVersion += 1
+        chatListReloadSequence += 1
+        confirmedDeletedBotIds.insert(id)
+        cachedBots.removeAll { $0.id == id }
+        cachedChatList = cachedChatList.removingChats(forBotId: id)
+        for chatId in affectedChatIds {
+            liveRunStatusByChatId.removeValue(forKey: chatId)
+            liveGoalStatusByChatId.removeValue(forKey: chatId)
+        }
+        lastBotUpdatedSignal = UUID()
+
         if let serverURL {
             recordPendingBotCleanup(botId: id, for: serverURL)
         }
         do {
             _ = try await apiClient.deleteBot(id: id)
         } catch let error {
-            if let serverURL, error.errorCode != .notFound {
-                // Server did not delete (or failed before committing); if it wasn't 404, clear pending marker
-                // unless it was a transport drop where the delete may have committed on the server.
-                if !error.isOfflineError {
+            if error.errorCode != .notFound {
+                // Server did not delete (or failed before committing); clear pending marker unless
+                // a transport drop leaves server outcome uncertain, and restore the optimistic removal.
+                if let serverURL, !error.isOfflineError {
                     clearPendingBotCleanup(botId: id, for: serverURL)
+                }
+                if authSessionGeneration == generation {
+                    confirmedDeletedBotIds.remove(id)
+                    if let removedBot, !cachedBots.contains(where: { $0.id == removedBot.id }) {
+                        let insertionIndex = min(removedBotIndex ?? cachedBots.count, cachedBots.count)
+                        cachedBots.insert(removedBot, at: insertionIndex)
+                    }
+                    for chat in removedBotChats where !pendingDeletedChatIds.contains(chat.id) {
+                        cachedChatList = cachedChatList.inserting(chat)
+                    }
+                    for (chatId, runStatus) in removedRunStatuses {
+                        liveRunStatusByChatId[chatId] = runStatus
+                    }
+                    for (chatId, goalStatus) in removedGoalStatuses {
+                        liveGoalStatusByChatId[chatId] = goalStatus
+                    }
+                    botMutationVersion += 1
+                    chatListReloadSequence += 1
+                    lastBotUpdatedSignal = UUID()
                 }
             }
             throw error
         }
         if authSessionGeneration == generation {
             isOffline = false
-            botMutationVersion += 1
-            botDeletionVersion += 1
-            let deletedBotChatIds = cachedBots
-                .filter { $0.id == id }
-                .compactMap(\.chatId)
-            confirmedDeletedBotIds.insert(id)
-            cachedBots.removeAll { $0.id == id }
-            let inMemoryBotChatIds = cachedChatList.allItems
-                .filter { $0.botId == id }
-                .map(\.id) + deletedBotChatIds
-            cachedChatList = cachedChatList.removingChats(forBotId: id)
-            for chatId in inMemoryBotChatIds {
-                liveRunStatusByChatId.removeValue(forKey: chatId)
-                liveGoalStatusByChatId.removeValue(forKey: chatId)
-            }
-
             if let serverURL {
                 let purged = await purgeCachedChats(
                     forBotIds: [id],
@@ -695,8 +747,9 @@ final class AppSessionController {
                 }
                 try? await offlineCache.saveBots(cachedBots, for: serverURL)
                 guard authSessionGeneration == generation else { return }
+                try? await offlineCache.saveChatList(cachedChatList, for: serverURL)
+                guard authSessionGeneration == generation else { return }
             }
-            lastBotUpdatedSignal = UUID()
             await reloadFilteredChats()
         }
     }
@@ -1284,6 +1337,8 @@ final class AppSessionController {
     func stopRealtimeEvents() {
         realtimeTask?.cancel()
         realtimeTask = nil
+        backgroundChatReloadTask?.cancel()
+        backgroundChatReloadTask = nil
         isRealtimeConnected = false
     }
 
@@ -1562,6 +1617,27 @@ final class AppSessionController {
 
     // MARK: - Chat Management Actions
 
+    func insertOptimisticChat(_ summary: ChatSummary) {
+        guard !summary.isIncognito else { return }
+        chatListReloadSequence += 1
+        pendingDeletedChatIds.remove(summary.id)
+        cachedChatList = cachedChatList.inserting(ChatListItem.from(summary))
+    }
+
+    private func reconcilingPendingChatMutations(_ list: ChatList) -> ChatList {
+        var result = list
+        for deletedId in pendingDeletedChatIds {
+            result = result.removingChat(id: deletedId)
+        }
+        for (chatId, pendingRename) in pendingRenameTitlesByChatId {
+            result = result.updatingItem(id: chatId) { $0.updating(title: pendingRename.title) }
+        }
+        for (chatId, pendingPin) in pendingPinStatesByChatId {
+            result = result.settingPinnedAt(forChatId: chatId, pinnedAt: pendingPin.pinnedAt)
+        }
+        return result
+    }
+
     func pinOrUnpinChat(_ chat: ChatListItem) async throws(KorgiAPIError) {
         guard !pendingPinChatIds.contains(chat.id) else { return }
         let startSessionGeneration = authSessionGeneration
@@ -1569,11 +1645,17 @@ final class AppSessionController {
         let wasPinned = currentItem?.isPinned ?? chat.isPinned
         let previousPinnedAt = currentItem?.pinnedAt ?? chat.pinnedAt
         let targetPinnedAt: Date? = wasPinned ? nil : Date()
+        let pinToken = UUID()
 
         pendingPinChatIds.insert(chat.id)
+        pendingPinStatesByChatId[chat.id] = (pinToken, targetPinnedAt)
+        chatListReloadSequence += 1
         defer {
             if authSessionGeneration == startSessionGeneration {
                 pendingPinChatIds.remove(chat.id)
+                if pendingPinStatesByChatId[chat.id]?.token == pinToken {
+                    pendingPinStatesByChatId.removeValue(forKey: chat.id)
+                }
             }
         }
 
@@ -1591,13 +1673,23 @@ final class AppSessionController {
                 _ = try await apiClient.pinChat(id: chat.id)
             }
             guard authSessionGeneration == startSessionGeneration else { return }
+            if pendingPinStatesByChatId[chat.id]?.token == pinToken {
+                pendingPinStatesByChatId.removeValue(forKey: chat.id)
+            }
+            if let serverURL = activeSession?.serverURL {
+                try? await offlineCache.saveChatList(cachedChatList, for: serverURL)
+            }
             await reloadFilteredChats()
         } catch {
             if authSessionGeneration == startSessionGeneration {
-                cachedChatList = cachedChatList.settingPinnedAt(
-                    forChatId: chat.id,
-                    pinnedAt: previousPinnedAt
-                )
+                if pendingPinStatesByChatId[chat.id]?.token == pinToken {
+                    pendingPinStatesByChatId.removeValue(forKey: chat.id)
+                    cachedChatList = cachedChatList.settingPinnedAt(
+                        forChatId: chat.id,
+                        pinnedAt: previousPinnedAt
+                    )
+                    chatListReloadSequence += 1
+                }
             }
             throw error
         }
@@ -1606,18 +1698,86 @@ final class AppSessionController {
     func renameChat(id: String, title: String) async throws(KorgiAPIError) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        _ = try await apiClient.renameChat(id: id, title: String(trimmed.prefix(200)))
+        let nextTitle = String(trimmed.prefix(200))
+        let startSessionGeneration = authSessionGeneration
+        let previousTitle = cachedChatList.allItems.first(where: { $0.id == id })?.title
+        let renameToken = UUID()
+
+        // Apply rename optimistically so sidebar row and chat header update immediately.
+        chatListReloadSequence += 1
+        pendingRenameTitlesByChatId[id] = (renameToken, nextTitle)
+        cachedChatList = cachedChatList.updatingItem(id: id) { $0.updating(title: nextTitle) }
         lastChatUpdatedSignal = ChatUpdatedSignal(chatId: id, nonce: UUID())
-        await reloadFilteredChats()
+
+        do {
+            _ = try await apiClient.renameChat(id: id, title: nextTitle)
+            guard authSessionGeneration == startSessionGeneration else { return }
+            if pendingRenameTitlesByChatId[id]?.token == renameToken {
+                pendingRenameTitlesByChatId.removeValue(forKey: id)
+            }
+            if let serverURL = activeSession?.serverURL {
+                try? await offlineCache.saveChatList(cachedChatList, for: serverURL)
+            }
+            await reloadFilteredChats()
+        } catch {
+            if authSessionGeneration == startSessionGeneration,
+               pendingRenameTitlesByChatId[id]?.token == renameToken
+            {
+                pendingRenameTitlesByChatId.removeValue(forKey: id)
+                if let previousTitle {
+                    chatListReloadSequence += 1
+                    cachedChatList = cachedChatList.updatingItem(id: id) { $0.updating(title: previousTitle) }
+                    lastChatUpdatedSignal = ChatUpdatedSignal(chatId: id, nonce: UUID())
+                }
+            }
+            throw error
+        }
     }
 
     func deleteChat(id: String) async throws(KorgiAPIError) {
-        _ = try await apiClient.deleteChat(id: id)
-        if let serverURL = activeSession?.serverURL {
-            try? await offlineCache.deleteChat(id: id, for: serverURL)
-        }
+        let startSessionGeneration = authSessionGeneration
+        let removedItem = cachedChatList.allItems.first(where: { $0.id == id })
+        let previousRunStatus = liveRunStatusByChatId[id]
+        let previousGoalStatus = liveGoalStatusByChatId[id]
+
+        // Apply deletion optimistically so the row vanishes immediately.
+        chatListReloadSequence += 1
+        pendingDeletedChatIds.insert(id)
+        cachedChatList = cachedChatList.removingChat(id: id)
         liveRunStatusByChatId.removeValue(forKey: id)
         liveGoalStatusByChatId.removeValue(forKey: id)
+
+        do {
+            _ = try await apiClient.deleteChat(id: id)
+        } catch let error {
+            guard authSessionGeneration == startSessionGeneration else { throw error }
+            pendingDeletedChatIds.remove(id)
+            if error.errorCode == .notFound {
+                if let serverURL = activeSession?.serverURL {
+                    try? await offlineCache.deleteChat(id: id, for: serverURL)
+                    try? await offlineCache.saveChatList(cachedChatList, for: serverURL)
+                }
+                return
+            }
+            if let removedItem {
+                chatListReloadSequence += 1
+                cachedChatList = cachedChatList.inserting(removedItem)
+            }
+            if let previousRunStatus {
+                liveRunStatusByChatId[id] = previousRunStatus
+            }
+            if let previousGoalStatus {
+                liveGoalStatusByChatId[id] = previousGoalStatus
+            }
+            throw error
+        }
+
+        guard authSessionGeneration == startSessionGeneration else { return }
+        pendingDeletedChatIds.remove(id)
+        if let serverURL = activeSession?.serverURL {
+            try? await offlineCache.deleteChat(id: id, for: serverURL)
+            try? await offlineCache.saveChatList(cachedChatList, for: serverURL)
+        }
         await reloadFilteredChats()
     }
 
@@ -1809,9 +1969,10 @@ final class AppSessionController {
             let sanitizedChats = confirmedDeletedBotIds.reduce(chats) { partial, deletedBotId in
                 partial.removingChats(forBotId: deletedBotId)
             }
+            let reconciledChats = reconcilingPendingChatMutations(sanitizedChats)
             chatListReloadSequence += 1
-            self.cachedChatList = sanitizedChats
-            reconcileLiveStatuses(against: sanitizedChats)
+            self.cachedChatList = reconciledChats
+            reconcileLiveStatuses(against: reconciledChats)
         }
         if let models = snapshot.models {
             self.models = models
