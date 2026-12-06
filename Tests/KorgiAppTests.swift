@@ -110,6 +110,14 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "settings.mcp.tools.a11y.expand_hint", value: nil, table: nil) == "Нажмите, чтобы показать обнаруженные инструменты")
         #expect(enBundle.localizedString(forKey: "settings.mcp.tools.a11y.collapse_hint", value: nil, table: nil) == "Tap to hide discovered tools")
         #expect(ruBundle.localizedString(forKey: "settings.mcp.tools.a11y.collapse_hint", value: nil, table: nil) == "Нажмите, чтобы скрыть обнаруженные инструменты")
+        #expect(enBundle.localizedString(forKey: "chat.nav.new_bot", value: nil, table: nil) == "New Korgi bot")
+        #expect(ruBundle.localizedString(forKey: "chat.nav.new_bot", value: nil, table: nil) == "Новый бот Korgi")
+        #expect(enBundle.localizedString(forKey: "chat.nav.new_menu", value: nil, table: nil) == "Create new")
+        #expect(ruBundle.localizedString(forKey: "chat.nav.new_menu", value: nil, table: nil) == "Создать")
+        #expect(enBundle.localizedString(forKey: "bookmarks.action.show_more", value: nil, table: nil) == "Show more")
+        #expect(ruBundle.localizedString(forKey: "bookmarks.action.show_more", value: nil, table: nil) == "Показать полностью")
+        #expect(enBundle.localizedString(forKey: "bookmarks.action.show_less", value: nil, table: nil) == "Show less")
+        #expect(ruBundle.localizedString(forKey: "bookmarks.action.show_less", value: nil, table: nil) == "Свернуть")
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
@@ -3732,6 +3740,94 @@ struct KorgiAppTests {
         await newChatVM.waitForActiveStream()
         #expect(!controller.cachedChatList.allItems.contains(where: { $0.id == newChatId }))
         #expect(!newChatVM.isExistingChat)
+    }
+
+    @Test("AnsweredRequestRecord formats compact one-line answer summaries and ChatViewModel splits answered from active pending requests")
+    @MainActor
+    func answeredQuestionSummaryAndRequestPartitioning() async throws {
+        let multi = AnsweredRequestRecord.question(entries: [
+            (question: "Subject", answer: "Infrastructure / DevOps"),
+            (question: "Audience & depth", answer: "Engineering team — detailed"),
+            (question: "Constraints", answer: "  None — recommend freely  "),
+        ])
+        #expect(
+            multi.compactAnswerSummary
+                == "Infrastructure / DevOps · Engineering team — detailed · None — recommend freely"
+        )
+
+        let replied = AnsweredRequestRecord.repliedInChat("  Use PostgreSQL  ")
+        #expect(replied.compactAnswerSummary == "Use PostgreSQL")
+
+        let empty = AnsweredRequestRecord.question(entries: [(question: "Q", answer: "   ")])
+        #expect(empty.compactAnswerSummary == nil)
+
+        let now = Date()
+        let reqAnswered = PendingRunRequest(
+            id: "req-answered",
+            runId: "run-split",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-answered",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Subject?"])])],
+            createdAt: now.addingTimeInterval(-10)
+        )
+        let reqPending = PendingRunRequest(
+            id: "req-still-pending",
+            runId: "run-split",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-pending",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Constraints?"])])],
+            createdAt: now
+        )
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/runs/run-split/answers" {
+                let response = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 200,
+                    httpVersion: nil,
+                    headerFields: [
+                        "Content-Type": "text/event-stream",
+                        "x-active-run-id": "run-split",
+                    ]
+                )!
+                return (response, Data("data: [DONE]\n\n".utf8))
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let detail = ChatDetail(
+            id: "chat-split",
+            title: "Plan",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: [],
+            pendingRequests: [reqAnswered, reqPending]
+        )
+        let vm = ChatViewModel(controller: controller, initialDetail: detail)
+        defer { vm.resetForNewChat() }
+
+        #expect(vm.answeredDisplayRequests.isEmpty)
+        #expect(vm.activeDisplayPendingRequests.map(\.id) == ["req-answered", "req-still-pending"])
+
+        var draft = vm.questionDraft(for: reqAnswered)
+        draft.setCustomText("Infrastructure / DevOps", forQuestionAt: 0)
+        vm.updateQuestionDraft(draft, for: reqAnswered.id)
+        await vm.submitQuestionAnswer(for: reqAnswered)
+
+        #expect(vm.answeredDisplayRequests.map(\.id) == ["req-answered"])
+        #expect(vm.activeDisplayPendingRequests.map(\.id) == ["req-still-pending"])
+        #expect(vm.submissionState(for: "req-answered").answeredRecord?.compactAnswerSummary == "Infrastructure / DevOps")
     }
 
     // MARK: - Helpers

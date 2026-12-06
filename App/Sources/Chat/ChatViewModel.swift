@@ -287,6 +287,20 @@ final class ChatViewModel {
         }
     }
 
+    func isDisplayRequestAnswered(_ request: PendingRunRequest) -> Bool {
+        request.status == .answered || requestSubmissionStates[request.id]?.answeredRecord != nil
+    }
+
+    /// Answered requests kept visible in chronological position above the resumed streaming turn.
+    var answeredDisplayRequests: [PendingRunRequest] {
+        displayPendingRequests.filter { isDisplayRequestAnswered($0) }
+    }
+
+    /// Active pending requests displayed below the current streaming turn for immediate interaction.
+    var activeDisplayPendingRequests: [PendingRunRequest] {
+        displayPendingRequests.filter { !isDisplayRequestAnswered($0) }
+    }
+
     var lastAssistantMessageId: String? {
         storedMessages.last(where: { $0.role == .assistant })?.id
     }

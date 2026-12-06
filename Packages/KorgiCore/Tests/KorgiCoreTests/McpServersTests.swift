@@ -35,8 +35,9 @@ struct McpServersTests {
         #expect(ids.contains("linear"))
         #expect(ids.contains("custom"))
 
-        #expect(McpServerPreset.parallel.url == "https://mcp.parallel.ai/mcp")
-        #expect(McpServerPreset.parallel.authType == .headers)
+        #expect(McpServerPreset.parallel.url == "https://mcp.parallel.ai/mcp?login")
+        #expect(McpServerPreset.parallel.authType == .oauth)
+        #expect(McpServerPreset.parallel.headerTemplates.isEmpty)
         #expect(McpServerPreset.tavily.url == "https://mcp.tavily.com/mcp/")
         #expect(McpServerPreset.tavily.authType == .headers)
         #expect(McpServerPreset.exa.url == "https://mcp.exa.ai/mcp")

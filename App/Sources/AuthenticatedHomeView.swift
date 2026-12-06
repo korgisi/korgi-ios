@@ -415,6 +415,10 @@ struct AuthenticatedHomeView: View {
                 KeyboardDismiss.dismiss()
                 isNotificationsPresented = true
             },
+            onCreateBotTapped: {
+                KeyboardDismiss.dismiss()
+                botEditorMode = .create
+            },
             onEditBotTapped: { bot in
                 KeyboardDismiss.dismiss()
                 botEditorMode = .edit(bot)

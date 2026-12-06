@@ -342,14 +342,18 @@ struct McpServerDetailView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 if isAuthenticating {
-                                    ProgressView().controlSize(.small)
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .frame(width: 18, height: 18)
                                 } else {
                                     Image(systemName: "arrow.triangle.2.circlepath")
+                                        .frame(width: 18, height: 18)
                                 }
                                 Text(NSLocalizedString("settings.mcp.oauth.action.reauthenticate", comment: ""))
                                     .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
                             }
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: .infinity, minHeight: 22)
                             .padding(.vertical, 8)
                         }
                         .buttonStyle(.bordered)
@@ -361,7 +365,8 @@ struct McpServerDetailView: View {
                         } label: {
                             Text(NSLocalizedString("home.action.sign_out", comment: ""))
                                 .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, minHeight: 22)
                                 .padding(.vertical, 8)
                         }
                         .buttonStyle(.bordered)
@@ -377,13 +382,16 @@ struct McpServerDetailView: View {
                                 ProgressView()
                                     .controlSize(.small)
                                     .tint(.white)
+                                    .frame(width: 18, height: 18)
                             } else {
                                 Image(systemName: "person.badge.key")
+                                    .frame(width: 18, height: 18)
                             }
                             Text(NSLocalizedString("settings.mcp.oauth.action.sign_in", comment: ""))
                                 .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
                         }
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: 22)
                         .padding(.vertical, 9)
                     }
                     .buttonStyle(.borderedProminent)

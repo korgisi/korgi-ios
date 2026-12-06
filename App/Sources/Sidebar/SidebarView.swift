@@ -6,11 +6,11 @@ import UIKit
 ///
 /// Features:
 /// - Compact top nav items (Artifacts, Bookmarks, Notifications with unread badge).
-/// - Persistent Bots roster directly above conversations (with `+` create button, live presence,
+/// - Persistent Bots roster directly above conversations (with live presence,
 ///   and context actions for Edit, Memory, Reset conversation, Delete).
 /// - Server-grouped recency sections (`Pinned`, `Today`, `This Week`, `This Month`, `Older`) for
 ///   regular chats with smooth icon-only swipe actions, long-press context menu, and haptics.
-/// - Floating bottom dock: Settings circular button, crisp Search pill, and solid New Chat button.
+/// - Floating bottom dock: Settings circular button, crisp Search pill, and New Chat / New Bot menu.
 struct SidebarView: View {
     @Bindable var controller: AppSessionController
     let session: ActiveServerSession
@@ -99,7 +99,7 @@ struct SidebarView: View {
                 await controller.refreshUnreadNotifications()
             }
         }
-        .background(KorgiSunbeamBackground())
+        .background(KorgiTheme.background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             bottomDock
         }
@@ -213,7 +213,7 @@ struct SidebarView: View {
     // MARK: - Quick Nav Rows
 
     private var quickNavSection: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 2) {
             quickNavRow(
                 icon: "square.stack.3d.up",
                 title: NSLocalizedString("sidebar.nav.artifacts", comment: "")
@@ -265,31 +265,31 @@ struct SidebarView: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .font(.subheadline.weight(.medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(isSelected ? KorgiTheme.primary : KorgiTheme.textSecondary)
-                    .frame(width: 22)
+                    .frame(width: 24)
                     .accessibilityHidden(true)
 
                 Text(title)
-                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                    .font(.body.weight(isSelected ? .semibold : .medium))
                     .foregroundStyle(KorgiTheme.textPrimary)
 
                 Spacer()
 
                 if badgeCount > 0 {
                     Text("\(badgeCount)")
-                        .font(.caption2.bold())
+                        .font(.caption.bold())
                         .foregroundStyle(badgeStyle == .accent ? .white : KorgiTheme.textSecondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
                         .background(
                             badgeStyle == .accent ? KorgiTheme.primary : KorgiTheme.surfaceSubtle,
                             in: Capsule()
                         )
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(isSelected ? KorgiTheme.selectionTint : Color.clear)
@@ -299,7 +299,7 @@ struct SidebarView: View {
                     TaperedLeftAccentBar()
                         .fill(KorgiTheme.primary)
                         .frame(width: 3.5)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 8)
                         .padding(.leading, 2)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -315,36 +315,14 @@ struct SidebarView: View {
     @ViewBuilder
     private var botsRosterSection: some View {
         if searchQuery.isEmpty || !displayedBots.isEmpty {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(NSLocalizedString("sidebar.nav.bots", comment: ""))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.textMuted)
-                        .accessibilityAddTraits(.isHeader)
-
-                    Spacer()
-
-                    Button {
-                        KeyboardDismiss.dismiss()
-                        closeAnyOpenSwipe()
-                        triggerHaptic(.light)
-                        onCreateBot()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(KorgiTheme.textSecondary)
-                            .frame(width: 24, height: 24)
-                            .background(KorgiTheme.surfaceSubtle, in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(controller.isOffline)
-                    .accessibilityLabel(NSLocalizedString("chat.empty.create_bot", comment: ""))
-                    .accessibilityIdentifier("sidebar.bots.add_button")
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, 3)
+            LazyVStack(alignment: .leading, spacing: 3) {
+                Text(NSLocalizedString("sidebar.nav.bots", comment: ""))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(KorgiTheme.textMuted)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
+                    .padding(.bottom, 4)
 
                 if controller.cachedBots.isEmpty {
                     Button {
@@ -353,22 +331,22 @@ struct SidebarView: View {
                         triggerHaptic(.light)
                         onCreateBot()
                     } label: {
-                        HStack(spacing: 10) {
+                        HStack(spacing: 12) {
                             Image(systemName: "sparkles")
-                                .font(.caption.weight(.semibold))
+                                .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(KorgiTheme.primary)
-                                .frame(width: 30, height: 30)
+                                .frame(width: 34, height: 34)
                                 .background(KorgiTheme.primarySoft, in: Circle())
                                 .accessibilityHidden(true)
 
                             Text(NSLocalizedString("chat.empty.create_bot", comment: ""))
-                                .font(.subheadline.weight(.medium))
+                                .font(.body.weight(.medium))
                                 .foregroundStyle(KorgiTheme.textSecondary)
 
                             Spacer(minLength: 4)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
                         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -397,12 +375,12 @@ struct SidebarView: View {
             triggerHaptic(.light)
             onSelectBot(bot)
         } label: {
-            HStack(alignment: .center, spacing: 10) {
-                BotAvatarCircle(avatar: bot.avatar, size: 32)
+            HStack(alignment: .center, spacing: 12) {
+                BotAvatarCircle(avatar: bot.avatar, size: 36)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(bot.name)
-                        .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                        .font(.body.weight(isSelected ? .semibold : .medium))
                         .foregroundStyle(KorgiTheme.textPrimary)
                         .lineLimit(1)
 
@@ -412,7 +390,7 @@ struct SidebarView: View {
                               !description.isEmpty
                     {
                         Text(description)
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(KorgiTheme.textMuted)
                             .lineLimit(1)
                     }
@@ -439,12 +417,12 @@ struct SidebarView: View {
                 } else if bot.unreadNotificationCount > 0 {
                     Circle()
                         .fill(KorgiTheme.primary)
-                        .frame(width: 7, height: 7)
+                        .frame(width: 8, height: 8)
                         .accessibilityLabel(NSLocalizedString("notifications.unread_badge", comment: ""))
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(isUnresolvedOffline ? 0.55 : 1)
             .background(
@@ -460,7 +438,7 @@ struct SidebarView: View {
                     TaperedLeftAccentBar()
                         .fill(KorgiTheme.primary)
                         .frame(width: 3.5)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 8)
                         .padding(.leading, 2)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -528,14 +506,14 @@ struct SidebarView: View {
     private var emptyConversationsRow: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(NSLocalizedString("sidebar.conversations.title", comment: ""))
-                .font(.caption.weight(.semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(KorgiTheme.textMuted)
             Text(
                 searchQuery.isEmpty
                     ? NSLocalizedString("home.empty.title", comment: "")
                     : NSLocalizedString("sidebar.search.no_results", comment: "")
             )
-            .font(.subheadline)
+            .font(.callout)
             .foregroundStyle(KorgiTheme.textMuted)
             .padding(.top, 2)
         }
@@ -544,13 +522,13 @@ struct SidebarView: View {
     @ViewBuilder
     private func chatSection(titleKey: String, items: [ChatListItem]) -> some View {
         if !items.isEmpty {
-            LazyVStack(alignment: .leading, spacing: 2) {
+            LazyVStack(alignment: .leading, spacing: 3) {
                 Text(NSLocalizedString(titleKey, comment: ""))
-                    .font(.caption.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(KorgiTheme.textMuted)
                     .padding(.horizontal, 18)
-                    .padding(.top, 10)
-                    .padding(.bottom, 3)
+                    .padding(.top, 14)
+                    .padding(.bottom, 4)
 
                 ForEach(items) { chat in
                     SwipeableSidebarChatRow(
@@ -656,23 +634,23 @@ struct SidebarView: View {
         let isSelected = chat.id == selectedChatId
         let isConfirmingDelete = chatToDelete?.id == chat.id
 
-        return HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
+        return HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     if chat.isPinned {
                         Image(systemName: "pin.fill")
-                            .font(.caption2)
+                            .font(.caption)
                             .foregroundStyle(KorgiTheme.primary)
                     }
                     Text(chat.title)
-                        .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                        .font(.body.weight(isSelected ? .semibold : .medium))
                         .foregroundStyle(KorgiTheme.textPrimary)
                         .lineLimit(1)
                 }
 
                 HStack(spacing: 6) {
                     Text(formattedTimestamp(chat.updatedAt))
-                        .font(.caption2)
+                        .font(.caption)
                         .foregroundStyle(KorgiTheme.textMuted)
 
                     if let goalStatusRaw = controller.effectiveGoalStatus(for: chat), !goalStatusRaw.isEmpty {
@@ -702,12 +680,12 @@ struct SidebarView: View {
             } else if chat.unreadNotificationCount > 0 {
                 Circle()
                     .fill(KorgiTheme.primary)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 8, height: 8)
                     .accessibilityLabel(NSLocalizedString("notifications.unread_badge", comment: ""))
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -722,7 +700,7 @@ struct SidebarView: View {
                 TaperedLeftAccentBar()
                     .fill(KorgiTheme.primary)
                     .frame(width: 3.5)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 8)
                     .padding(.leading, 2)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -786,7 +764,7 @@ struct SidebarView: View {
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .font(.subheadline)
+                    .font(.callout)
                     .foregroundStyle(KorgiTheme.textMuted)
                     .accessibilityHidden(true)
                 TextField(
@@ -795,7 +773,7 @@ struct SidebarView: View {
                     prompt: Text(NSLocalizedString("sidebar.search.placeholder", comment: ""))
                         .foregroundStyle(KorgiTheme.textMuted)
                 )
-                .font(.subheadline)
+                .font(.body)
                 .foregroundStyle(KorgiTheme.textPrimary)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(true)
@@ -805,7 +783,7 @@ struct SidebarView: View {
                         searchQuery = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.subheadline)
+                            .font(.callout)
                             .foregroundStyle(KorgiTheme.textMuted)
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
@@ -821,11 +799,31 @@ struct SidebarView: View {
             .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
             .keepKeyboardOpenOnTap()
 
-            Button {
-                KeyboardDismiss.dismiss()
-                closeAnyOpenSwipe()
-                triggerHaptic(.light)
-                onStartNewChat()
+            Menu {
+                Button {
+                    KeyboardDismiss.dismiss()
+                    closeAnyOpenSwipe()
+                    triggerHaptic(.light)
+                    onStartNewChat()
+                } label: {
+                    Label(
+                        NSLocalizedString("chat.nav.new_chat", comment: ""),
+                        systemImage: "square.and.pencil"
+                    )
+                }
+
+                Button {
+                    KeyboardDismiss.dismiss()
+                    closeAnyOpenSwipe()
+                    triggerHaptic(.light)
+                    onCreateBot()
+                } label: {
+                    Label(
+                        NSLocalizedString("chat.nav.new_bot", comment: ""),
+                        systemImage: "sparkles"
+                    )
+                }
+                .disabled(controller.isOffline)
             } label: {
                 Image(systemName: "square.and.pencil")
                     .font(.body.weight(.semibold))
@@ -835,7 +833,8 @@ struct SidebarView: View {
                     .shadow(color: .black.opacity(0.14), radius: 10, y: 3)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(NSLocalizedString("chat.nav.new_chat", comment: ""))
+            .accessibilityLabel(NSLocalizedString("chat.nav.new_menu", comment: ""))
+            .accessibilityIdentifier("sidebar.new_menu_button")
         }
         .padding(.horizontal, 14)
         .padding(.top, 10)
