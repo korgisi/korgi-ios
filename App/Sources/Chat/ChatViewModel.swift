@@ -1253,6 +1253,7 @@ final class ChatViewModel {
         }
 
         let startGeneration = chatGeneration
+        let startSessionGeneration = controller.currentAuthSessionGeneration
         let sourceChatId = chatId
         isBranching = true
         defer {
@@ -1266,9 +1267,13 @@ final class ChatViewModel {
                 id: sourceChatId,
                 messageId: message.id
             )
-            guard chatGeneration == startGeneration else { return nil }
+            guard chatGeneration == startGeneration,
+                  controller.currentAuthSessionGeneration == startSessionGeneration
+            else {
+                return nil
+            }
             isOffline = false
-            controller.insertOptimisticChat(branched)
+            controller.insertConfirmedChat(branched, expectedSessionGeneration: startSessionGeneration)
             controller.scheduleBackgroundChatListReload()
             return branched
         } catch let error {
@@ -1452,10 +1457,11 @@ final class ChatViewModel {
 
         let wasNewChat = !isExistingChat
         let insertedOptimisticChat = wasNewChat && !isIncognito && resolvedBotId == nil
+        let startSessionGeneration = controller.currentAuthSessionGeneration
         isExistingChat = true
         if insertedOptimisticChat {
             let now = Date()
-            controller.insertOptimisticChat(
+            controller.insertPendingChat(
                 ChatSummary(
                     id: chatId,
                     botId: nil,
@@ -1465,7 +1471,8 @@ final class ChatViewModel {
                     pinnedAt: nil,
                     createdAt: now,
                     updatedAt: now
-                )
+                ),
+                expectedSessionGeneration: startSessionGeneration
             )
         }
 
@@ -1525,6 +1532,12 @@ final class ChatViewModel {
                     request: request
                 )
                 serverAcceptedNewChat = true
+                if insertedOptimisticChat {
+                    self.controller.confirmPendingChat(
+                        id: initiatingChatId,
+                        expectedSessionGeneration: startSessionGeneration
+                    )
+                }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
                 }
@@ -1557,7 +1570,10 @@ final class ChatViewModel {
                 await self.consumeStream(connection, wasNewChat: wasNewChat)
             } catch let error as KorgiAPIError {
                 if insertedOptimisticChat && !serverAcceptedNewChat {
-                    self.controller.removeOptimisticChat(id: initiatingChatId)
+                    self.controller.removePendingChat(
+                        id: initiatingChatId,
+                        expectedSessionGeneration: startSessionGeneration
+                    )
                 }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
@@ -1581,7 +1597,10 @@ final class ChatViewModel {
                 )
             } catch {
                 if insertedOptimisticChat && !serverAcceptedNewChat {
-                    self.controller.removeOptimisticChat(id: initiatingChatId)
+                    self.controller.removePendingChat(
+                        id: initiatingChatId,
+                        expectedSessionGeneration: startSessionGeneration
+                    )
                 }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return

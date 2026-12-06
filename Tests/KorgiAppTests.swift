@@ -3475,7 +3475,7 @@ struct KorgiAppTests {
         #expect(!uncachedExistingVM.hasResolvedInitialMessages)
     }
 
-    @Test("Transactional optimistic updates: pending deleteBot preserves active draft, stale refresh cannot resurrect deleted chat, disk never stores speculative rename, and failed first send removes optimistic row")
+    @Test("Transactional optimistic updates: confirmed base + overlay isolates pending deletes, overlapping renames, first-send rows, and stale refreshes")
     @MainActor
     func transactionalOptimisticMutationInvariants() async throws {
         let now = Date()
@@ -3485,11 +3485,20 @@ struct KorgiAppTests {
         let releaseSessionRefresh = DispatchSemaphore(value: 0)
         let renameEntered = AsyncTestSignal()
         let releaseRename = DispatchSemaphore(value: 0)
+        let secondRenameEntered = AsyncTestSignal()
+        let releaseSecondRename = DispatchSemaphore(value: 0)
+        let deleteChatEntered = AsyncTestSignal()
+        let releaseDeleteChat = DispatchSemaphore(value: 0)
+        let firstSendEntered = AsyncTestSignal()
+        let releaseFirstSend = DispatchSemaphore(value: 0)
         let chatsRequestCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let renameRequestCount = OSAllocatedUnfairLock<Int>(initialState: 0)
         let blockFirstChatsFetch = OSAllocatedUnfairLock<Bool>(initialState: true)
+        let failDeleteChat = OSAllocatedUnfairLock<Bool>(initialState: false)
         let chatDeletedOnServer = OSAllocatedUnfairLock<Bool>(initialState: false)
 
-        let bot = BotSummary(id: "bot-tx", chatId: "chat-bot-tx", name: "TxBot", createdAt: now, updatedAt: now)
+        let botA = BotSummary(id: "bot-a", chatId: "chat-bot-a", name: "BotA", createdAt: now, updatedAt: now)
+        let botB = BotSummary(id: "bot-b", chatId: "chat-bot-b", name: "BotB", createdAt: now, updatedAt: now)
         let regularChat = ChatListItem(
             id: "chat-tx-1",
             title: "Server Title",
@@ -3505,12 +3514,22 @@ struct KorgiAppTests {
             let method = request.httpMethod ?? ""
             let path = request.url?.path ?? ""
 
-            if method == "DELETE", path == "/api/v1/bots/bot-tx" {
+            if method == "DELETE", path == "/api/v1/bots/bot-b" {
                 botDeleteEntered.signal()
-                _ = releaseBotDelete.wait(timeout: .now() + 2.0)
+                if releaseBotDelete.wait(timeout: .now() + 2.0) == .timedOut {
+                    Issue.record("Timed out waiting to release DELETE /api/v1/bots/bot-b")
+                    throw URLError(.timedOut)
+                }
                 return (
                     HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
                     Data(#"{"error":{"code":"conflict","message":"active run"}}"#.utf8)
+                )
+            }
+
+            if method == "POST", path == "/api/v1/bots/bot-a/reset" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(botA)
                 )
             }
 
@@ -3521,7 +3540,10 @@ struct KorgiAppTests {
                 }
                 if count == 1 && blockFirstChatsFetch.withLock({ $0 }) {
                     sessionRefreshEntered.signal()
-                    _ = releaseSessionRefresh.wait(timeout: .now() + 2.0)
+                    if releaseSessionRefresh.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release stale GET /api/v1/chats")
+                        throw URLError(.timedOut)
+                    }
                     // Stale pre-deletion snapshot still includes regularChat
                     let list = ChatList(today: [regularChat])
                     return (
@@ -3538,6 +3560,17 @@ struct KorgiAppTests {
             }
 
             if method == "DELETE", path == "/api/v1/chats/chat-tx-1" {
+                if failDeleteChat.withLock({ $0 }) {
+                    deleteChatEntered.signal()
+                    if releaseDeleteChat.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release DELETE /api/v1/chats/chat-tx-1")
+                        throw URLError(.timedOut)
+                    }
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        Data(#"{"error":{"code":"conflict","message":"active run"}}"#.utf8)
+                    )
+                }
                 chatDeletedOnServer.withLock { $0 = true }
                 return (
                     HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
@@ -3546,8 +3579,23 @@ struct KorgiAppTests {
             }
 
             if method == "PATCH", path == "/api/v1/chats/chat-tx-1" {
-                renameEntered.signal()
-                _ = releaseRename.wait(timeout: .now() + 2.0)
+                let count = renameRequestCount.withLock { c -> Int in
+                    c += 1
+                    return c
+                }
+                if count == 1 {
+                    renameEntered.signal()
+                    if releaseRename.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release first PATCH /api/v1/chats/chat-tx-1")
+                        throw URLError(.timedOut)
+                    }
+                } else {
+                    secondRenameEntered.signal()
+                    if releaseSecondRename.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release second PATCH /api/v1/chats/chat-tx-1")
+                        throw URLError(.timedOut)
+                    }
+                }
                 return (
                     HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
                     Data(#"{"error":{"code":"internal_error","message":"failed"}}"#.utf8)
@@ -3555,6 +3603,11 @@ struct KorgiAppTests {
             }
 
             if method == "POST", path.hasPrefix("/api/v1/chats/"), path.hasSuffix("/messages") {
+                firstSendEntered.signal()
+                if releaseFirstSend.wait(timeout: .now() + 2.0) == .timedOut {
+                    Issue.record("Timed out waiting to release POST /messages")
+                    throw URLError(.timedOut)
+                }
                 return (
                     HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
                     Data(#"{"error":{"code":"internal_error","message":"failed before create"}}"#.utf8)
@@ -3584,50 +3637,74 @@ struct KorgiAppTests {
             releaseBotDelete.signal()
             releaseSessionRefresh.signal()
             releaseRename.signal()
+            releaseSecondRename.signal()
+            releaseDeleteChat.signal()
+            releaseFirstSend.signal()
             cleanup()
         }
         let serverURL = try #require(controller.activeSession?.serverURL)
 
-        // 1. Optimistic deleteBot hides row in memory without marking confirmedDeletedBotIds or wiping active draft.
-        controller.cachedBots = [bot]
-        let botVM = ChatViewModel(controller: controller, chatId: "chat-bot-tx", initialTitle: bot.name, botId: bot.id, bot: bot)
+        // 1. Optimistic deleteBot hides botB without marking confirmed, preserves active draft,
+        //    and sibling resetBotConversation(botA) persists confirmed inventory still retaining botB.
+        controller.cachedBots = [botA, botB]
+        let botVM = ChatViewModel(controller: controller, chatId: "chat-bot-b", initialTitle: botB.name, botId: botB.id, bot: botB)
         botVM.composerText = "Important unsent draft"
 
-        let botDeleteTask = Task { try await controller.deleteBot(id: bot.id) }
+        let botDeleteTask = Task { try await controller.deleteBot(id: botB.id) }
         try await botDeleteEntered.wait(timeout: .seconds(2))
-        #expect(controller.cachedBots.isEmpty)
-        #expect(!controller.confirmedDeletedBotIds.contains(bot.id))
+        #expect(controller.cachedBots.map(\.id) == [botA.id])
+        #expect(!controller.confirmedDeletedBotIds.contains(botB.id))
         botVM.syncActiveBot(from: controller.cachedBots)
-        #expect(botVM.activeBotId == bot.id)
+        #expect(botVM.activeBotId == botB.id)
         #expect(botVM.composerText == "Important unsent draft")
+
+        _ = try await controller.resetBotConversation(id: botA.id)
+        let persistedBotsDuringPendingDelete = try await controller.offlineCache.loadBots(for: serverURL)
+        #expect(Set(persistedBotsDuringPendingDelete.map(\.id)) == Set([botA.id, botB.id]))
 
         releaseBotDelete.signal()
         do {
             try await botDeleteTask.value
             Issue.record("Expected deleteBot to fail with 409")
         } catch {}
-        #expect(controller.cachedBots.map(\.id) == [bot.id])
-        #expect(!controller.confirmedDeletedBotIds.contains(bot.id))
+        #expect(controller.cachedBots.map(\.id) == [botA.id, botB.id])
+        #expect(!controller.confirmedDeletedBotIds.contains(botB.id))
         #expect(botVM.composerText == "Important unsent draft")
 
-        // 2. Concurrent reloadFilteredChats during a pending rename persists server title to disk, not speculative title.
+        // 2. Overlapping failed renames ("Server Title" -> "First" -> "Second") plus overlapping
+        //    failed delete restore the confirmed "Server Title" (never a rejected speculative title),
+        //    and concurrent reloadFilteredChats never writes speculative titles to disk.
         blockFirstChatsFetch.withLock { $0 = false }
         controller.cachedChatList = ChatList(today: [regularChat])
-        let renameTask = Task { try await controller.renameChat(id: "chat-tx-1", title: "Speculative Title") }
+        let renameTask1 = Task { try await controller.renameChat(id: "chat-tx-1", title: "First") }
         try await renameEntered.wait(timeout: .seconds(2))
-        #expect(controller.cachedChatList.today.first?.title == "Speculative Title")
+        #expect(controller.cachedChatList.today.first?.title == "First")
+
+        let renameTask2 = Task { try await controller.renameChat(id: "chat-tx-1", title: "Second") }
+        try await secondRenameEntered.wait(timeout: .seconds(2))
+        #expect(controller.cachedChatList.today.first?.title == "Second")
+
         await controller.reloadFilteredChats()
-        #expect(controller.cachedChatList.today.first?.title == "Speculative Title")
+        #expect(controller.cachedChatList.today.first?.title == "Second")
         let cachedOnDisk = try await controller.offlineCache.loadChatList(for: serverURL)
         #expect(cachedOnDisk.today.first?.title == "Server Title")
+
+        failDeleteChat.withLock { $0 = true }
+        let overlappingDeleteTask = Task { try await controller.deleteChat(id: "chat-tx-1") }
+        try await deleteChatEntered.wait(timeout: .seconds(2))
+        #expect(controller.cachedChatList.allItems.isEmpty)
+
         releaseRename.signal()
-        do {
-            try await renameTask.value
-            Issue.record("Expected rename to fail with 500")
-        } catch {}
+        releaseSecondRename.signal()
+        do { try await renameTask1.value; Issue.record("Expected rename 1 to fail") } catch {}
+        do { try await renameTask2.value; Issue.record("Expected rename 2 to fail") } catch {}
+
+        releaseDeleteChat.signal()
+        do { try await overlappingDeleteTask.value; Issue.record("Expected delete to fail with 409") } catch {}
         #expect(controller.cachedChatList.today.first?.title == "Server Title")
 
         // 3. Stale refreshAuthenticatedSession started before deleteChat cannot resurrect the deleted chat.
+        failDeleteChat.withLock { $0 = false }
         chatsRequestCount.withLock { $0 = 0 }
         blockFirstChatsFetch.withLock { $0 = true }
         let staleRefreshTask = Task { await controller.refreshAuthenticatedSession(for: serverURL) }
@@ -3637,10 +3714,21 @@ struct KorgiAppTests {
         await staleRefreshTask.value
         #expect(!controller.cachedChatList.allItems.contains(where: { $0.id == "chat-tx-1" }))
 
-        // 4. Failed first sendPrompt removes the optimistic sidebar row when POST /messages fails before creating chat.
+        // 4. First-send inserts a pending row that survives reloadFilteredChats in memory without
+        //    being persisted to disk, then rolls back cleanly when POST /messages fails with 500.
+        blockFirstChatsFetch.withLock { $0 = false }
         let newChatVM = ChatViewModel(controller: controller)
         let newChatId = newChatVM.chatId
         await newChatVM.sendPrompt("Hello before failure")
+        try await firstSendEntered.wait(timeout: .seconds(2))
+        #expect(controller.cachedChatList.allItems.contains(where: { $0.id == newChatId }))
+
+        await controller.reloadFilteredChats()
+        #expect(controller.cachedChatList.allItems.contains(where: { $0.id == newChatId }))
+        let persistedDuringPendingSend = try await controller.offlineCache.loadChatList(for: serverURL)
+        #expect(!persistedDuringPendingSend.allItems.contains(where: { $0.id == newChatId }))
+
+        releaseFirstSend.signal()
         await newChatVM.waitForActiveStream()
         #expect(!controller.cachedChatList.allItems.contains(where: { $0.id == newChatId }))
         #expect(!newChatVM.isExistingChat)
