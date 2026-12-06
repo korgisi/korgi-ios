@@ -98,6 +98,14 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "settings.mcp.action.test", value: nil, table: nil) == "Проверить подключение")
         #expect(enBundle.localizedString(forKey: "settings.mcp.oauth.action.sign_in", value: nil, table: nil) == "Sign In")
         #expect(ruBundle.localizedString(forKey: "settings.mcp.oauth.action.sign_in", value: nil, table: nil) == "Войти")
+        #expect(enBundle.localizedString(forKey: "settings.mcp.tools.a11y.expanded", value: nil, table: nil) == "Expanded")
+        #expect(ruBundle.localizedString(forKey: "settings.mcp.tools.a11y.expanded", value: nil, table: nil) == "Развёрнуто")
+        #expect(enBundle.localizedString(forKey: "settings.mcp.tools.a11y.collapsed", value: nil, table: nil) == "Collapsed")
+        #expect(ruBundle.localizedString(forKey: "settings.mcp.tools.a11y.collapsed", value: nil, table: nil) == "Свёрнуто")
+        #expect(enBundle.localizedString(forKey: "settings.mcp.tools.a11y.expand_hint", value: nil, table: nil) == "Tap to show discovered tools")
+        #expect(ruBundle.localizedString(forKey: "settings.mcp.tools.a11y.expand_hint", value: nil, table: nil) == "Нажмите, чтобы показать обнаруженные инструменты")
+        #expect(enBundle.localizedString(forKey: "settings.mcp.tools.a11y.collapse_hint", value: nil, table: nil) == "Tap to hide discovered tools")
+        #expect(ruBundle.localizedString(forKey: "settings.mcp.tools.a11y.collapse_hint", value: nil, table: nil) == "Нажмите, чтобы скрыть обнаруженные инструменты")
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
@@ -3147,6 +3155,122 @@ struct KorgiAppTests {
 
         // Deleted server must stay deleted
         #expect(viewModel.servers.isEmpty)
+    }
+
+    @Test("McpServerDetailView tools summary reflects loading, counts, and status empty states")
+    @MainActor
+    func mcpDetailToolsSummarySubtitle() {
+        defer { KorgiLocalization.resetToSystem() }
+        KorgiLocalization.setLanguage(.english)
+
+        let now = Date()
+        let connectedServer = McpServerResponse(
+            id: "srv-1",
+            name: "Linear",
+            slug: "linear",
+            url: "https://mcp.linear.app/mcp",
+            enabled: true,
+            authType: .oauth,
+            authState: .authenticated,
+            status: .connected,
+            toolCount: 12,
+            enabledToolCount: 10,
+            createdAt: now,
+            updatedAt: now
+        )
+        let loadedTools = [
+            McpToolInfo(name: "list_issues", namespacedName: "mcp__linear__list_issues", description: nil, enabled: true),
+            McpToolInfo(name: "create_issue", namespacedName: "mcp__linear__create_issue", description: nil, enabled: false),
+            McpToolInfo(name: "get_issue", namespacedName: "mcp__linear__get_issue", description: nil, enabled: true)
+        ]
+
+        // Loading before tools arrive shows loading text
+        #expect(
+            McpServerDetailView.toolsSummarySubtitle(
+                for: connectedServer,
+                tools: [],
+                isLoadingTools: true,
+                hasLoadedTools: false
+            ) == "Loading tools…"
+        )
+
+        // Loaded tools use live enabled/total counts even while refreshing
+        #expect(
+            McpServerDetailView.toolsSummarySubtitle(
+                for: connectedServer,
+                tools: loadedTools,
+                isLoadingTools: true,
+                hasLoadedTools: true
+            ) == "2 of 3 tools enabled"
+        )
+
+        // Before tools are fetched, server metadata counts are shown for active connected servers
+        #expect(
+            McpServerDetailView.toolsSummarySubtitle(
+                for: connectedServer,
+                tools: [],
+                isLoadingTools: false,
+                hasLoadedTools: false
+            ) == "10 of 12 tools enabled"
+        )
+
+        // Once loaded with zero tools, falls back to empty state instead of stale server metadata count
+        #expect(
+            McpServerDetailView.toolsSummarySubtitle(
+                for: connectedServer,
+                tools: [],
+                isLoadingTools: false,
+                hasLoadedTools: true
+            ) == "No tools discovered yet"
+        )
+
+        // Disabled server shows disabled empty title even if server response reports historical toolCount
+        let disabledServer = McpServerResponse(
+            id: "srv-2",
+            name: "Disabled",
+            slug: "disabled",
+            url: "https://example.com/mcp",
+            enabled: false,
+            authType: .none,
+            authState: .none,
+            status: .disabled,
+            toolCount: 8,
+            enabledToolCount: 8,
+            createdAt: now,
+            updatedAt: now
+        )
+        #expect(
+            McpServerDetailView.toolsSummarySubtitle(
+                for: disabledServer,
+                tools: [],
+                isLoadingTools: false,
+                hasLoadedTools: false
+            ) == "Server is disabled"
+        )
+
+        // Needs-auth server shows auth empty title
+        let needsAuthServer = McpServerResponse(
+            id: "srv-3",
+            name: "OAuth",
+            slug: "oauth",
+            url: "https://example.com/mcp",
+            enabled: true,
+            authType: .oauth,
+            authState: .needsAuth,
+            status: .needsAuth,
+            toolCount: 5,
+            enabledToolCount: 5,
+            createdAt: now,
+            updatedAt: now
+        )
+        #expect(
+            McpServerDetailView.toolsSummarySubtitle(
+                for: needsAuthServer,
+                tools: [],
+                isLoadingTools: false,
+                hasLoadedTools: false
+            ) == "Sign in to discover tools"
+        )
     }
 
     // MARK: - App Test Helpers
