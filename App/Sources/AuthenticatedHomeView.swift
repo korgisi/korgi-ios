@@ -9,6 +9,7 @@ import SwiftUI
 /// `InAppNotificationBannerView`, and bottom `SettingsSheetView` drawer.
 private enum HomeDestination: Equatable {
     case chat
+    case bots
     case bookmarks
 }
 
@@ -28,6 +29,8 @@ struct AuthenticatedHomeView: View {
     @State private var isModelPickerPresented: Bool = false
     @State private var isNotificationsPresented: Bool = false
     @State private var isSettingsPresented: Bool = false
+    @State private var botEditorMode: BotEditorSheet.Mode?
+    @State private var botMemorySheetBot: BotSummary?
     @State private var settingsInitialDestination: SettingsDestination?
     @State private var comingSoonAlert: (title: String, message: String)?
 
@@ -39,6 +42,10 @@ struct AuthenticatedHomeView: View {
     }
 
     var body: some View {
+        applyLifecycleModifiers(to: applySheetModifiers(to: rootShellView))
+    }
+
+    private var rootShellView: some View {
         ZStack(alignment: .top) {
             Group {
                 if horizontalSizeClass == .regular {
@@ -71,10 +78,14 @@ struct AuthenticatedHomeView: View {
             }
 
             if isModelPickerPresented {
+                let hasBotIdentity = (activeChatViewModel.activeBotId ?? activeChatViewModel.activeBot?.id) != nil
+                let pickerDefaultModelId = hasBotIdentity
+                    ? (activeChatViewModel.activeBot?.defaultModelId ?? controller.models?.defaultModel)
+                    : controller.effectiveDefaultModelId
                 ModelPickerOverlay(
                     models: controller.models,
                     selectedModelId: activeChatViewModel.selectedModelId,
-                    defaultModelId: activeChatViewModel.activeBot?.defaultModelId ?? controller.effectiveDefaultModelId,
+                    defaultModelId: pickerDefaultModelId,
                     isBotDefault: activeChatViewModel.activeBot?.defaultModelId != nil,
                     onSelect: { modelId in
                         withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
@@ -93,65 +104,115 @@ struct AuthenticatedHomeView: View {
         }
         .animation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12), value: isModelPickerPresented)
         .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.12), value: controller.inAppNotificationBanner?.id)
-        .sheet(isPresented: $isNotificationsPresented) {
-            NotificationsSheetView(controller: controller) { notification in
-                openNotification(notification)
-            }
-        }
-        .sheet(isPresented: $isSettingsPresented, onDismiss: {
-            settingsInitialDestination = nil
-        }) {
-            SettingsSheetView(
-                controller: controller,
-                session: session,
-                initialDestination: settingsInitialDestination,
-                onOpenNotifications: {
-                    isNotificationsPresented = true
+    }
+
+    @ViewBuilder
+    private func applySheetModifiers<Content: View>(to content: Content) -> some View {
+        content
+            .sheet(isPresented: $isNotificationsPresented) {
+                NotificationsSheetView(controller: controller) { notification in
+                    openNotification(notification)
                 }
-            )
-        }
-        .task(id: session.serverURL) {
-            bookmarksViewModel.reset()
-            syncActiveChatId()
-            await controller.bootstrapAuthenticatedSession(for: session.serverURL, scenePhase: scenePhase)
-            consumePendingPushIfPresent()
-        }
-        .onChange(of: controller.pendingPushRoute) { _, _ in
-            consumePendingPushIfPresent()
-        }
-        .onChange(of: controller.cachedBots) { _, bots in
-            activeChatViewModel.syncActiveBot(from: bots)
-        }
-        .onChange(of: controller.lastBookmarkChangedSignal) { _, signal in
-            guard let signal else { return }
-            Task { await bookmarksViewModel.applyBookmarkChange(signal) }
-        }
-        .onChange(of: activeDestination) { _, _ in
-            syncActiveChatId()
-        }
-        .onChange(of: activeChatViewModel.chatId) { _, _ in
-            syncActiveChatId()
-        }
-        .onChange(of: activeChatViewModel.isExistingChat) { _, _ in
-            syncActiveChatId()
-        }
-        .onDisappear {
-            controller.activeChatId = nil
-            controller.stopRealtimeEvents()
-        }
-        .alert(
-            comingSoonAlert?.title ?? "",
-            isPresented: Binding(
-                get: { comingSoonAlert != nil },
-                set: { if !$0 { comingSoonAlert = nil } }
-            )
-        ) {
-            Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {
-                comingSoonAlert = nil
             }
-        } message: {
-            Text(comingSoonAlert?.message ?? "")
-        }
+            .sheet(isPresented: $isSettingsPresented, onDismiss: {
+                settingsInitialDestination = nil
+            }) {
+                SettingsSheetView(
+                    controller: controller,
+                    session: session,
+                    initialDestination: settingsInitialDestination,
+                    onOpenNotifications: {
+                        isNotificationsPresented = true
+                    },
+                    onStartNewChat: { bot in
+                        isSettingsPresented = false
+                        startNewChat(bot: bot)
+                    },
+                    onSelectChat: { chat in
+                        isSettingsPresented = false
+                        selectChat(chat)
+                    }
+                )
+            }
+            .sheet(item: $botEditorMode) { mode in
+                BotEditorSheet(
+                    controller: controller,
+                    mode: mode,
+                    onSaved: { saved in
+                        if mode.existingBot == nil {
+                            startNewChat(bot: saved)
+                        }
+                    }
+                )
+            }
+            .sheet(item: $botMemorySheetBot) { bot in
+                NavigationStack {
+                    MemoriesSettingsView(controller: controller, scope: .bot(bot))
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button {
+                                    botMemorySheetBot = nil
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(KorgiTheme.textPrimary)
+                                }
+                                .accessibilityLabel(NSLocalizedString("common.close", comment: ""))
+                            }
+                        }
+                }
+                .presentationCornerRadius(32)
+            }
+    }
+
+    @ViewBuilder
+    private func applyLifecycleModifiers<Content: View>(to content: Content) -> some View {
+        content
+            .task(id: session.serverURL) {
+                bookmarksViewModel.reset()
+                syncActiveChatId()
+                await controller.bootstrapAuthenticatedSession(for: session.serverURL, scenePhase: scenePhase)
+                consumePendingPushIfPresent()
+            }
+            .onChange(of: controller.pendingPushRoute) { _, _ in
+                consumePendingPushIfPresent()
+            }
+            .onChange(of: controller.cachedBots) { _, bots in
+                activeChatViewModel.syncActiveBot(from: bots)
+            }
+            .onChange(of: controller.lastBotUpdatedSignal) { _, _ in
+                activeChatViewModel.syncActiveBot(from: controller.cachedBots)
+            }
+            .onChange(of: controller.lastBookmarkChangedSignal) { _, signal in
+                guard let signal else { return }
+                Task { await bookmarksViewModel.applyBookmarkChange(signal) }
+            }
+            .onChange(of: activeDestination) { _, _ in
+                syncActiveChatId()
+            }
+            .onChange(of: activeChatViewModel.chatId) { _, _ in
+                syncActiveChatId()
+            }
+            .onChange(of: activeChatViewModel.isExistingChat) { _, _ in
+                syncActiveChatId()
+            }
+            .onDisappear {
+                controller.activeChatId = nil
+                controller.stopRealtimeEvents()
+            }
+            .alert(
+                comingSoonAlert?.title ?? "",
+                isPresented: Binding(
+                    get: { comingSoonAlert != nil },
+                    set: { if !$0 { comingSoonAlert = nil } }
+                )
+            ) {
+                Button(NSLocalizedString("common.ok", comment: ""), role: .cancel) {
+                    comingSoonAlert = nil
+                }
+            } message: {
+                Text(comingSoonAlert?.message ?? "")
+            }
     }
 
     // MARK: - iPhone Sliding Drawer Shell
@@ -230,6 +291,7 @@ struct AuthenticatedHomeView: View {
             controller: controller,
             session: session,
             selectedChatId: activeDestination == .chat && activeChatViewModel.isExistingChat ? activeChatViewModel.chatId : nil,
+            isBotsSelected: activeDestination == .bots,
             isBookmarksSelected: activeDestination == .bookmarks,
             isDrawerOpen: horizontalSizeClass == .regular || isDrawerOpen,
             onRowSwipeActiveChange: { active in
@@ -242,15 +304,25 @@ struct AuthenticatedHomeView: View {
                 selectChat(chat)
             },
             onStartNewChat: { bot in
-                bookmarksViewModel.cancelPendingNavigation()
-                activeChatViewModel.resetForNewChat(bot: bot)
-                activeDestination = .chat
-                syncActiveChatId()
-                setDrawer(open: false)
+                startNewChat(bot: bot)
             },
             onDeletedActiveChat: { _ in
                 activeChatViewModel.resetForNewChat()
                 syncActiveChatId()
+            },
+            onOpenBots: {
+                activeChatViewModel.disconnectStream()
+                activeDestination = .bots
+                syncActiveChatId()
+                setDrawer(open: false)
+            },
+            onEditBot: { bot in
+                setDrawer(open: false)
+                botEditorMode = .edit(bot)
+            },
+            onManageBotMemory: { bot in
+                setDrawer(open: false)
+                botMemorySheetBot = bot
             },
             onOpenBookmarks: {
                 activeChatViewModel.disconnectStream()
@@ -278,9 +350,27 @@ struct AuthenticatedHomeView: View {
         switch activeDestination {
         case .chat:
             chatView(showDrawerButton: showDrawerButton)
+        case .bots:
+            botsView(showDrawerButton: showDrawerButton)
         case .bookmarks:
             bookmarksView(showDrawerButton: showDrawerButton)
         }
+    }
+
+    private func botsView(showDrawerButton: Bool) -> some View {
+        BotsDirectoryView(
+            controller: controller,
+            showDrawerButton: showDrawerButton,
+            isEmbeddedInSettings: false,
+            onOpenDrawer: { setDrawer(open: true) },
+            onOpenNotifications: { isNotificationsPresented = true },
+            onStartNewChat: { bot in
+                startNewChat(bot: bot)
+            },
+            onSelectChat: { chat in
+                selectChat(chat)
+            }
+        )
     }
 
     private func bookmarksView(showDrawerButton: Bool) -> some View {
@@ -305,10 +395,7 @@ struct AuthenticatedHomeView: View {
             onOpenDrawer: { setDrawer(open: true) },
             onOpenNotifications: { isNotificationsPresented = true },
             onCreateBotTapped: {
-                comingSoonAlert = (
-                    NSLocalizedString("chat.bots.coming_soon_title", comment: ""),
-                    NSLocalizedString("chat.bots.coming_soon_message", comment: "")
-                )
+                botEditorMode = .create
             },
             onTapModelPicker: {
                 withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
@@ -327,6 +414,14 @@ struct AuthenticatedHomeView: View {
 
     // MARK: - Navigation & Deep-Link Routing
 
+    private func startNewChat(bot: BotSummary?) {
+        bookmarksViewModel.cancelPendingNavigation()
+        activeChatViewModel.resetForNewChat(bot: bot)
+        activeDestination = .chat
+        syncActiveChatId()
+        setDrawer(open: false)
+    }
+
     private func selectChat(_ chat: ChatListItem, scrollTarget: ChatScrollTarget? = nil) {
         bookmarksViewModel.cancelPendingNavigation()
         activeChatViewModel.disconnectStream()
@@ -339,6 +434,7 @@ struct AuthenticatedHomeView: View {
             initialTitle: chat.title,
             initialModelId: chat.modelId,
             isIncognito: chat.isIncognito,
+            botId: chat.botId,
             bot: bot,
             initialGoalDetail: controller.liveGoalStatusByChatId[chat.id]?.goal,
             initialGoalStatus: controller.effectiveGoalStatus(for: chat),
@@ -450,6 +546,7 @@ struct AuthenticatedHomeView: View {
             initialTitle: summary.title,
             initialModelId: summary.modelId,
             isIncognito: summary.isIncognito,
+            botId: summary.botId,
             bot: bot
         )
         nextViewModel.showToast(

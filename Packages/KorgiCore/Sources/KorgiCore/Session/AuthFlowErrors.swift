@@ -46,6 +46,7 @@ public struct SessionBootstrapSnapshot: Equatable, Sendable {
     public let me: Me?
     public let chats: ChatList?
     public let bots: [BotSummary]?
+    public let botsConfirmed: Bool
     public let models: ModelList?
     public let isOffline: Bool
 
@@ -54,6 +55,7 @@ public struct SessionBootstrapSnapshot: Equatable, Sendable {
         me: Me? = nil,
         chats: ChatList? = nil,
         bots: [BotSummary]? = nil,
+        botsConfirmed: Bool = false,
         models: ModelList? = nil,
         isOffline: Bool = false
     ) {
@@ -61,6 +63,7 @@ public struct SessionBootstrapSnapshot: Equatable, Sendable {
         self.me = me
         self.chats = chats
         self.bots = bots
+        self.botsConfirmed = botsConfirmed
         self.models = models
         self.isOffline = isOffline
     }

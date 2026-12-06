@@ -118,12 +118,14 @@ public final class SessionManager: Sendable {
 
     public func refreshSession(
         for serverURL: ServerURL,
-        fallbackMe: Me? = nil
+        fallbackMe: Me? = nil,
+        shouldCommitBots: (@Sendable () -> Bool)? = nil,
+        shouldCommitChats: (@Sendable () -> Bool)? = nil
     ) async -> SessionBootstrapSnapshot {
         async let serverInfoResult = capture { try await self.apiClient.getServer(at: serverURL) }
         async let meResult = capture { try await self.apiClient.getMe() }
         async let chatsResult = capture { try await self.apiClient.listChats() }
-        async let botsResult = capture { try await self.apiClient.listBots() }
+        async let botsResult = capture { try await self.apiClient.fetchBots() }
         async let modelsResult = capture { try await self.apiClient.listModels() }
 
         let (serverInfoRes, meRes, chatsRes, botsRes, modelsRes) = await (
@@ -139,6 +141,7 @@ public final class SessionManager: Sendable {
         var resolvedMe = fallbackMe
         var resolvedChats: ChatList?
         var resolvedBots: [BotSummary]?
+        var botsConfirmed = false
         var resolvedModels: ModelList?
 
         switch serverInfoRes {
@@ -163,18 +166,31 @@ public final class SessionManager: Sendable {
 
         switch chatsRes {
         case .success(let chats):
-            resolvedChats = chats
-            try? await offlineCache.saveChatList(chats, for: serverURL)
+            if shouldCommitChats?() ?? true {
+                resolvedChats = chats
+                try? await offlineCache.saveChatList(chats, for: serverURL)
+            }
         case .failure(let error):
             if error.isOfflineError { isOffline = true }
         }
 
         switch botsRes {
         case .success(let bots):
-            resolvedBots = bots
-            try? await offlineCache.saveBots(bots, for: serverURL)
+            botsConfirmed = true
+            if shouldCommitBots?() ?? true {
+                resolvedBots = bots
+                try? await offlineCache.saveBots(bots, for: serverURL)
+            }
         case .failure(let error):
-            if error.isOfflineError { isOffline = true }
+            if error.errorCode == .notFound {
+                // Compatibility fallback for older servers without `/api/v1/bots`.
+                if shouldCommitBots?() ?? true {
+                    resolvedBots = []
+                    try? await offlineCache.saveBots([], for: serverURL)
+                }
+            } else if error.isOfflineError {
+                isOffline = true
+            }
         }
 
         switch modelsRes {
@@ -189,6 +205,7 @@ public final class SessionManager: Sendable {
             me: resolvedMe,
             chats: resolvedChats,
             bots: resolvedBots,
+            botsConfirmed: botsConfirmed,
             models: resolvedModels,
             isOffline: isOffline
         )
@@ -203,8 +220,11 @@ public final class SessionManager: Sendable {
     /// 4. Wipes local SwiftData/offline cache and `URLCache`.
     /// 5. Either keeps the server URL and returns to Login (`clearServerURL == false`),
     ///    or clears the saved server URL and returns to Step 1 onboarding (`clearServerURL == true`).
-    public func signOut(clearServerURL: Bool = false) async {
+    /// Returns `true` when the offline cache clear completed without throwing.
+    @discardableResult
+    public func signOut(clearServerURL: Bool = false) async -> Bool {
         let activeSession = sessionStore.load()
+        let cacheCleared: Bool
 
         if let activeSession {
             let serverURL = activeSession.serverURL
@@ -218,7 +238,12 @@ public final class SessionManager: Sendable {
             }
 
             try? credentialStore.clearAllCredentials(for: serverURL)
-            try? await offlineCache.clearAll(for: serverURL)
+            do {
+                try await offlineCache.clearAll(for: serverURL)
+                cacheCleared = true
+            } catch {
+                cacheCleared = false
+            }
             clearURLCache()
 
             if clearServerURL {
@@ -229,15 +254,24 @@ public final class SessionManager: Sendable {
                 coordinator.transition(to: .login(serverURL: serverURL, reason: .signedOut))
             }
         } else {
-            try? await offlineCache.clearEverything()
+            do {
+                try await offlineCache.clearEverything()
+                cacheCleared = true
+            } catch {
+                cacheCleared = false
+            }
             clearURLCache()
             sessionStore.clear()
             coordinator.transition(to: .onboarding)
         }
+
+        return cacheCleared
     }
 
     /// Runs full Sign out and clears the saved server URL, returning to Step 1 onboarding.
-    public func changeServer() async {
+    /// Returns `true` when the offline cache clear completed without throwing.
+    @discardableResult
+    public func changeServer() async -> Bool {
         await signOut(clearServerURL: true)
     }
 

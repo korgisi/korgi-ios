@@ -493,5 +493,40 @@ struct OpenAPIFixtureTests {
         #expect(errorEnvelope.error.details?[0]?["path"]?.stringValue == "body.title")
         try assertEncodedObjectContainsRequiredKeys(errorEnvelope, schemaName: "ErrorResponse")
         try assertEncodedObjectContainsRequiredKeys(errorEnvelope.error, schemaName: "ErrorBody")
+
+        let botJSON = """
+        {
+          "id": "bot-1",
+          "name": "Researcher",
+          "description": "Deep web and document research",
+          "avatar": "🔬",
+          "persona": "# Role\\nBe thorough and cite sources.",
+          "defaultModelId": "anthropic/claude-sonnet-4",
+          "createdAt": "2026-12-03T12:00:00Z",
+          "updatedAt": "2026-12-03T12:15:00Z"
+        }
+        """
+        let bot = try decoder.decode(BotSummary.self, from: Data(botJSON.utf8))
+        #expect(bot.id == "bot-1")
+        #expect(bot.name == "Researcher")
+        #expect(bot.description == "Deep web and document research")
+        #expect(bot.avatar == "🔬")
+        #expect(bot.defaultModelId == "anthropic/claude-sonnet-4")
+        try assertEncodedObjectContainsRequiredKeys(bot, schemaName: "BotResponse")
+
+        let createBot = CreateBotRequest(
+            name: "Researcher",
+            description: "Deep web and document research",
+            avatar: "🔬",
+            persona: "Be thorough.",
+            defaultModelId: nil
+        )
+        try assertEncodedObjectContainsRequiredKeys(createBot, schemaName: "CreateBotRequest")
+
+        let updateBot = UpdateBotRequest(
+            name: .set("Senior Researcher"),
+            defaultModelId: .resetToDefault
+        )
+        try assertEncodedObjectContainsRequiredKeys(updateBot, schemaName: "UpdateBotRequest")
     }
 }

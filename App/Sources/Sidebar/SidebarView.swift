@@ -15,12 +15,16 @@ struct SidebarView: View {
     @Bindable var controller: AppSessionController
     let session: ActiveServerSession
     let selectedChatId: String?
+    let isBotsSelected: Bool
     let isBookmarksSelected: Bool
     var isDrawerOpen: Bool = true
     var onRowSwipeActiveChange: (Bool) -> Void = { _ in }
     let onSelectChat: (ChatListItem) -> Void
     let onStartNewChat: (BotSummary?) -> Void
     let onDeletedActiveChat: (String) -> Void
+    let onOpenBots: () -> Void
+    let onEditBot: (BotSummary) -> Void
+    let onManageBotMemory: (BotSummary) -> Void
     let onOpenBookmarks: () -> Void
     let onOpenNotifications: () -> Void
     let onOpenSettings: () -> Void
@@ -205,26 +209,22 @@ struct SidebarView: View {
             if controller.cachedBots.isEmpty {
                 quickNavRow(
                     icon: "sparkles",
-                    title: NSLocalizedString("chat.empty.create_bot", comment: "")
+                    title: NSLocalizedString("chat.empty.create_bot", comment: ""),
+                    isSelected: isBotsSelected
                 ) {
                     closeAnyOpenSwipe()
-                    onOpenComingSoon(
-                        NSLocalizedString("chat.bots.coming_soon_title", comment: ""),
-                        NSLocalizedString("chat.bots.coming_soon_message", comment: "")
-                    )
+                    onOpenBots()
                 }
             } else {
                 quickNavRow(
                     icon: "sparkles",
                     title: NSLocalizedString("sidebar.nav.bots", comment: ""),
                     badgeCount: controller.cachedBots.count,
-                    badgeStyle: .neutral
+                    badgeStyle: .neutral,
+                    isSelected: isBotsSelected
                 ) {
                     closeAnyOpenSwipe()
-                    onOpenComingSoon(
-                        NSLocalizedString("chat.bots.coming_soon_title", comment: ""),
-                        NSLocalizedString("chat.bots.coming_soon_message", comment: "")
-                    )
+                    onOpenBots()
                 }
             }
 
@@ -346,6 +346,24 @@ struct SidebarView: View {
                             Label(
                                 String(format: NSLocalizedString("sidebar.bot.new_chat", comment: ""), bot.name),
                                 systemImage: "square.and.pencil"
+                            )
+                        }
+
+                        Button {
+                            onEditBot(bot)
+                        } label: {
+                            Label(
+                                NSLocalizedString("bots.action.edit", comment: ""),
+                                systemImage: "slider.horizontal.3"
+                            )
+                        }
+
+                        Button {
+                            onManageBotMemory(bot)
+                        } label: {
+                            Label(
+                                NSLocalizedString("bots.action.manage_memory", comment: ""),
+                                systemImage: "brain.head.profile"
                             )
                         }
                     }
