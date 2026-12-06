@@ -1838,7 +1838,7 @@ final class ChatViewModel {
                     await self.controller.refreshAuthenticatedSession(for: serverURL)
                 }
             }
-        } catch let error as KorgiAPIError {
+        } catch {
             guard chatGeneration == startGeneration, chatId == targetChatId else { return }
             if error.isOfflineError {
                 isOffline = true
@@ -1851,11 +1851,6 @@ final class ChatViewModel {
                 await fetchStoredChat(keepStreamingErrorOnFailure: false)
             default:
                 requestSubmissionStates[request.id] = .failed(localizedAnswerError(for: error))
-            }
-        } catch {
-            guard chatGeneration == startGeneration, chatId == targetChatId else { return }
-            if !Task.isCancelled {
-                requestSubmissionStates[request.id] = .failed(NSLocalizedString("chat.hitl.error.submit", comment: ""))
             }
         }
     }

@@ -59,6 +59,8 @@ struct ChatScreenView: View {
     @State private var isContentOverflowing: Bool = false
     @State private var shouldAutoFollowStream: Bool = true
     @State private var isUserScrolling: Bool = false
+    @State private var isBottomSnapScheduled: Bool = false
+    @State private var isPendingScrollScheduled: Bool = false
     @State private var initialScrolledChatId: String?
     @State private var fallbackViewportHeight: CGFloat = 0
     @State private var fallbackContentHeight: CGFloat = 0
@@ -803,6 +805,8 @@ struct ChatScreenView: View {
                     isNearBottom = true
                     shouldAutoFollowStream = true
                     isUserScrolling = false
+                    isBottomSnapScheduled = false
+                    isPendingScrollScheduled = false
                     fallbackContentHeight = 0
                 }
                 .onChange(of: viewModel.isStreaming) { wasStreaming, isStreaming in
@@ -889,17 +893,25 @@ struct ChatScreenView: View {
         let bottomInsetIncreased = new.roundedBottomInset > old.roundedBottomInset
         let layoutDrivenChange = contentGrew || overflowChanged || bottomInsetIncreased
 
-        isContentOverflowing = new.isOverflowing
-        isNearBottom = new.isNearBottom
+        if isContentOverflowing != new.isOverflowing {
+            isContentOverflowing = new.isOverflowing
+        }
+        if isNearBottom != new.isNearBottom {
+            isNearBottom = new.isNearBottom
+        }
 
         if new.isNearBottom {
-            shouldAutoFollowStream = true
+            if !shouldAutoFollowStream {
+                shouldAutoFollowStream = true
+            }
         } else if isUserScrolling || (!viewModel.isStreaming && old.isNearBottom && !layoutDrivenChange) {
-            shouldAutoFollowStream = false
+            if shouldAutoFollowStream {
+                shouldAutoFollowStream = false
+            }
         }
 
         if viewModel.pendingScrollTarget != nil {
-            performPendingScrollIfReady(proxy: proxy)
+            schedulePendingScroll(proxy: proxy)
             return
         }
 
@@ -909,7 +921,7 @@ struct ChatScreenView: View {
         {
             initialScrolledChatId = viewModel.chatId
             shouldAutoFollowStream = true
-            scrollToBottom(proxy: proxy, animated: false)
+            scheduleBottomSnap(proxy: proxy)
             return
         }
 
@@ -918,6 +930,34 @@ struct ChatScreenView: View {
            new.needsBottomSnap,
            layoutDrivenChange
         {
+            scheduleBottomSnap(proxy: proxy)
+        }
+    }
+
+    private func schedulePendingScroll(proxy: ScrollViewProxy) {
+        guard !isPendingScrollScheduled else { return }
+        isPendingScrollScheduled = true
+        let targetChatId = viewModel.chatId
+        DispatchQueue.main.async {
+            isPendingScrollScheduled = false
+            guard viewModel.chatId == targetChatId else { return }
+            performPendingScrollIfReady(proxy: proxy)
+        }
+    }
+
+    private func scheduleBottomSnap(proxy: ScrollViewProxy) {
+        guard !isBottomSnapScheduled else { return }
+        isBottomSnapScheduled = true
+        let targetChatId = viewModel.chatId
+        DispatchQueue.main.async {
+            isBottomSnapScheduled = false
+            guard viewModel.chatId == targetChatId,
+                  shouldAutoFollowStream,
+                  !isUserScrolling,
+                  isContentOverflowing
+            else {
+                return
+            }
             scrollToBottom(proxy: proxy, animated: false)
         }
     }
