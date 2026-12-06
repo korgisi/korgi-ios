@@ -159,6 +159,74 @@ extension View {
     func dismissKeyboardOnOutsideTap() -> some View {
         background(KeyboardDismissOnOutsideTapInstaller().allowsHitTesting(false))
     }
+
+    /// Marks this view's bounds as part of an active text-input control (such as a search pill
+    /// containing a clear button or padded composer input area) so tapping inside it does not
+    /// trigger outside-tap keyboard dismissal.
+    func keepKeyboardOpenOnTap() -> some View {
+        background(KeyboardProtectedRegionInstaller().allowsHitTesting(false))
+    }
+}
+
+@MainActor
+private final class KeyboardProtectedRegionRegistry {
+    static let shared = KeyboardProtectedRegionRegistry()
+    private let regions = NSHashTable<UIView>.weakObjects()
+
+    func register(_ view: UIView) {
+        regions.add(view)
+    }
+
+    func unregister(_ view: UIView) {
+        regions.remove(view)
+    }
+
+    func contains(point: CGPoint, in window: UIWindow) -> Bool {
+        for view in regions.allObjects {
+            guard view.window === window,
+                  !view.isHidden,
+                  view.alpha > 0.01,
+                  view.bounds.width > 0,
+                  view.bounds.height > 0
+            else {
+                continue
+            }
+            if view.convert(view.bounds, to: window).contains(point) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+private struct KeyboardProtectedRegionInstaller: UIViewRepresentable {
+    func makeUIView(context: Context) -> ProtectedRegionView {
+        let view = ProtectedRegionView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: ProtectedRegionView, context: Context) {
+        if uiView.window != nil {
+            KeyboardProtectedRegionRegistry.shared.register(uiView)
+        }
+    }
+
+    static func dismantleUIView(_ uiView: ProtectedRegionView, coordinator: ()) {
+        KeyboardProtectedRegionRegistry.shared.unregister(uiView)
+    }
+
+    final class ProtectedRegionView: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                KeyboardProtectedRegionRegistry.shared.register(self)
+            } else {
+                KeyboardProtectedRegionRegistry.shared.unregister(self)
+            }
+        }
+    }
 }
 
 private struct KeyboardDismissOnOutsideTapInstaller: UIViewRepresentable {
@@ -239,6 +307,11 @@ private struct KeyboardDismissOnOutsideTapInstaller: UIViewRepresentable {
                 initialFirstResponder = nil
                 return false
             }
+            let touchLocation = touch.location(in: window)
+            if KeyboardProtectedRegionRegistry.shared.contains(point: touchLocation, in: window) {
+                initialFirstResponder = nil
+                return false
+            }
             let responderFrame = firstResponder.convert(firstResponder.bounds, to: window)
             let paddedInputZone = CGRect(
                 x: responderFrame.minX - 18,
@@ -246,7 +319,7 @@ private struct KeyboardDismissOnOutsideTapInstaller: UIViewRepresentable {
                 width: responderFrame.width + 36,
                 height: responderFrame.height + 20
             )
-            if paddedInputZone.contains(touch.location(in: window)) {
+            if paddedInputZone.contains(touchLocation) {
                 initialFirstResponder = nil
                 return false
             }

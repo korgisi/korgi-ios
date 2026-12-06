@@ -539,6 +539,7 @@ struct BotsDirectoryView: View {
         .frame(height: 42)
         .background(KorgiTheme.surface, in: Capsule())
         .overlay(Capsule().stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.7))
+        .keepKeyboardOpenOnTap()
     }
 
     // MARK: - Refresh, Delete & Toasts

@@ -339,9 +339,11 @@ struct AuthenticatedHomeView: View {
             onStartNewChat: {
                 startNewChat()
             },
-            onDeletedActiveChat: { _ in
-                activeChatViewModel.resetForNewChat()
-                syncActiveChatId()
+            onDeletedActiveChat: { deletedChatId in
+                if activeChatViewModel.isExistingChat && activeChatViewModel.chatId == deletedChatId {
+                    activeChatViewModel.resetForNewChat()
+                    syncActiveChatId()
+                }
             },
             onCreateBot: {
                 setDrawer(open: false)

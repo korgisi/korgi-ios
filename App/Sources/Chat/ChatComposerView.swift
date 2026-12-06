@@ -80,6 +80,7 @@ struct ChatComposerView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 4)
                 .contentShape(Rectangle())
+                .keepKeyboardOpenOnTap()
                 .onTapGesture {
                     if !viewModel.isOffline {
                         isComposerFocused = true

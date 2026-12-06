@@ -819,6 +819,7 @@ struct SidebarView: View {
             .background(KorgiTheme.surface.opacity(0.94), in: Capsule())
             .overlay(Capsule().stroke(KorgiTheme.border.opacity(0.45), lineWidth: 0.75))
             .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
+            .keepKeyboardOpenOnTap()
 
             Button {
                 KeyboardDismiss.dismiss()
@@ -896,13 +897,12 @@ struct SidebarView: View {
     }
 
     private func performDelete(_ chat: ChatListItem) {
-        let wasActiveChat = (chat.id == selectedChatId)
-        if wasActiveChat {
-            onDeletedActiveChat(chat.id)
-        }
         Task {
             do {
                 try await controller.deleteChat(id: chat.id)
+                if chat.id == selectedChatId {
+                    onDeletedActiveChat(chat.id)
+                }
             } catch let error as KorgiAPIError {
                 if error.errorCode == .conflict {
                     actionErrorMessage = NSLocalizedString("sidebar.error.delete_active_run", comment: "")

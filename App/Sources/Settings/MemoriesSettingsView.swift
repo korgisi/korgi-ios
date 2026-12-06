@@ -393,6 +393,7 @@ struct MemoriesSettingsView: View {
         .frame(height: 42)
         .background(KorgiTheme.surface, in: Capsule())
         .overlay(Capsule().stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.7))
+        .keepKeyboardOpenOnTap()
     }
 
     private var emptyStateCard: some View {

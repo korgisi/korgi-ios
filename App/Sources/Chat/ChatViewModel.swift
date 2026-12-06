@@ -1451,8 +1451,9 @@ final class ChatViewModel {
         }
 
         let wasNewChat = !isExistingChat
+        let insertedOptimisticChat = wasNewChat && !isIncognito && resolvedBotId == nil
         isExistingChat = true
-        if wasNewChat && !isIncognito && resolvedBotId == nil {
+        if insertedOptimisticChat {
             let now = Date()
             controller.insertOptimisticChat(
                 ChatSummary(
@@ -1517,11 +1518,13 @@ final class ChatViewModel {
         streamAttachGeneration += 1
         streamTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            var serverAcceptedNewChat = false
             do {
                 let connection = try await self.controller.streamClient.sendMessage(
                     chatId: initiatingChatId,
                     request: request
                 )
+                serverAcceptedNewChat = true
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
                 }
@@ -1553,8 +1556,14 @@ final class ChatViewModel {
                 }
                 await self.consumeStream(connection, wasNewChat: wasNewChat)
             } catch let error as KorgiAPIError {
+                if insertedOptimisticChat && !serverAcceptedNewChat {
+                    self.controller.removeOptimisticChat(id: initiatingChatId)
+                }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
+                }
+                if insertedOptimisticChat && !serverAcceptedNewChat {
+                    self.isExistingChat = false
                 }
                 if !pendingQuestionsToAnswer.isEmpty {
                     self.requestMutationVersion += 1
@@ -1571,8 +1580,14 @@ final class ChatViewModel {
                     failedGoalMode: shouldStartGoal
                 )
             } catch {
+                if insertedOptimisticChat && !serverAcceptedNewChat {
+                    self.controller.removeOptimisticChat(id: initiatingChatId)
+                }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
+                }
+                if insertedOptimisticChat && !serverAcceptedNewChat {
+                    self.isExistingChat = false
                 }
                 if !pendingQuestionsToAnswer.isEmpty {
                     self.requestMutationVersion += 1
