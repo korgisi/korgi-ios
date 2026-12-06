@@ -9997,6 +9997,40 @@
         }
       }
     },
+    "bots.action.open_chat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть «%@»"
+          }
+        }
+      }
+    },
+    "bots.action.reset_conversation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset conversation"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить диалог"
+          }
+        }
+      }
+    },
     "bots.action.delete": {
       "extractionState": "manual",
       "localizations": {
@@ -10031,6 +10065,57 @@
         }
       }
     },
+    "bots.reset.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Conversation?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить диалог?"
+          }
+        }
+      }
+    },
+    "bots.reset.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear \"%@\"'s conversation history and active todos? Its persona and saved memories will be kept."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить историю сообщений и активные задачи бота «%@»? Личность и сохранённая память останутся."
+          }
+        }
+      }
+    },
+    "bots.reset.confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Conversation"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очистить диалог"
+          }
+        }
+      }
+    },
     "bots.delete.title": {
       "extractionState": "manual",
       "localizations": {
@@ -10054,13 +10139,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete \"%@\"? This permanently removes the bot along with all of its chats and isolated memories. This cannot be undone."
+            "value": "Delete \"%@\"? This permanently removes the bot along with its conversation and isolated memories. This cannot be undone."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Удалить «%@»? Бот, все его чаты и изолированная память будут удалены безвозвратно."
+            "value": "Удалить «%@»? Бот, его диалог и изолированная память будут удалены безвозвратно."
           }
         }
       }
@@ -10112,6 +10197,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "Бот «%@» сохранён"
+          }
+        }
+      }
+    },
+    "bots.toast.reset": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation reset"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Диалог очищен"
+          }
+        }
+      }
+    },
+    "bots.error.reset": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not reset conversation. Please try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось очистить диалог. Попробуйте снова."
+          }
+        }
+      }
+    },
+    "bots.error.reset_active_run": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop the active run before resetting this bot's conversation."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остановите активный запуск перед очисткой диалога бота."
           }
         }
       }

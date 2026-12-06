@@ -44,6 +44,9 @@ struct ChatScreenView: View {
     let onOpenDrawer: () -> Void
     let onOpenNotifications: () -> Void
     let onCreateBotTapped: () -> Void
+    let onEditBotTapped: (BotSummary) -> Void
+    let onManageBotMemoryTapped: (BotSummary) -> Void
+    let onResetBotConversationTapped: (BotSummary) -> Void
     let onTapModelPicker: () -> Void
     let onOpenGoalLimitsSettings: () -> Void
     let onOpenBranchedChat: (ChatSummary) -> Void
@@ -67,6 +70,7 @@ struct ChatScreenView: View {
     @State private var activeDetailSheet: ActiveChatDetailSheet?
     @State private var isPreparingFileAction = false
     @State private var fileActionError: String?
+    @State private var showResetBotConfirm = false
     @State private var composerFocusToken: Int = 0
 
     private let bottomAnchorID = "korgi-chat-bottom-anchor"
@@ -188,7 +192,7 @@ struct ChatScreenView: View {
             .padding(.horizontal, 16)
             .animation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0.12), value: viewModel.toast)
         }
-        .navigationTitle(viewModel.title)
+        .navigationTitle(viewModel.activeBot?.name ?? viewModel.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .overlay(alignment: .top) {
@@ -206,22 +210,105 @@ struct ChatScreenView: View {
                 }
             }
 
+            if let bot = viewModel.activeBot {
+                ToolbarItem(placement: .principal) {
+                    Button {
+                        if hapticsEnabled {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        }
+                        onEditBotTapped(bot)
+                    } label: {
+                        HStack(spacing: 7) {
+                            BotAvatarCircle(avatar: bot.avatar, size: 24)
+                            Text(bot.name)
+                                .font(.headline.weight(.semibold))
+                                .foregroundStyle(KorgiTheme.textPrimary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(KorgiTheme.textMuted)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(bot.name), \(NSLocalizedString("bots.action.edit", comment: ""))")
+                    .accessibilityIdentifier("chat.bot_header_button")
+                }
+            }
+
             ToolbarItemGroup(placement: .topBarTrailing) {
                 NotificationsBellToolbarButton(
                     unreadCount: controller.unreadNotificationCount,
                     action: onOpenNotifications
                 )
 
-                incognitoToolbarButton
+                if let bot = viewModel.activeBot {
+                    Menu {
+                        Button {
+                            onEditBotTapped(bot)
+                        } label: {
+                            Label(
+                                NSLocalizedString("bots.action.edit", comment: ""),
+                                systemImage: "slider.horizontal.3"
+                            )
+                        }
 
-                Button {
-                    viewModel.resetForNewChat()
-                } label: {
-                    Image(systemName: "square.and.pencil")
-                        .foregroundStyle(KorgiTheme.textPrimary)
+                        Button {
+                            onManageBotMemoryTapped(bot)
+                        } label: {
+                            Label(
+                                NSLocalizedString("bots.action.manage_memory", comment: ""),
+                                systemImage: "brain.head.profile"
+                            )
+                        }
+
+                        Divider()
+
+                        Button(role: .destructive) {
+                            showResetBotConfirm = true
+                        } label: {
+                            Label(
+                                NSLocalizedString("bots.action.reset_conversation", comment: ""),
+                                systemImage: "arrow.counterclockwise"
+                            )
+                        }
+                        .disabled(viewModel.isStreaming || viewModel.isOffline)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                    }
+                    .accessibilityLabel(NSLocalizedString("bots.action.more", comment: ""))
+                    .accessibilityIdentifier("chat.bot_menu_button")
+                } else {
+                    incognitoToolbarButton
+
+                    Button {
+                        viewModel.resetForNewChat()
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                    }
+                    .accessibilityLabel(NSLocalizedString("chat.nav.new_chat", comment: ""))
                 }
-                .accessibilityLabel(NSLocalizedString("chat.nav.new_chat", comment: ""))
             }
+        }
+        .alert(
+            NSLocalizedString("bots.reset.title", comment: ""),
+            isPresented: $showResetBotConfirm
+        ) {
+            Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {}
+            Button(NSLocalizedString("bots.reset.confirm", comment: ""), role: .destructive) {
+                if let bot = viewModel.activeBot {
+                    onResetBotConversationTapped(bot)
+                }
+            }
+        } message: {
+            Text(
+                String(
+                    format: NSLocalizedString("bots.reset.message", comment: ""),
+                    viewModel.activeBot?.name ?? ""
+                )
+            )
         }
         .task(id: viewModel.chatId) {
             await viewModel.openChat()

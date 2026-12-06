@@ -126,12 +126,16 @@ public struct UnregisterDeviceRequest: Equatable, Hashable, Sendable, Codable {
 public enum NotificationKind: Equatable, Hashable, Sendable, Codable {
     case scheduledFollowUpCompleted
     case scheduledFollowUpFailed
+    case goalCompleted
+    case goalPaused
     case unknown(String)
 
     public init(rawValue: String) {
         switch rawValue {
         case "scheduled_follow_up_completed": self = .scheduledFollowUpCompleted
         case "scheduled_follow_up_failed": self = .scheduledFollowUpFailed
+        case "goal_completed": self = .goalCompleted
+        case "goal_paused": self = .goalPaused
         default: self = .unknown(rawValue)
         }
     }
@@ -140,6 +144,8 @@ public enum NotificationKind: Equatable, Hashable, Sendable, Codable {
         switch self {
         case .scheduledFollowUpCompleted: "scheduled_follow_up_completed"
         case .scheduledFollowUpFailed: "scheduled_follow_up_failed"
+        case .goalCompleted: "goal_completed"
+        case .goalPaused: "goal_paused"
         case .unknown(let value): value
         }
     }

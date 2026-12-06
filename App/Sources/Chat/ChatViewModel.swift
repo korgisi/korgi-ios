@@ -221,9 +221,9 @@ final class ChatViewModel {
         return !isOffline && !hasUploadingAttachments && (hasText || hasUploadedFiles)
     }
 
-    /// Incognito can only be toggled before the first message of a new chat.
+    /// Incognito can only be toggled before the first message of a new regular chat.
     var canToggleIncognito: Bool {
-        !isExistingChat && !hasMessages && !isStreaming
+        !isExistingChat && activeBotId == nil && activeBot == nil && !hasMessages && !isStreaming
     }
 
     var effectiveModelId: String? {
@@ -590,12 +590,73 @@ final class ChatViewModel {
     func syncActiveBot(from bots: [BotSummary]) {
         guard let currentBotId = activeBotId ?? activeBot?.id else { return }
         if let updated = bots.first(where: { $0.id == currentBotId }) {
+            let previousDefaultModel = activeBot?.defaultModelId
             activeBotId = updated.id
             activeBot = updated
+            title = updated.name
+            if previousDefaultModel != updated.defaultModelId && pendingModelOverride == nil {
+                selectedModelId = nil
+            }
         } else if controller.confirmedDeletedBotIds.contains(currentBotId) {
             // Bot was confirmed deleted (locally or via server sync); reset to a fresh regular chat.
             resetForNewChat()
         }
+    }
+
+    func applyConversationReset(bot: BotSummary) {
+        guard chatId == bot.chatId || activeBotId == bot.id else { return }
+        disconnectStream()
+        titlePollTask?.cancel()
+        highlightClearTask?.cancel()
+        cancelAllPendingUploads()
+        chatId = bot.chatId
+        isExistingChat = true
+        title = bot.name
+        isIncognito = false
+        activeBot = bot
+        activeBotId = bot.id
+        selectedModelId = nil
+        goalModeEnabled = false
+        activeGoal = nil
+        activeGoalId = nil
+        activeGoalStatus = nil
+        isGoalActionInFlight = false
+        goalActionError = nil
+        dismissedTerminalGoalId = nil
+        pendingScrollTarget = nil
+        highlightedRequestId = nil
+        isGoalBannerHighlighted = false
+        storedMessages = []
+        hasLoadedChatFromServer = true
+        streamingTurn = nil
+        queuedMessages = []
+        todos = []
+        pendingRequests = []
+        locallyAnsweredRequests = []
+        questionDrafts = [:]
+        requestSubmissionStates = [:]
+        activeRunId = nil
+        inlineError = nil
+        lastFailedPrompt = nil
+        lastFailedFileParts = []
+        lastFailedGoalMode = false
+        isBranching = false
+        streamingTurnStartedAt = nil
+        thoughtDurationByRunId = [:]
+        thoughtDurationByMessageId = [:]
+        composerText = ""
+        pendingAttachments = []
+        attachmentError = nil
+        pendingBookmarkMessageIds = []
+        bookmarkMutationVersion += 1
+        requestMutationVersion += 1
+        goalMutationVersion += 1
+        streamAttachGeneration += 1
+        chatGeneration += 1
+        showToast(
+            NSLocalizedString("bots.toast.reset", comment: ""),
+            systemImage: "arrow.counterclockwise"
+        )
     }
 
     // MARK: - Goal Mode Controls & Sync

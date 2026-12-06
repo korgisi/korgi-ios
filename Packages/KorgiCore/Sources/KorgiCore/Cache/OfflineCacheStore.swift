@@ -158,12 +158,17 @@ public actor OfflineCacheStore {
             StoredBotRecord(
                 serverURL: serverKey,
                 botId: bot.id,
+                chatId: bot.chatId,
                 sortOrder: index,
                 name: bot.name,
                 botDescription: bot.description,
                 persona: bot.persona,
                 modelId: bot.defaultModelId,
                 avatarEmoji: bot.avatar,
+                unreadNotificationCount: bot.unreadNotificationCount,
+                waitingRunId: bot.waitingRunId,
+                activeGoalStatus: bot.activeGoalStatus,
+                lastActivityAt: bot.lastActivityAt,
                 createdAt: bot.createdAt,
                 updatedAt: bot.updatedAt
             )
@@ -176,11 +181,16 @@ public actor OfflineCacheStore {
         return records.map { row in
             BotSummary(
                 id: row.botId,
+                chatId: row.chatId,
                 name: row.name,
                 description: row.botDescription,
                 avatar: row.avatarEmoji,
                 persona: row.persona,
                 defaultModelId: row.modelId,
+                unreadNotificationCount: row.unreadNotificationCount,
+                waitingRunId: row.waitingRunId,
+                activeGoalStatus: row.activeGoalStatus,
+                lastActivityAt: row.lastActivityAt,
                 createdAt: row.createdAt,
                 updatedAt: row.updatedAt
             )

@@ -58,6 +58,26 @@
       },
       "BotResponse": {
         "properties": {
+          "activeGoalStatus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "waiting_input",
+                  "paused",
+                  "completed",
+                  "cancelled",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Status of the bot conversation's active, waiting, or paused goal, if any.",
+            "title": "Activegoalstatus"
+          },
           "avatar": {
             "anyOf": [
               {
@@ -68,6 +88,11 @@
               }
             ],
             "title": "Avatar"
+          },
+          "chatId": {
+            "description": "Id of the bot's single canonical conversation.",
+            "title": "Chatid",
+            "type": "string"
           },
           "createdAt": {
             "format": "date-time",
@@ -101,6 +126,11 @@
             "title": "Id",
             "type": "string"
           },
+          "lastActivityAt": {
+            "format": "date-time",
+            "title": "Lastactivityat",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -116,15 +146,34 @@
             ],
             "title": "Persona"
           },
+          "unreadNotificationCount": {
+            "default": 0,
+            "title": "Unreadnotificationcount",
+            "type": "integer"
+          },
           "updatedAt": {
             "format": "date-time",
             "title": "Updatedat",
             "type": "string"
+          },
+          "waitingRunId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id of the bot conversation's `waiting_input` run, when one is waiting for the user.",
+            "title": "Waitingrunid"
           }
         },
         "required": [
           "id",
+          "chatId",
           "name",
+          "lastActivityAt",
           "createdAt",
           "updatedAt"
         ],
@@ -194,6 +243,17 @@
       },
       "ChatDetail": {
         "properties": {
+          "activeGoal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoalDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chat's active, waiting, or paused goal, if any."
+          },
           "botId": {
             "anyOf": [
               {
@@ -345,6 +405,26 @@
       },
       "ChatListItem": {
         "properties": {
+          "activeGoalStatus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "waiting_input",
+                  "paused",
+                  "completed",
+                  "cancelled",
+                  "failed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Status of the chat's active, waiting, or paused goal, if any.",
+            "title": "Activegoalstatus"
+          },
           "botId": {
             "anyOf": [
               {
@@ -598,7 +678,7 @@
         "type": "object"
       },
       "ChildRunSummary": {
-        "description": "A child sub-agent run spawned by a parent run, shown in the run inspector.",
+        "description": "A child sub-agent or bot-consultation run spawned by a parent run, shown in the run inspector.",
         "properties": {
           "active": {
             "description": "Whether this server process is executing the child run right now.",
@@ -615,6 +695,39 @@
               }
             ],
             "title": "Agenttype"
+          },
+          "botAvatar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botavatar"
+          },
+          "botId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botid"
+          },
+          "botName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botname"
           },
           "cacheReadTokens": {
             "title": "Cachereadtokens",
@@ -736,6 +849,24 @@
           "totalTokens": {
             "title": "Totaltokens",
             "type": "integer"
+          },
+          "trigger": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "scheduled",
+                  "subagent",
+                  "bot_consult",
+                  "goal"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger"
           }
         },
         "required": [
@@ -820,6 +951,60 @@
           "name"
         ],
         "title": "CreateBotRequest",
+        "type": "object"
+      },
+      "CreateGoalRequest": {
+        "description": "Start an autonomous goal in a chat using the user's configured Settings caps.",
+        "properties": {
+          "botId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional Korgi bot id when starting a goal in a new bot chat.",
+            "title": "Botid"
+          },
+          "messageId": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional client-generated id for the goal's initial user message / run.",
+            "title": "Messageid"
+          },
+          "modelId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional OpenRouter model id override for this chat.",
+            "title": "Modelid"
+          },
+          "objective": {
+            "description": "Objective the agent should work toward until verified complete.",
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Objective",
+            "type": "string"
+          }
+        },
+        "required": [
+          "objective"
+        ],
+        "title": "CreateGoalRequest",
         "type": "object"
       },
       "CreateMcpServerRequest": {
@@ -984,6 +1169,181 @@
           "error"
         ],
         "title": "ErrorResponse",
+        "type": "object"
+      },
+      "GoalDetail": {
+        "description": "A checkpointed autonomous goal with snapshot caps and cumulative counters.",
+        "properties": {
+          "botId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botid"
+          },
+          "chatId": {
+            "title": "Chatid",
+            "type": "string"
+          },
+          "completedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completedat"
+          },
+          "costUsd": {
+            "title": "Costusd",
+            "type": "number"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "elapsedSeconds": {
+            "title": "Elapsedseconds",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "lastError": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lasterror"
+          },
+          "maxCostUsd": {
+            "title": "Maxcostusd",
+            "type": "number"
+          },
+          "maxDurationSeconds": {
+            "title": "Maxdurationseconds",
+            "type": "integer"
+          },
+          "maxSteps": {
+            "title": "Maxsteps",
+            "type": "integer"
+          },
+          "objective": {
+            "title": "Objective",
+            "type": "string"
+          },
+          "pauseReason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "budget_reached",
+                  "stagnant",
+                  "user_paused",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pausereason"
+          },
+          "runsCount": {
+            "title": "Runscount",
+            "type": "integer"
+          },
+          "stagnantRuns": {
+            "title": "Stagnantruns",
+            "type": "integer"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "title": "Startedat",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "waiting_input",
+              "paused",
+              "completed",
+              "cancelled",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "totalSteps": {
+            "title": "Totalsteps",
+            "type": "integer"
+          },
+          "totalTokens": {
+            "title": "Totaltokens",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "title": "Updatedat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "chatId",
+          "objective",
+          "status",
+          "maxCostUsd",
+          "maxSteps",
+          "maxDurationSeconds",
+          "costUsd",
+          "totalSteps",
+          "totalTokens",
+          "runsCount",
+          "stagnantRuns",
+          "elapsedSeconds",
+          "startedAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "GoalDetail",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
         "type": "object"
       },
       "LoginRequest": {
@@ -1467,7 +1827,9 @@
           "kind": {
             "enum": [
               "scheduled_follow_up_completed",
-              "scheduled_follow_up_failed"
+              "scheduled_follow_up_failed",
+              "goal_completed",
+              "goal_paused"
             ],
             "title": "Kind",
             "type": "string"
@@ -1795,6 +2157,65 @@
         "title": "RenameChatResponse",
         "type": "object"
       },
+      "ResumeGoalRequest": {
+        "description": "Resume a paused goal, optionally extending its budget caps.",
+        "properties": {
+          "addCostUsd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit USD cost cap increment.",
+            "title": "Addcostusd"
+          },
+          "addDurationSeconds": {
+            "anyOf": [
+              {
+                "maximum": 604800.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit duration cap increment in seconds.",
+            "title": "Adddurationseconds"
+          },
+          "addSteps": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional explicit step cap increment.",
+            "title": "Addsteps"
+          },
+          "extendBudget": {
+            "default": false,
+            "description": "When true, extends cost, step, and duration caps by another full window of the user's configured Settings caps.",
+            "title": "Extendbudget",
+            "type": "boolean"
+          }
+        },
+        "title": "ResumeGoalRequest",
+        "type": "object"
+      },
       "RunAnswerRequest": {
         "description": "Answer to a pending `question` request on a waiting run.",
         "properties": {
@@ -1846,6 +2267,39 @@
               }
             ],
             "title": "Agenttype"
+          },
+          "botAvatar": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botavatar"
+          },
+          "botId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botid"
+          },
+          "botName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botname"
           },
           "cacheReadTokens": {
             "title": "Cachereadtokens",
@@ -1918,6 +2372,17 @@
               }
             ],
             "title": "Error"
+          },
+          "goalId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goalid"
           },
           "id": {
             "title": "Id",
@@ -2004,7 +2469,9 @@
             "enum": [
               "user",
               "scheduled",
-              "subagent"
+              "subagent",
+              "bot_consult",
+              "goal"
             ],
             "title": "Trigger",
             "type": "string"
@@ -2046,6 +2513,12 @@
             ],
             "description": "Optional Korgi bot id; only honoured when the message creates a new chat.",
             "title": "Botid"
+          },
+          "goal": {
+            "default": false,
+            "description": "When true, starts a checkpointed autonomous goal using the user's configured Settings caps and streams its first segment.",
+            "title": "Goal",
+            "type": "boolean"
           },
           "isIncognito": {
             "default": false,
@@ -2539,6 +3012,59 @@
         "title": "UpdatePersonaRequest",
         "type": "object"
       },
+      "UpdateUserSettingsRequest": {
+        "description": "Partial update of user-editable default goal caps. Omit a field to keep\nit unchanged; pass `null` to reset a field to the server default.",
+        "properties": {
+          "goalMaxCostUsd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default max USD cost per goal (`null` resets to server default).",
+            "title": "Goalmaxcostusd"
+          },
+          "goalMaxDurationSeconds": {
+            "anyOf": [
+              {
+                "maximum": 604800.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default max active duration in seconds per goal (`null` resets to server default).",
+            "title": "Goalmaxdurationseconds"
+          },
+          "goalMaxSteps": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default max model steps per goal (`null` resets to server default).",
+            "title": "Goalmaxsteps"
+          }
+        },
+        "title": "UpdateUserSettingsRequest",
+        "type": "object"
+      },
       "UploadedFile": {
         "properties": {
           "contentType": {
@@ -2709,6 +3235,103 @@
         ],
         "title": "UsageTotals",
         "type": "object"
+      },
+      "UserSettingsResponse": {
+        "description": "Effective default goal caps and server per-turn run limits.",
+        "properties": {
+          "goalMaxCostUsd": {
+            "description": "Default maximum cumulative OpenRouter USD cost per goal.",
+            "title": "Goalmaxcostusd",
+            "type": "number"
+          },
+          "goalMaxDurationSeconds": {
+            "description": "Default maximum cumulative active duration in seconds per goal.",
+            "title": "Goalmaxdurationseconds",
+            "type": "integer"
+          },
+          "goalMaxSteps": {
+            "description": "Default maximum cumulative model steps per goal.",
+            "title": "Goalmaxsteps",
+            "type": "integer"
+          },
+          "runMaxCostUsd": {
+            "description": "Server per-turn/per-segment OpenRouter USD cost limit.",
+            "title": "Runmaxcostusd",
+            "type": "number"
+          },
+          "runMaxSteps": {
+            "description": "Server per-turn/per-segment step limit.",
+            "title": "Runmaxsteps",
+            "type": "integer"
+          },
+          "runMaxTokens": {
+            "description": "Server per-turn/per-segment token limit.",
+            "title": "Runmaxtokens",
+            "type": "integer"
+          },
+          "runMaxToolFailures": {
+            "description": "Server consecutive failed tool-step limit.",
+            "title": "Runmaxtoolfailures",
+            "type": "integer"
+          },
+          "runTimeoutSeconds": {
+            "description": "Server per-turn/per-segment wall-clock timeout in seconds.",
+            "title": "Runtimeoutseconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "goalMaxCostUsd",
+          "goalMaxSteps",
+          "goalMaxDurationSeconds",
+          "runMaxSteps",
+          "runMaxTokens",
+          "runMaxCostUsd",
+          "runTimeoutSeconds",
+          "runMaxToolFailures"
+        ],
+        "title": "UserSettingsResponse",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
       }
     }
   },
@@ -2782,6 +3405,16 @@
               }
             },
             "description": "`unauthorized`: wrong username or password"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -2893,6 +3526,16 @@
             },
             "description": "`unauthorized`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -2997,6 +3640,16 @@
             },
             "description": "`unauthorized`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -3099,6 +3752,16 @@
               }
             },
             "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -3217,6 +3880,16 @@
             },
             "description": "`conflict`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -3246,7 +3919,7 @@
     },
     "/api/v1/bots/{bot_id}": {
       "delete": {
-        "description": "Deletes the bot and cascades its chats and isolated memories.",
+        "description": "Deletes the bot and cascades its canonical conversation and isolated memories.",
         "operationId": "deleteBot",
         "parameters": [
           {
@@ -3335,6 +4008,16 @@
               }
             },
             "description": "`conflict`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -3451,6 +4134,16 @@
               }
             },
             "description": "`not_found`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -3588,6 +4281,16 @@
             },
             "description": "`conflict`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -3705,6 +4408,16 @@
               }
             },
             "description": "`not_found`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -3825,6 +4538,16 @@
               }
             },
             "description": "`not_found`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -3962,6 +4685,16 @@
             },
             "description": "`conflict`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -4088,6 +4821,16 @@
               }
             },
             "description": "`not_found`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -4224,6 +4967,16 @@
             },
             "description": "`not_found`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -4251,15 +5004,24 @@
         ]
       }
     },
-    "/api/v1/chats": {
-      "get": {
-        "description": "Grouped by recency: pinned, today, this week, this month, older.\nIncognito chats are never listed.",
-        "operationId": "listChats",
+    "/api/v1/bots/{bot_id}/reset": {
+      "post": {
+        "description": "Clears messages, runs, todos, and active goals on the bot's single\nconversation while preserving its persona and persistent memories.",
+        "operationId": "resetBotConversation",
         "parameters": [
           {
-            "description": "Optional filter: omit for all chats, `none` for regular chats only, or a bot id.",
-            "in": "query",
-            "name": "botId",
+            "in": "path",
+            "name": "bot_id",
+            "required": true,
+            "schema": {
+              "title": "Bot Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+            "in": "header",
+            "name": "X-App-Version",
             "required": false,
             "schema": {
               "anyOf": [
@@ -4270,10 +5032,122 @@
                   "type": "null"
                 }
               ],
-              "description": "Optional filter: omit for all chats, `none` for regular chats only, or a bot id.",
-              "title": "Botid"
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
             }
           },
+          {
+            "description": "`Bearer <session token>`.",
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`validation_error` or `bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`conflict`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`app_outdated`"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`internal_error`"
+          }
+        },
+        "summary": "Reset a Korgi bot's conversation",
+        "tags": [
+          "bots"
+        ]
+      }
+    },
+    "/api/v1/chats": {
+      "get": {
+        "description": "Regular chats grouped by recency: pinned, today, this week, this month,\nolder. Incognito chats and bot conversations are never listed here.",
+        "operationId": "listChats",
+        "parameters": [
           {
             "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
             "in": "header",
@@ -4342,6 +5216,16 @@
             },
             "description": "`unauthorized`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -4363,7 +5247,7 @@
             "description": "`internal_error`"
           }
         },
-        "summary": "The user's chats",
+        "summary": "The user's regular chats",
         "tags": [
           "chats"
         ]
@@ -4460,6 +5344,16 @@
               }
             },
             "description": "`conflict`: the chat has an active run"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -4576,6 +5470,16 @@
               }
             },
             "description": "`not_found`: no such chat of the user's"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -4702,6 +5606,16 @@
               }
             },
             "description": "`not_found`: no such chat of the user's"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -4832,6 +5746,16 @@
             },
             "description": "`not_found`: no such chat of the user's"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -4856,6 +5780,173 @@
         "summary": "Branch a chat at an assistant message",
         "tags": [
           "chats"
+        ]
+      }
+    },
+    "/api/v1/chats/{chat_id}/goals": {
+      "post": {
+        "description": "Starts a new autonomous goal in `chat_id` using the user's configured\nSettings caps and launches its first segment.",
+        "operationId": "createGoal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "IANA timezone of the user, e.g. `Europe/Ljubljana`.",
+            "in": "header",
+            "name": "x-timezone",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "IANA timezone of the user, e.g. `Europe/Ljubljana`.",
+              "title": "X-Timezone"
+            }
+          },
+          {
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            }
+          },
+          {
+            "description": "`Bearer <session token>`.",
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGoalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`bad_request` or `validation_error`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`conflict`: chat already has an active goal"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`app_outdated`"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`internal_error`"
+          }
+        },
+        "summary": "Start an autonomous goal in a chat",
+        "tags": [
+          "goals"
         ]
       }
     },
@@ -4971,6 +6062,16 @@
               }
             },
             "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -5111,6 +6212,16 @@
             },
             "description": "`not_found`: no such chat of the user's"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -5229,6 +6340,16 @@
             },
             "description": "`not_found`: no such chat of the user's"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -5345,6 +6466,16 @@
               }
             },
             "description": "`not_found`: no such chat of the user's"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -5468,6 +6599,16 @@
               }
             },
             "description": "`not_found`: no such chat"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -5607,6 +6748,16 @@
             },
             "description": "`conflict`: already delivered"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -5737,6 +6888,16 @@
             },
             "description": "`unauthorized`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -5847,6 +7008,16 @@
             },
             "description": "`unauthorized`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -5955,6 +7126,16 @@
             },
             "description": "`unauthorized`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -6035,7 +7216,7 @@
                 }
               }
             },
-            "description": "Server-sent events: `chat.updated` (`{chatId}`), `bot.updated` (`{botId}`), `notification.created` (`{notification}`) and `run.status` (`{runId, chatId, status}`), with `: keepalive` comments. Events are not replayed: refetch after reconnecting."
+            "description": "Server-sent events: `chat.updated` (`{chatId}`), `bot.updated` (`{botId}`), `goal.updated` (`{goal}`), `notification.created` (`{notification}`) and `run.status` (`{runId, chatId, status}`), with `: keepalive` comments. Events are not replayed: refetch after reconnecting."
           },
           "400": {
             "content": {
@@ -6056,6 +7237,16 @@
               }
             },
             "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -6180,6 +7371,16 @@
               }
             },
             "description": "`payload_too_large`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -6321,6 +7522,16 @@
             },
             "description": "`not_found`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -6345,6 +7556,744 @@
         "summary": "Signed URL for a file",
         "tags": [
           "files"
+        ]
+      }
+    },
+    "/api/v1/goals": {
+      "get": {
+        "description": "Lists goals owned by the signed-in user, newest updated first.",
+        "operationId": "listGoals",
+        "parameters": [
+          {
+            "description": "Optional goal status filter.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "waiting_input",
+                    "paused",
+                    "completed",
+                    "cancelled",
+                    "failed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional goal status filter.",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Optional filter: omit for all, `none` for regular chats, or a bot id.",
+            "in": "query",
+            "name": "botId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional filter: omit for all, `none` for regular chats, or a bot id.",
+              "title": "Botid"
+            }
+          },
+          {
+            "description": "Optional chat id filter.",
+            "in": "query",
+            "name": "chatId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional chat id filter.",
+              "title": "Chatid"
+            }
+          },
+          {
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            }
+          },
+          {
+            "description": "`Bearer <session token>`.",
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GoalDetail"
+                  },
+                  "title": "Response Listgoals",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`validation_error` or `bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`app_outdated`"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`internal_error`"
+          }
+        },
+        "summary": "List the user's goals",
+        "tags": [
+          "goals"
+        ]
+      }
+    },
+    "/api/v1/goals/{goal_id}": {
+      "get": {
+        "operationId": "getGoal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "goal_id",
+            "required": true,
+            "schema": {
+              "title": "Goal Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            }
+          },
+          {
+            "description": "`Bearer <session token>`.",
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`validation_error` or `bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`app_outdated`"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`internal_error`"
+          }
+        },
+        "summary": "Get a goal's status, counters, and caps",
+        "tags": [
+          "goals"
+        ]
+      }
+    },
+    "/api/v1/goals/{goal_id}/cancel": {
+      "post": {
+        "description": "Cancels the goal and stops any currently running or waiting segment.",
+        "operationId": "cancelGoal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "goal_id",
+            "required": true,
+            "schema": {
+              "title": "Goal Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            }
+          },
+          {
+            "description": "`Bearer <session token>`.",
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`validation_error` or `bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`conflict`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`app_outdated`"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`internal_error`"
+          }
+        },
+        "summary": "Cancel a goal",
+        "tags": [
+          "goals"
+        ]
+      }
+    },
+    "/api/v1/goals/{goal_id}/pause": {
+      "post": {
+        "description": "Pauses the goal and stops any currently running or waiting segment.",
+        "operationId": "pauseGoal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "goal_id",
+            "required": true,
+            "schema": {
+              "title": "Goal Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            }
+          },
+          {
+            "description": "`Bearer <session token>`.",
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`validation_error` or `bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`conflict`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`app_outdated`"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`internal_error`"
+          }
+        },
+        "summary": "Pause an active or waiting goal",
+        "tags": [
+          "goals"
+        ]
+      }
+    },
+    "/api/v1/goals/{goal_id}/resume": {
+      "post": {
+        "description": "Resumes a paused goal from where it stopped, optionally extending its\nbudget caps by another Settings window or explicit increments.",
+        "operationId": "resumeGoal",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "goal_id",
+            "required": true,
+            "schema": {
+              "title": "Goal Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            }
+          },
+          {
+            "description": "`Bearer <session token>`.",
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ResumeGoalRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`validation_error` or `bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`not_found`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`conflict`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`app_outdated`"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`internal_error`"
+          }
+        },
+        "summary": "Resume a paused goal",
+        "tags": [
+          "goals"
         ]
       }
     },
@@ -6455,6 +8404,16 @@
             },
             "description": "`validation_error` or `bad_request`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -6557,6 +8516,16 @@
               }
             },
             "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -6666,6 +8635,16 @@
             },
             "description": "`unauthorized`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -6774,6 +8753,16 @@
               }
             },
             "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -6901,6 +8890,16 @@
             },
             "description": "`not_found`: no such MCP server"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -7019,6 +9018,16 @@
               }
             },
             "description": "`not_found`: no such MCP server"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -7154,6 +9163,16 @@
             },
             "description": "`not_found`: no such MCP server"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -7282,6 +9301,16 @@
             },
             "description": "`not_found`: no such MCP server"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -7403,6 +9432,16 @@
               }
             },
             "description": "`not_found`: no such MCP server"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -7541,6 +9580,16 @@
             },
             "description": "`not_found`: no such MCP server"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -7639,6 +9688,16 @@
               }
             },
             "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -7750,6 +9809,16 @@
             },
             "description": "`unauthorized`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -7859,6 +9928,16 @@
             },
             "description": "`unauthorized`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -7960,6 +10039,16 @@
               }
             },
             "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -8078,6 +10167,16 @@
             },
             "description": "`conflict`: memory limit reached"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -8195,6 +10294,16 @@
               }
             },
             "description": "`not_found`: no such memory"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -8322,6 +10431,16 @@
             },
             "description": "`not_found`: no such memory"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -8430,6 +10549,16 @@
               }
             },
             "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -8548,6 +10677,16 @@
             },
             "description": "`not_found`: not an assistant turn of the user's, or incognito"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -8647,6 +10786,16 @@
               }
             },
             "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -8762,6 +10911,16 @@
             },
             "description": "`unauthorized`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -8872,6 +11031,16 @@
             },
             "description": "`unauthorized`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -8971,6 +11140,16 @@
               }
             },
             "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -9079,6 +11258,16 @@
               }
             },
             "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -9197,6 +11386,16 @@
               }
             },
             "description": "`not_found`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {
@@ -9358,6 +11557,16 @@
             },
             "description": "`conflict`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -9508,6 +11717,16 @@
             },
             "description": "`conflict`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -9617,6 +11836,16 @@
             },
             "description": "`unauthorized`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -9689,6 +11918,16 @@
             },
             "description": "`validation_error` or `bad_request`"
           },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "426": {
             "content": {
               "application/json": {
@@ -9713,6 +11952,234 @@
         "summary": "Server info",
         "tags": [
           "server"
+        ]
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "description": "Returns effective default goal caps (user overrides falling back to\nserver env defaults) alongside the server's per-turn run limits.",
+        "operationId": "getSettings",
+        "parameters": [
+          {
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            }
+          },
+          {
+            "description": "`Bearer <session token>`.",
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`validation_error` or `bad_request`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`app_outdated`"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`internal_error`"
+          }
+        },
+        "summary": "Read default goal caps and server run limits",
+        "tags": [
+          "settings"
+        ]
+      },
+      "patch": {
+        "description": "Updates user-editable default goal caps applied to subsequent goals.\nOmitted fields remain unchanged; `null` resets a field to the server default.",
+        "operationId": "updateSettings",
+        "parameters": [
+          {
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            }
+          },
+          {
+            "description": "`Bearer <session token>`.",
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUserSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`validation_error`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`app_outdated`"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`internal_error`"
+          }
+        },
+        "summary": "Update default goal caps",
+        "tags": [
+          "settings"
         ]
       }
     },
@@ -9826,6 +12293,16 @@
               }
             },
             "description": "`unauthorized`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           },
           "426": {
             "content": {

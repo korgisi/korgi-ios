@@ -7,20 +7,6 @@ import os
 import SwiftUI
 import UIKit
 
-enum BotChatFilter: Equatable, Hashable {
-    case all
-    case regularOnly
-    case bot(id: String)
-
-    var queryParam: String? {
-        switch self {
-        case .all: nil
-        case .regularOnly: "none"
-        case .bot(let id): id
-        }
-    }
-}
-
 struct ChatUpdatedSignal: Equatable {
     let chatId: String
     let nonce: UUID
@@ -90,7 +76,6 @@ final class AppSessionController {
     var isPushRegisteredOnServer: Bool = false
 
     // Realtime & Routing State
-    var activeBotFilter: BotChatFilter = .all
     var activeChatId: String?
     var isOffline: Bool = false
     var isRefreshing: Bool = false
@@ -456,14 +441,6 @@ final class AppSessionController {
             )
             guard authSessionGeneration == generation else { return }
         }
-        if activeBotFilter != .all {
-            await reloadFilteredChats()
-        }
-    }
-
-    func setBotFilter(_ filter: BotChatFilter) async {
-        activeBotFilter = filter
-        await reloadFilteredChats()
     }
 
     func reloadFilteredChats() async {
@@ -471,10 +448,9 @@ final class AppSessionController {
         let generation = authSessionGeneration
         chatListReloadSequence += 1
         let expectedSequence = chatListReloadSequence
-        let filter = activeBotFilter
 
         do {
-            let list = try await apiClient.listChats(botId: filter.queryParam)
+            let list = try await apiClient.listChats()
             guard authSessionGeneration == generation,
                   chatListReloadSequence == expectedSequence
             else {
@@ -483,9 +459,7 @@ final class AppSessionController {
             isOffline = false
             cachedChatList = list
             reconcileLiveStatuses(against: list)
-            if filter == .all {
-                try? await offlineCache.saveChatList(list, for: serverURL)
-            }
+            try? await offlineCache.saveChatList(list, for: serverURL)
         } catch let error {
             guard authSessionGeneration == generation,
                   chatListReloadSequence == expectedSequence
@@ -500,14 +474,7 @@ final class AppSessionController {
                     else {
                         return
                     }
-                    switch filter {
-                    case .all:
-                        cachedChatList = cached
-                    case .regularOnly:
-                        cachedChatList = cached.filtered(query: "", regularOnly: true)
-                    case .bot(let id):
-                        cachedChatList = cached.filtered(query: "", botId: id)
-                    }
+                    cachedChatList = cached.filtered(query: "", regularOnly: true)
                 }
             }
         }
@@ -547,7 +514,7 @@ final class AppSessionController {
                         }
                     }
                     cachedBots = bots
-                    reconcileBotFilterAgainstCachedBots()
+                    reconcileLiveBotStatuses(against: bots)
                     try? await offlineCache.saveBots(bots, for: serverURL)
                     guard authSessionGeneration == generation,
                           refreshGeneration == botRefreshGeneration
@@ -625,6 +592,31 @@ final class AppSessionController {
         return updated
     }
 
+    @discardableResult
+    func resetBotConversation(id: String) async throws(KorgiAPIError) -> BotSummary {
+        let generation = authSessionGeneration
+        let reset = try await apiClient.resetBotConversation(id: id)
+        if authSessionGeneration == generation {
+            isOffline = false
+            botMutationVersion += 1
+            if let index = cachedBots.firstIndex(where: { $0.id == id }) {
+                cachedBots[index] = reset
+            } else {
+                cachedBots.append(reset)
+            }
+            liveRunStatusByChatId.removeValue(forKey: reset.chatId)
+            liveGoalStatusByChatId.removeValue(forKey: reset.chatId)
+            if let serverURL = activeSession?.serverURL {
+                try? await offlineCache.deleteChat(id: reset.chatId, for: serverURL)
+                try? await offlineCache.saveBots(cachedBots, for: serverURL)
+            }
+            lastBotUpdatedSignal = UUID()
+            lastChatUpdatedSignal = ChatUpdatedSignal(chatId: reset.chatId, nonce: UUID())
+            _ = await refreshNotifications()
+        }
+        return reset
+    }
+
     func deleteBot(id: String) async throws(KorgiAPIError) {
         let generation = authSessionGeneration
         let serverURL = activeSession?.serverURL
@@ -657,14 +649,14 @@ final class AppSessionController {
             isOffline = false
             botMutationVersion += 1
             botDeletionVersion += 1
+            let deletedBotChatIds = cachedBots
+                .filter { $0.id == id }
+                .map(\.chatId)
             confirmedDeletedBotIds.insert(id)
             cachedBots.removeAll { $0.id == id }
-            if activeBotFilter == .bot(id: id) {
-                activeBotFilter = .all
-            }
             let inMemoryBotChatIds = cachedChatList.allItems
                 .filter { $0.botId == id }
-                .map(\.id)
+                .map(\.id) + deletedBotChatIds
             cachedChatList = cachedChatList.removingChats(forBotId: id)
             for chatId in inMemoryBotChatIds {
                 liveRunStatusByChatId.removeValue(forKey: chatId)
@@ -824,11 +816,19 @@ final class AppSessionController {
         return !hadError
     }
 
-    private func reconcileBotFilterAgainstCachedBots() {
-        if case .bot(let botId) = activeBotFilter,
-           !cachedBots.contains(where: { $0.id == botId })
-        {
-            activeBotFilter = .all
+    private func reconcileLiveBotStatuses(against bots: [BotSummary]) {
+        let botsByChatId = Dictionary(uniqueKeysWithValues: bots.map { ($0.chatId, $0) })
+        for (chatId, goalSignal) in liveGoalStatusByChatId {
+            if let bot = botsByChatId[chatId],
+               bot.activeGoalStatus == goalSignal.status || bot.activeGoalStatus == nil
+            {
+                liveGoalStatusByChatId.removeValue(forKey: chatId)
+            }
+        }
+        for (chatId, runSignal) in liveRunStatusByChatId where runSignal.status == .waitingInput {
+            if let bot = botsByChatId[chatId], bot.waitingRunId == nil {
+                liveRunStatusByChatId.removeValue(forKey: chatId)
+            }
         }
     }
 
@@ -943,8 +943,9 @@ final class AppSessionController {
             .filter { $0.chatId == chatId && $0.isUnread }
             .map(\.id)
 
-        // If the chat list reports unread notifications we haven't loaded yet, fetch them first.
+        // If the chat list or bot roster reports unread notifications we haven't loaded yet, fetch them first.
         let chatReportsUnread = (cachedChatList.allItems.first(where: { $0.id == chatId })?.unreadNotificationCount ?? 0) > 0
+            || (cachedBots.first(where: { $0.chatId == chatId })?.unreadNotificationCount ?? 0) > 0
         var fetchSucceeded = true
         if unreadIds.isEmpty && chatReportsUnread {
             fetchSucceeded = await refreshNotifications()
@@ -960,6 +961,9 @@ final class AppSessionController {
                 cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
                     item.updating(unreadNotificationCount: 0)
                 }
+                updateCachedBot(forChatId: chatId) { bot in
+                    bot.updating(unreadNotificationCount: 0)
+                }
             }
             return
         }
@@ -969,6 +973,9 @@ final class AppSessionController {
         applyNotifications(NotificationListOrder.markingRead(ids: idSet, in: notifications))
         cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
             item.updating(unreadNotificationCount: 0)
+        }
+        updateCachedBot(forChatId: chatId) { bot in
+            bot.updating(unreadNotificationCount: 0)
         }
 
         var hadFailure = false
@@ -999,6 +1006,7 @@ final class AppSessionController {
 
         notificationMutationVersion += 1
         applyNotifications(NotificationListOrder.markingRead(ids: Set(unreadIds), in: notifications))
+        cachedBots = cachedBots.map { $0.updating(unreadNotificationCount: 0) }
         SystemPushManager.clearAllDeliveredNotifications()
 
         var hadFailure = false
@@ -1075,6 +1083,14 @@ final class AppSessionController {
         cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
             item.updating(unreadNotificationCount: remainingForChat)
         }
+        updateCachedBot(forChatId: chatId) { bot in
+            bot.updating(unreadNotificationCount: remainingForChat)
+        }
+    }
+
+    private func updateCachedBot(forChatId chatId: String, transform: (BotSummary) -> BotSummary) {
+        guard let index = cachedBots.firstIndex(where: { $0.chatId == chatId }) else { return }
+        cachedBots[index] = transform(cachedBots[index])
     }
 
     // MARK: - Push Relay & APNs Registration
@@ -1273,7 +1289,11 @@ final class AppSessionController {
     private func handleRealtimeEvent(_ event: RealtimeEvent) async {
         switch event {
         case .chatUpdated(let chatId):
-            await reloadFilteredChats()
+            if cachedBots.contains(where: { $0.chatId == chatId }) {
+                _ = await refreshBots()
+            } else {
+                await reloadFilteredChats()
+            }
             lastChatUpdatedSignal = ChatUpdatedSignal(chatId: chatId, nonce: UUID())
 
         case .botUpdated:
@@ -1308,9 +1328,16 @@ final class AppSessionController {
                 cachedChatList = cachedChatList.updatingItem(id: resolvedChatId) { item in
                     item.updating(activeGoalStatus: .some(sidebarStatus))
                 }
+                updateCachedBot(forChatId: resolvedChatId) { bot in
+                    bot.updating(activeGoalStatus: .some(sidebarStatus))
+                }
                 lastGoalUpdatedSignal = signal
             }
-            await reloadFilteredChats()
+            if let resolvedChatId, cachedBots.contains(where: { $0.chatId == resolvedChatId }) {
+                _ = await refreshBots()
+            } else {
+                await reloadFilteredChats()
+            }
 
         case .notificationCreated(let notification):
             if let notification {
@@ -1328,7 +1355,11 @@ final class AppSessionController {
             } else {
                 _ = await refreshNotifications()
             }
-            await reloadFilteredChats()
+            if let notification, cachedBots.contains(where: { $0.chatId == notification.chatId }) {
+                _ = await refreshBots()
+            } else {
+                await reloadFilteredChats()
+            }
 
         case .runStatus(let runId, let chatId, let status, let stopReason):
             chatListReloadSequence += 1
@@ -1345,19 +1376,32 @@ final class AppSessionController {
                 cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
                     item.updating(waitingRunId: .some(nil))
                 }
+                updateCachedBot(forChatId: chatId) { bot in
+                    bot.updating(waitingRunId: .some(nil))
+                }
             case .waitingInput:
                 liveRunStatusByChatId[chatId] = signal
                 cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
                     item.updating(waitingRunId: .some(runId))
+                }
+                updateCachedBot(forChatId: chatId) { bot in
+                    bot.updating(waitingRunId: .some(runId))
                 }
             case .completed, .aborted, .failed, .interrupted, .unknown:
                 liveRunStatusByChatId.removeValue(forKey: chatId)
                 cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
                     item.updating(waitingRunId: .some(nil))
                 }
+                updateCachedBot(forChatId: chatId) { bot in
+                    bot.updating(waitingRunId: .some(nil))
+                }
             }
             lastRunStatusSignal = signal
-            await reloadFilteredChats()
+            if cachedBots.contains(where: { $0.chatId == chatId }) {
+                _ = await refreshBots()
+            } else {
+                await reloadFilteredChats()
+            }
 
         case .unknown:
             break
@@ -1374,6 +1418,23 @@ final class AppSessionController {
             }
         }
         if let serverStatus = chat.activeGoalStatusEnum,
+           serverStatus.isNonTerminal
+        {
+            return serverStatus.rawValue
+        }
+        return nil
+    }
+
+    func effectiveGoalStatus(for bot: BotSummary) -> String? {
+        if let liveRaw = liveGoalStatusByChatId[bot.chatId]?.status?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !liveRaw.isEmpty
+        {
+            let liveStatus = GoalStatus(rawValue: liveRaw)
+            if liveStatus.isNonTerminal {
+                return liveStatus.rawValue
+            }
+        }
+        if let serverStatus = bot.activeGoalStatusEnum,
            serverStatus.isNonTerminal
         {
             return serverStatus.rawValue
@@ -1402,6 +1463,9 @@ final class AppSessionController {
         cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
             item.updating(activeGoalStatus: .some(sidebarStatus))
         }
+        updateCachedBot(forChatId: chatId) { bot in
+            bot.updating(activeGoalStatus: .some(sidebarStatus))
+        }
     }
 
     func isChatRunning(_ chatId: String) -> Bool {
@@ -1413,6 +1477,13 @@ final class AppSessionController {
             return true
         }
         return chat.waitingRunId != nil
+    }
+
+    func isBotWaitingInput(_ bot: BotSummary) -> Bool {
+        if liveRunStatusByChatId[bot.chatId]?.status == .waitingInput {
+            return true
+        }
+        return bot.waitingRunId != nil
     }
 
     func updateLocalChatWaitingState(chatId: String, waitingRunId: String?) {
@@ -1428,12 +1499,18 @@ final class AppSessionController {
             cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
                 item.updating(waitingRunId: .some(normalized))
             }
+            updateCachedBot(forChatId: chatId) { bot in
+                bot.updating(waitingRunId: .some(normalized))
+            }
         } else {
             if liveRunStatusByChatId[chatId]?.status == .waitingInput {
                 liveRunStatusByChatId.removeValue(forKey: chatId)
             }
             cachedChatList = cachedChatList.updatingItem(id: chatId) { item in
                 item.updating(waitingRunId: .some(nil))
+            }
+            updateCachedBot(forChatId: chatId) { bot in
+                bot.updating(waitingRunId: .some(nil))
             }
         }
     }
@@ -1696,7 +1773,7 @@ final class AppSessionController {
                 installedConfirmedBots = bots
             }
             self.cachedBots = bots
-            reconcileBotFilterAgainstCachedBots()
+            reconcileLiveBotStatuses(against: bots)
             self.lastBotUpdatedSignal = UUID()
         }
         if let chats = snapshot.chats, chatsEligible {
@@ -1739,7 +1816,6 @@ final class AppSessionController {
         liveRunStatusByChatId = [:]
         liveGoalStatusByChatId = [:]
         activeChatId = nil
-        activeBotFilter = .all
         isOffline = false
         lastBookmarkChangedSignal = nil
         lastChatUpdatedSignal = nil

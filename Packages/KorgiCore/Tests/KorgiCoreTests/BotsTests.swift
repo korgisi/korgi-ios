@@ -139,7 +139,7 @@ struct BotsTests {
                 return (
                     created,
                     Data(
-                        #"{"id":"bot-1","name":"Coder","description":"Swift expert","avatar":"💻","persona":"Write clean Swift.","defaultModelId":"anthropic/claude-sonnet-4","createdAt":"2026-12-04T10:00:00Z","updatedAt":"2026-12-04T10:00:00Z"}"#
+                        #"{"id":"bot-1","chatId":"chat-bot-1","name":"Coder","description":"Swift expert","avatar":"💻","persona":"Write clean Swift.","defaultModelId":"anthropic/claude-sonnet-4","unreadNotificationCount":0,"waitingRunId":null,"activeGoalStatus":null,"lastActivityAt":"2026-12-04T10:00:00Z","createdAt":"2026-12-04T10:00:00Z","updatedAt":"2026-12-04T10:00:00Z"}"#
                             .utf8
                     )
                 )
@@ -148,7 +148,7 @@ struct BotsTests {
                 return (
                     ok,
                     Data(
-                        #"{"id":"bot-1","name":"Coder","description":"Swift expert","avatar":"💻","persona":"Write clean Swift.","defaultModelId":"anthropic/claude-sonnet-4","createdAt":"2026-12-04T10:00:00Z","updatedAt":"2026-12-04T10:00:00Z"}"#
+                        #"{"id":"bot-1","chatId":"chat-bot-1","name":"Coder","description":"Swift expert","avatar":"💻","persona":"Write clean Swift.","defaultModelId":"anthropic/claude-sonnet-4","unreadNotificationCount":1,"waitingRunId":"run-1","activeGoalStatus":"active","lastActivityAt":"2026-12-04T10:01:00Z","createdAt":"2026-12-04T10:00:00Z","updatedAt":"2026-12-04T10:00:00Z"}"#
                             .utf8
                     )
                 )
@@ -157,9 +157,30 @@ struct BotsTests {
                 return (
                     ok,
                     Data(
-                        #"{"id":"bot-1","name":"Coder","description":"Swift expert","avatar":"💻","persona":"Write clean Swift.","defaultModelId":null,"createdAt":"2026-12-04T10:00:00Z","updatedAt":"2026-12-04T10:05:00Z"}"#
+                        #"{"id":"bot-1","chatId":"chat-bot-1","name":"Coder","description":"Swift expert","avatar":"💻","persona":"Write clean Swift.","defaultModelId":null,"unreadNotificationCount":0,"waitingRunId":null,"activeGoalStatus":null,"lastActivityAt":"2026-12-04T10:05:00Z","createdAt":"2026-12-04T10:00:00Z","updatedAt":"2026-12-04T10:05:00Z"}"#
                             .utf8
                     )
+                )
+
+            case ("POST", "/api/v1/bots/bot-1/reset"):
+                return (
+                    ok,
+                    Data(
+                        #"{"id":"bot-1","chatId":"chat-bot-1","name":"Coder","description":"Swift expert","avatar":"💻","persona":"Write clean Swift.","defaultModelId":null,"unreadNotificationCount":0,"waitingRunId":null,"activeGoalStatus":null,"lastActivityAt":"2026-12-04T10:06:00Z","createdAt":"2026-12-04T10:00:00Z","updatedAt":"2026-12-04T10:05:00Z"}"#
+                            .utf8
+                    )
+                )
+
+            case ("POST", "/api/v1/bots/bot-busy/reset"):
+                let conflict = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 409,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (
+                    conflict,
+                    Data(#"{"error":{"code":"conflict","message":"Bot has an active run"}}"#.utf8)
                 )
 
             case ("DELETE", "/api/v1/bots/bot-1"):
@@ -193,10 +214,15 @@ struct BotsTests {
             )
         )
         #expect(created.id == "bot-1")
+        #expect(created.chatId == "chat-bot-1")
         #expect(created.defaultModelId == "anthropic/claude-sonnet-4")
 
         let fetched = try await client.getBot(id: "bot-1")
         #expect(fetched.name == "Coder")
+        #expect(fetched.chatId == "chat-bot-1")
+        #expect(fetched.unreadNotificationCount == 1)
+        #expect(fetched.waitingRunId == "run-1")
+        #expect(fetched.activeGoalStatusEnum == .active)
 
         let updated = try await client.updateBot(
             id: "bot-1",
@@ -210,12 +236,23 @@ struct BotsTests {
         #expect(patchJSON["defaultModelId"] is NSNull)
         #expect(patchJSON.count == 1)
 
+        let reset = try await client.resetBotConversation(id: "bot-1")
+        #expect(reset.chatId == "chat-bot-1")
+        #expect(reset.unreadNotificationCount == 0)
+
         let deleted = try await client.deleteBot(id: "bot-1")
         #expect(deleted.ok == true)
 
         do {
             _ = try await client.createBot(CreateBotRequest(name: "Duplicate"))
             Issue.record("Expected 409 conflict on duplicate bot name")
+        } catch let error {
+            #expect(error.errorCode == .conflict)
+        }
+
+        do {
+            _ = try await client.resetBotConversation(id: "bot-busy")
+            Issue.record("Expected 409 conflict on resetting bot with active run")
         } catch let error {
             #expect(error.errorCode == .conflict)
         }

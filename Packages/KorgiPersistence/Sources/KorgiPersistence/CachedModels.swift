@@ -83,36 +83,51 @@ public final class CachedBot {
     @Attribute(.unique) public var cacheKey: String
     public var serverURL: String
     public var botId: String
+    public var chatId: String?
     public var sortOrder: Int
     public var name: String
     public var botDescription: String?
     public var persona: String?
     public var modelId: String?
     public var avatarEmoji: String?
+    public var unreadNotificationCount: Int?
+    public var waitingRunId: String?
+    public var activeGoalStatus: String?
+    public var lastActivityAt: Date?
     public var createdAt: Date?
     public var updatedAt: Date?
 
     public init(
         serverURL: String,
         botId: String,
+        chatId: String? = nil,
         sortOrder: Int,
         name: String,
         botDescription: String? = nil,
         persona: String?,
         modelId: String?,
         avatarEmoji: String?,
+        unreadNotificationCount: Int? = nil,
+        waitingRunId: String? = nil,
+        activeGoalStatus: String? = nil,
+        lastActivityAt: Date? = nil,
         createdAt: Date?,
         updatedAt: Date?
     ) {
         self.cacheKey = "\(serverURL)::\(botId)"
         self.serverURL = serverURL
         self.botId = botId
+        self.chatId = chatId
         self.sortOrder = sortOrder
         self.name = name
         self.botDescription = botDescription
         self.persona = persona
         self.modelId = modelId
         self.avatarEmoji = avatarEmoji
+        self.unreadNotificationCount = unreadNotificationCount
+        self.waitingRunId = waitingRunId
+        self.activeGoalStatus = activeGoalStatus
+        self.lastActivityAt = lastActivityAt
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }

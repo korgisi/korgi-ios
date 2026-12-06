@@ -6,25 +6,28 @@ import UIKit
 ///
 /// Features:
 /// - Clean static profile header with avatar, username, and connected server subtitle.
-/// - Compact top nav items (Bots / Create Korgi bot, Artifacts, Bookmarks, Notifications with unread badge).
-/// - Bot filter strip when bots exist (`All`, `Regular`, per-bot).
-/// - Server-grouped recency sections (`Pinned`, `Today`, `This Week`, `This Month`, `Older`) with
-///   smooth icon-only swipe actions, long-press context menu, and haptics (Pin/Unpin, Rename, Delete).
+/// - Compact top nav items (Artifacts, Bookmarks, Notifications with unread badge).
+/// - Persistent Bots roster directly above conversations (with `+` create button, live presence,
+///   and context actions for Edit, Memory, Reset conversation, Delete).
+/// - Server-grouped recency sections (`Pinned`, `Today`, `This Week`, `This Month`, `Older`) for
+///   regular chats with smooth icon-only swipe actions, long-press context menu, and haptics.
 /// - Floating bottom dock: Settings circular button, crisp Search pill, and solid New Chat button.
 struct SidebarView: View {
     @Bindable var controller: AppSessionController
     let session: ActiveServerSession
     let selectedChatId: String?
-    let isBotsSelected: Bool
+    let selectedBotId: String?
     let isBookmarksSelected: Bool
     var isDrawerOpen: Bool = true
     var onRowSwipeActiveChange: (Bool) -> Void = { _ in }
     let onSelectChat: (ChatListItem) -> Void
-    let onStartNewChat: (BotSummary?) -> Void
+    let onSelectBot: (BotSummary) -> Void
+    let onStartNewChat: () -> Void
     let onDeletedActiveChat: (String) -> Void
-    let onOpenBots: () -> Void
+    let onCreateBot: () -> Void
     let onEditBot: (BotSummary) -> Void
     let onManageBotMemory: (BotSummary) -> Void
+    let onResetBotConversation: (BotSummary) -> Void
     let onOpenBookmarks: () -> Void
     let onOpenNotifications: () -> Void
     let onOpenSettings: () -> Void
@@ -38,14 +41,23 @@ struct SidebarView: View {
     @State private var chatToRename: ChatListItem?
     @State private var renameText: String = ""
     @State private var chatToDelete: ChatListItem?
+    @State private var botToReset: BotSummary?
+    @State private var botToDelete: BotSummary?
     @State private var actionErrorMessage: String?
 
-    private var botsById: [String: BotSummary] {
-        Dictionary(uniqueKeysWithValues: controller.cachedBots.map { ($0.id, $0) })
+    private var displayedBots: [BotSummary] {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return controller.cachedBots }
+        return controller.cachedBots.filter { bot in
+            let nameMatch = bot.name.lowercased().contains(trimmed)
+            let descMatch = bot.description?.lowercased().contains(trimmed) ?? false
+            let modelMatch = bot.defaultModelId?.lowercased().contains(trimmed) ?? false
+            return nameMatch || descMatch || modelMatch
+        }
     }
 
     private var displayedChats: ChatList {
-        controller.cachedChatList.filtered(query: searchQuery)
+        controller.cachedChatList.filtered(query: searchQuery, regularOnly: true)
     }
 
     private var displayUsername: String {
@@ -69,16 +81,15 @@ struct SidebarView: View {
                         .padding(.top, 2)
                         .padding(.bottom, 6)
 
-                    if !controller.cachedBots.isEmpty {
-                        botFilterSection
-                            .padding(.horizontal, 14)
-                            .padding(.bottom, 8)
-                    }
+                    botsRosterSection
+                        .padding(.bottom, 4)
 
                     if displayedChats.isEmpty {
-                        emptyConversationsRow
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
+                        if searchQuery.isEmpty || displayedBots.isEmpty {
+                            emptyConversationsRow
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
+                        }
                     } else {
                         chatSection(titleKey: "home.section.pinned", items: displayedChats.pinned)
                         chatSection(titleKey: "home.section.today", items: displayedChats.today)
@@ -159,6 +170,44 @@ struct SidebarView: View {
             }
         }
         .alert(
+            NSLocalizedString("bots.reset.title", comment: ""),
+            isPresented: Binding(
+                get: { botToReset != nil },
+                set: { if !$0 { botToReset = nil } }
+            )
+        ) {
+            Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {
+                botToReset = nil
+            }
+            Button(NSLocalizedString("bots.reset.confirm", comment: ""), role: .destructive) {
+                if let bot = botToReset {
+                    botToReset = nil
+                    onResetBotConversation(bot)
+                }
+            }
+        } message: {
+            Text(String(format: NSLocalizedString("bots.reset.message", comment: ""), botToReset?.name ?? ""))
+        }
+        .alert(
+            NSLocalizedString("bots.delete.title", comment: ""),
+            isPresented: Binding(
+                get: { botToDelete != nil },
+                set: { if !$0 { botToDelete = nil } }
+            )
+        ) {
+            Button(NSLocalizedString("common.cancel", comment: ""), role: .cancel) {
+                botToDelete = nil
+            }
+            Button(NSLocalizedString("bots.delete.confirm", comment: ""), role: .destructive) {
+                if let bot = botToDelete {
+                    botToDelete = nil
+                    performDeleteBot(bot)
+                }
+            }
+        } message: {
+            Text(String(format: NSLocalizedString("bots.delete.message", comment: ""), botToDelete?.name ?? ""))
+        }
+        .alert(
             NSLocalizedString("sidebar.error.title", comment: ""),
             isPresented: Binding(
                 get: { actionErrorMessage != nil },
@@ -206,28 +255,6 @@ struct SidebarView: View {
 
     private var quickNavSection: some View {
         VStack(alignment: .leading, spacing: 1) {
-            if controller.cachedBots.isEmpty {
-                quickNavRow(
-                    icon: "sparkles",
-                    title: NSLocalizedString("chat.empty.create_bot", comment: ""),
-                    isSelected: isBotsSelected
-                ) {
-                    closeAnyOpenSwipe()
-                    onOpenBots()
-                }
-            } else {
-                quickNavRow(
-                    icon: "sparkles",
-                    title: NSLocalizedString("sidebar.nav.bots", comment: ""),
-                    badgeCount: controller.cachedBots.count,
-                    badgeStyle: .neutral,
-                    isSelected: isBotsSelected
-                ) {
-                    closeAnyOpenSwipe()
-                    onOpenBots()
-                }
-            }
-
             quickNavRow(
                 icon: "square.stack.3d.up",
                 title: NSLocalizedString("sidebar.nav.artifacts", comment: "")
@@ -321,99 +348,211 @@ struct SidebarView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Bot Filter Strip (visible when bots exist)
+    // MARK: - Persistent Bots Roster (Always Visible in Drawer)
 
-    private var botFilterSection: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                filterPill(
-                    title: NSLocalizedString("sidebar.filter.all", comment: ""),
-                    icon: nil,
-                    isSelected: controller.activeBotFilter == .all
-                ) {
-                    Task { await controller.setBotFilter(.all) }
-                }
+    @ViewBuilder
+    private var botsRosterSection: some View {
+        if searchQuery.isEmpty || !displayedBots.isEmpty {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(NSLocalizedString("sidebar.nav.bots", comment: ""))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.textMuted)
+                        .accessibilityAddTraits(.isHeader)
 
-                filterPill(
-                    title: NSLocalizedString("sidebar.filter.regular", comment: ""),
-                    icon: nil,
-                    isSelected: controller.activeBotFilter == .regularOnly
-                ) {
-                    Task { await controller.setBotFilter(.regularOnly) }
-                }
+                    Spacer()
 
-                ForEach(controller.cachedBots) { bot in
-                    filterPill(
-                        title: bot.name,
-                        icon: bot.avatar ?? "🤖",
-                        isSelected: controller.activeBotFilter == .bot(id: bot.id)
-                    ) {
-                        Task { await controller.setBotFilter(.bot(id: bot.id)) }
+                    Button {
+                        closeAnyOpenSwipe()
+                        triggerHaptic(.light)
+                        onCreateBot()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(KorgiTheme.textSecondary)
+                            .frame(width: 24, height: 24)
+                            .background(KorgiTheme.surfaceSubtle, in: Circle())
+                            .contentShape(Circle())
                     }
-                    .contextMenu {
-                        Button {
-                            onStartNewChat(bot)
-                        } label: {
-                            Label(
-                                String(format: NSLocalizedString("sidebar.bot.new_chat", comment: ""), bot.name),
-                                systemImage: "square.and.pencil"
-                            )
-                        }
+                    .buttonStyle(.plain)
+                    .disabled(controller.isOffline)
+                    .accessibilityLabel(NSLocalizedString("chat.empty.create_bot", comment: ""))
+                    .accessibilityIdentifier("sidebar.bots.add_button")
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+                .padding(.bottom, 3)
 
-                        Button {
-                            onEditBot(bot)
-                        } label: {
-                            Label(
-                                NSLocalizedString("bots.action.edit", comment: ""),
-                                systemImage: "slider.horizontal.3"
-                            )
-                        }
+                if controller.cachedBots.isEmpty {
+                    Button {
+                        closeAnyOpenSwipe()
+                        triggerHaptic(.light)
+                        onCreateBot()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "sparkles")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(KorgiTheme.primary)
+                                .frame(width: 30, height: 30)
+                                .background(KorgiTheme.primarySoft, in: Circle())
+                                .accessibilityHidden(true)
 
-                        Button {
-                            onManageBotMemory(bot)
-                        } label: {
-                            Label(
-                                NSLocalizedString("bots.action.manage_memory", comment: ""),
-                                systemImage: "brain.head.profile"
-                            )
+                            Text(NSLocalizedString("chat.empty.create_bot", comment: ""))
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(KorgiTheme.textSecondary)
+
+                            Spacer(minLength: 4)
                         }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(controller.isOffline)
+                    .padding(.horizontal, 10)
+                    .accessibilityIdentifier("sidebar.bots.create_empty_button")
+                } else {
+                    ForEach(displayedBots) { bot in
+                        botRosterRow(bot)
+                            .padding(.horizontal, 10)
                     }
                 }
             }
-            .padding(.vertical, 2)
         }
     }
 
-    private func filterPill(
-        title: String,
-        icon: String?,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let icon {
-                    Text(icon).font(.caption)
+    private func botRosterRow(_ bot: BotSummary) -> some View {
+        let isSelected = selectedBotId == bot.id
+        let isConfirmingDelete = botToDelete?.id == bot.id
+        let goalStatusRaw = controller.effectiveGoalStatus(for: bot)
+
+        return Button {
+            closeAnyOpenSwipe()
+            triggerHaptic(.light)
+            onSelectBot(bot)
+        } label: {
+            HStack(alignment: .center, spacing: 10) {
+                BotAvatarCircle(avatar: bot.avatar, size: 32)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(bot.name)
+                        .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                        .lineLimit(1)
+
+                    if let goalStatusRaw, !goalStatusRaw.isEmpty {
+                        sidebarGoalStatusBadge(rawStatus: goalStatusRaw, chatId: bot.chatId)
+                    } else if let description = bot.description?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !description.isEmpty
+                    {
+                        Text(description)
+                            .font(.caption2)
+                            .foregroundStyle(KorgiTheme.textMuted)
+                            .lineLimit(1)
+                    }
                 }
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if controller.isBotWaitingInput(bot) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "hand.raised.fill")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.orange.opacity(0.14), in: Capsule())
+                    .accessibilityLabel(NSLocalizedString("sidebar.badge.waiting_input", comment: ""))
+                    .accessibilityIdentifier("sidebar.bot.\(bot.id).waiting_badge")
+                } else if controller.isChatRunning(bot.chatId) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(KorgiTheme.primary)
+                        .accessibilityLabel(NSLocalizedString("sidebar.badge.running", comment: ""))
+                } else if bot.unreadNotificationCount > 0 {
+                    Circle()
+                        .fill(KorgiTheme.primary)
+                        .frame(width: 7, height: 7)
+                        .accessibilityLabel(NSLocalizedString("notifications.unread_badge", comment: ""))
+                }
             }
-            .foregroundStyle(isSelected ? KorgiTheme.primary : KorgiTheme.textSecondary)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                isSelected ? KorgiTheme.primarySoft : KorgiTheme.surfaceSubtle,
-                in: Capsule()
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? KorgiTheme.selectionTint
+                            : (isConfirmingDelete ? Color.red.opacity(0.08) : Color.clear)
+                    )
             )
-            .overlay(
-                Capsule().stroke(
-                    isSelected ? KorgiTheme.primary.opacity(0.35) : KorgiTheme.border.opacity(0.6),
-                    lineWidth: 0.7
-                )
-            )
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    TaperedLeftAccentBar()
+                        .fill(KorgiTheme.primary)
+                        .frame(width: 3.5)
+                        .padding(.vertical, 6)
+                        .padding(.leading, 2)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("sidebar.bot_row.\(bot.id)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .contextMenu {
+            Button {
+                triggerHaptic(.light)
+                closeAnyOpenSwipe()
+                onEditBot(bot)
+            } label: {
+                Label(
+                    NSLocalizedString("bots.action.edit", comment: ""),
+                    systemImage: "slider.horizontal.3"
+                )
+            }
+
+            Button {
+                triggerHaptic(.light)
+                closeAnyOpenSwipe()
+                onManageBotMemory(bot)
+            } label: {
+                Label(
+                    NSLocalizedString("bots.action.manage_memory", comment: ""),
+                    systemImage: "brain.head.profile"
+                )
+            }
+
+            Button {
+                triggerHaptic(.light)
+                closeAnyOpenSwipe()
+                botToReset = bot
+            } label: {
+                Label(
+                    NSLocalizedString("bots.action.reset_conversation", comment: ""),
+                    systemImage: "arrow.counterclockwise"
+                )
+            }
+            .disabled(controller.isOffline)
+
+            Divider()
+
+            Button(role: .destructive) {
+                triggerHaptic(.medium)
+                closeAnyOpenSwipe()
+                botToDelete = bot
+            } label: {
+                Label(
+                    NSLocalizedString("bots.action.delete", comment: ""),
+                    systemImage: "trash"
+                )
+            }
+            .disabled(controller.isOffline)
+        }
     }
 
     // MARK: - Grouped Conversations
@@ -548,9 +687,6 @@ struct SidebarView: View {
     private func chatRowContent(_ chat: ChatListItem) -> some View {
         let isSelected = chat.id == selectedChatId
         let isConfirmingDelete = chatToDelete?.id == chat.id
-        let bot = chat.botId.flatMap { botsById[$0] }
-        let resolvedBotName = chat.botName ?? bot?.name
-        let resolvedBotAvatar = chat.botAvatar ?? bot?.avatar
 
         return HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
@@ -570,20 +706,6 @@ struct SidebarView: View {
                     Text(formattedTimestamp(chat.updatedAt))
                         .font(.caption2)
                         .foregroundStyle(KorgiTheme.textMuted)
-
-                    if let resolvedBotName {
-                        HStack(spacing: 3) {
-                            if let resolvedBotAvatar {
-                                Text(resolvedBotAvatar).font(.caption2)
-                            }
-                            Text(resolvedBotName)
-                                .font(.caption2.weight(.medium))
-                        }
-                        .foregroundStyle(KorgiTheme.textSecondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(KorgiTheme.surface.opacity(0.75), in: Capsule())
-                    }
 
                     if let goalStatusRaw = controller.effectiveGoalStatus(for: chat), !goalStatusRaw.isEmpty {
                         sidebarGoalStatusBadge(rawStatus: goalStatusRaw, chatId: chat.id)
@@ -732,13 +854,7 @@ struct SidebarView: View {
             Button {
                 closeAnyOpenSwipe()
                 triggerHaptic(.light)
-                let botForNewChat: BotSummary?
-                if case .bot(let botId) = controller.activeBotFilter {
-                    botForNewChat = botsById[botId]
-                } else {
-                    botForNewChat = nil
-                }
-                onStartNewChat(botForNewChat)
+                onStartNewChat()
             } label: {
                 Image(systemName: "square.and.pencil")
                     .font(.body.weight(.semibold))
@@ -792,6 +908,19 @@ struct SidebarView: View {
                 try await controller.pinOrUnpinChat(chat)
             } catch {
                 actionErrorMessage = NSLocalizedString("sidebar.error.pin", comment: "")
+            }
+        }
+    }
+
+    private func performDeleteBot(_ bot: BotSummary) {
+        Task {
+            do {
+                try await controller.deleteBot(id: bot.id)
+                triggerHaptic(.medium)
+            } catch let error as KorgiAPIError {
+                actionErrorMessage = BotAPIErrorFormatter.deleteErrorMessage(for: error)
+            } catch {
+                actionErrorMessage = NSLocalizedString("bots.error.delete", comment: "")
             }
         }
     }

@@ -83,35 +83,50 @@ public struct StoredChatDetailRecord: Equatable, Sendable {
 public struct StoredBotRecord: Equatable, Sendable {
     public let serverURL: String
     public let botId: String
+    public let chatId: String?
     public let sortOrder: Int
     public let name: String
     public let botDescription: String?
     public let persona: String?
     public let modelId: String?
     public let avatarEmoji: String?
+    public let unreadNotificationCount: Int
+    public let waitingRunId: String?
+    public let activeGoalStatus: String?
+    public let lastActivityAt: Date?
     public let createdAt: Date?
     public let updatedAt: Date?
 
     public init(
         serverURL: String,
         botId: String,
+        chatId: String? = nil,
         sortOrder: Int,
         name: String,
         botDescription: String? = nil,
         persona: String?,
         modelId: String?,
         avatarEmoji: String?,
+        unreadNotificationCount: Int = 0,
+        waitingRunId: String? = nil,
+        activeGoalStatus: String? = nil,
+        lastActivityAt: Date? = nil,
         createdAt: Date?,
         updatedAt: Date?
     ) {
         self.serverURL = serverURL
         self.botId = botId
+        self.chatId = chatId
         self.sortOrder = sortOrder
         self.name = name
         self.botDescription = botDescription
         self.persona = persona
         self.modelId = modelId
         self.avatarEmoji = avatarEmoji
+        self.unreadNotificationCount = max(0, unreadNotificationCount)
+        self.waitingRunId = waitingRunId
+        self.activeGoalStatus = activeGoalStatus
+        self.lastActivityAt = lastActivityAt
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }

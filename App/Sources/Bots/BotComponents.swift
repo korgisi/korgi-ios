@@ -89,6 +89,28 @@ struct BotModelBadgeView: View {
 
 /// Shared helper for formatting bot API errors strictly by `ApiErrorCode`.
 enum BotAPIErrorFormatter {
+    static func resetErrorMessage(for error: KorgiAPIError) -> String {
+        switch error {
+        case .transport where error.isOfflineError:
+            return NSLocalizedString("offline.banner", comment: "")
+        case .serverError(_, let body):
+            switch body.code {
+            case .conflict:
+                return NSLocalizedString("bots.error.reset_active_run", comment: "")
+            case .notFound:
+                return NSLocalizedString("bots.error.not_found", comment: "")
+            default:
+                return NSLocalizedString("bots.error.reset", comment: "")
+            }
+        case .unauthorized:
+            return NSLocalizedString("login.session_expired", comment: "")
+        case .appOutdated:
+            return NSLocalizedString("update.message", comment: "")
+        default:
+            return NSLocalizedString("bots.error.reset", comment: "")
+        }
+    }
+
     static func deleteErrorMessage(for error: KorgiAPIError) -> String {
         switch error {
         case .transport where error.isOfflineError:
