@@ -2354,6 +2354,16 @@ struct KorgiAppTests {
         #expect(summary?.id == "chat-branched-99")
         #expect(summary?.title == "Branched Chat")
         #expect(branchedMessageIds.withLock { $0 } == ["msg-a-branch"])
+        // Branched chat is optimistically added to the sidebar and seeded detail carries messages immediately
+        #expect(controller.cachedChatList.allItems.contains(where: { $0.id == "chat-branched-99" }))
+        if let summary {
+            let seeded = regularVM.seededBranchedDetail(for: summary, upTo: assistantMsg.id)
+            #expect(seeded.messages.map(\.id) == ["msg-u-1", "msg-a-branch"])
+            #expect(seeded.messages.allSatisfy { $0.isForked && $0.bookmarkedAt == nil && $0.runId == nil })
+            let branchedVM = ChatViewModel(controller: controller, initialDetail: seeded)
+            #expect(branchedVM.hasMessages)
+            #expect(branchedVM.hasResolvedInitialMessages)
+        }
 
         // Incognito chat hides Branch and Bookmark while keeping Copy/Retry
         let incognitoDetail = ChatDetail(
@@ -3374,6 +3384,357 @@ struct KorgiAppTests {
             defaults.removePersistentDomain(forName: suiteName)
         })
     }
+
+    @Test("Sidebar renameChat and deleteChat update cachedChatList optimistically before server responds and roll back on error")
+    @MainActor
+    func optimisticSidebarRenameAndDeleteWithRollback() async throws {
+        let now = Date()
+        let renameEntered = AsyncTestSignal()
+        let releaseRename = DispatchSemaphore(value: 0)
+        let deleteEntered = AsyncTestSignal()
+        let releaseDelete = DispatchSemaphore(value: 0)
+        let failDelete = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "PATCH", path == "/api/v1/chats/chat-1" {
+                renameEntered.signal()
+                _ = releaseRename.wait(timeout: .now() + 2.0)
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"error":{"code":"internal_error","message":"boom"}}"#.utf8)
+                )
+            }
+
+            if method == "DELETE", path == "/api/v1/chats/chat-1" {
+                deleteEntered.signal()
+                _ = releaseDelete.wait(timeout: .now() + 2.0)
+                if failDelete.withLock({ $0 }) {
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        Data(#"{"error":{"code":"conflict","message":"active run"}}"#.utf8)
+                    )
+                }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"ok":true}"#.utf8)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer {
+            releaseRename.signal()
+            releaseDelete.signal()
+            cleanup()
+        }
+
+        let item = ChatListItem(
+            id: "chat-1",
+            title: "Original Title",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0
+        )
+        controller.cachedChatList = ChatList(today: [item])
+
+        // 1. Optimistic rename updates immediately while PATCH is still blocked, then rolls back on 500
+        let renameTask = Task { try await controller.renameChat(id: "chat-1", title: "Renamed Instantly") }
+        try await renameEntered.wait(timeout: .seconds(2))
+        #expect(controller.cachedChatList.today.first?.title == "Renamed Instantly")
+        releaseRename.signal()
+        do {
+            try await renameTask.value
+            Issue.record("Expected rename to fail")
+        } catch {}
+        #expect(controller.cachedChatList.today.first?.title == "Original Title")
+
+        // 2. Optimistic delete removes row immediately while DELETE is blocked, then rolls back on 409 conflict
+        failDelete.withLock { $0 = true }
+        let failedDeleteTask = Task { try await controller.deleteChat(id: "chat-1") }
+        try await deleteEntered.wait(timeout: .seconds(2))
+        #expect(controller.cachedChatList.allItems.isEmpty)
+        releaseDelete.signal()
+        do {
+            try await failedDeleteTask.value
+            Issue.record("Expected delete to fail with conflict")
+        } catch {}
+        #expect(controller.cachedChatList.allItems.map(\.id) == ["chat-1"])
+
+        // 3. New chat vs existing chat without initialDetail initial-resolution flag
+        let freshVM = ChatViewModel(controller: controller)
+        #expect(freshVM.hasResolvedInitialMessages)
+        let uncachedExistingVM = ChatViewModel(controller: controller, chatId: "chat-1")
+        #expect(!uncachedExistingVM.hasResolvedInitialMessages)
+    }
+
+    @Test("Transactional optimistic updates: confirmed base + overlay isolates pending deletes, overlapping renames, first-send rows, and stale refreshes")
+    @MainActor
+    func transactionalOptimisticMutationInvariants() async throws {
+        let now = Date()
+        let botDeleteEntered = AsyncTestSignal()
+        let releaseBotDelete = DispatchSemaphore(value: 0)
+        let sessionRefreshEntered = AsyncTestSignal()
+        let releaseSessionRefresh = DispatchSemaphore(value: 0)
+        let renameEntered = AsyncTestSignal()
+        let releaseRename = DispatchSemaphore(value: 0)
+        let secondRenameEntered = AsyncTestSignal()
+        let releaseSecondRename = DispatchSemaphore(value: 0)
+        let deleteChatEntered = AsyncTestSignal()
+        let releaseDeleteChat = DispatchSemaphore(value: 0)
+        let firstSendEntered = AsyncTestSignal()
+        let releaseFirstSend = DispatchSemaphore(value: 0)
+        let chatsRequestCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let renameRequestCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let blockFirstChatsFetch = OSAllocatedUnfairLock<Bool>(initialState: true)
+        let failDeleteChat = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let chatDeletedOnServer = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        let botA = BotSummary(id: "bot-a", chatId: "chat-bot-a", name: "BotA", createdAt: now, updatedAt: now)
+        let botB = BotSummary(id: "bot-b", chatId: "chat-bot-b", name: "BotB", createdAt: now, updatedAt: now)
+        let regularChat = ChatListItem(
+            id: "chat-tx-1",
+            title: "Server Title",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0
+        )
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "DELETE", path == "/api/v1/bots/bot-b" {
+                botDeleteEntered.signal()
+                if releaseBotDelete.wait(timeout: .now() + 2.0) == .timedOut {
+                    Issue.record("Timed out waiting to release DELETE /api/v1/bots/bot-b")
+                    throw URLError(.timedOut)
+                }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"error":{"code":"conflict","message":"active run"}}"#.utf8)
+                )
+            }
+
+            if method == "POST", path == "/api/v1/bots/bot-a/reset" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(botA)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats" {
+                let count = chatsRequestCount.withLock { c -> Int in
+                    c += 1
+                    return c
+                }
+                if count == 1 && blockFirstChatsFetch.withLock({ $0 }) {
+                    sessionRefreshEntered.signal()
+                    if releaseSessionRefresh.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release stale GET /api/v1/chats")
+                        throw URLError(.timedOut)
+                    }
+                    // Stale pre-deletion snapshot still includes regularChat
+                    let list = ChatList(today: [regularChat])
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        try KorgiCoding.makeEncoder().encode(list)
+                    )
+                }
+                let deleted = chatDeletedOnServer.withLock { $0 }
+                let list = ChatList(today: deleted ? [] : [regularChat])
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(list)
+                )
+            }
+
+            if method == "DELETE", path == "/api/v1/chats/chat-tx-1" {
+                if failDeleteChat.withLock({ $0 }) {
+                    deleteChatEntered.signal()
+                    if releaseDeleteChat.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release DELETE /api/v1/chats/chat-tx-1")
+                        throw URLError(.timedOut)
+                    }
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 409, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                        Data(#"{"error":{"code":"conflict","message":"active run"}}"#.utf8)
+                    )
+                }
+                chatDeletedOnServer.withLock { $0 = true }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"ok":true}"#.utf8)
+                )
+            }
+
+            if method == "PATCH", path == "/api/v1/chats/chat-tx-1" {
+                let count = renameRequestCount.withLock { c -> Int in
+                    c += 1
+                    return c
+                }
+                if count == 1 {
+                    renameEntered.signal()
+                    if releaseRename.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release first PATCH /api/v1/chats/chat-tx-1")
+                        throw URLError(.timedOut)
+                    }
+                } else {
+                    secondRenameEntered.signal()
+                    if releaseSecondRename.wait(timeout: .now() + 2.0) == .timedOut {
+                        Issue.record("Timed out waiting to release second PATCH /api/v1/chats/chat-tx-1")
+                        throw URLError(.timedOut)
+                    }
+                }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"error":{"code":"internal_error","message":"failed"}}"#.utf8)
+                )
+            }
+
+            if method == "POST", path.hasPrefix("/api/v1/chats/"), path.hasSuffix("/messages") {
+                firstSendEntered.signal()
+                if releaseFirstSend.wait(timeout: .now() + 2.0) == .timedOut {
+                    Issue.record("Timed out waiting to release POST /messages")
+                    throw URLError(.timedOut)
+                }
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"error":{"code":"internal_error","message":"failed before create"}}"#.utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/server" {
+                let info = ServerInfo(name: "Korgi", version: "0.2.0", minAppVersion: nil, features: ServerFeatures(push: false, mcp: true))
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(info)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/me" {
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(#"{"id":"u1","username":"admin"}"#.utf8)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer {
+            releaseBotDelete.signal()
+            releaseSessionRefresh.signal()
+            releaseRename.signal()
+            releaseSecondRename.signal()
+            releaseDeleteChat.signal()
+            releaseFirstSend.signal()
+            cleanup()
+        }
+        let serverURL = try #require(controller.activeSession?.serverURL)
+
+        // 1. Optimistic deleteBot hides botB without marking confirmed, preserves active draft,
+        //    and sibling resetBotConversation(botA) persists confirmed inventory still retaining botB.
+        controller.cachedBots = [botA, botB]
+        let botVM = ChatViewModel(controller: controller, chatId: "chat-bot-b", initialTitle: botB.name, botId: botB.id, bot: botB)
+        botVM.composerText = "Important unsent draft"
+
+        let botDeleteTask = Task { try await controller.deleteBot(id: botB.id) }
+        try await botDeleteEntered.wait(timeout: .seconds(2))
+        #expect(controller.cachedBots.map(\.id) == [botA.id])
+        #expect(!controller.confirmedDeletedBotIds.contains(botB.id))
+        botVM.syncActiveBot(from: controller.cachedBots)
+        #expect(botVM.activeBotId == botB.id)
+        #expect(botVM.composerText == "Important unsent draft")
+
+        _ = try await controller.resetBotConversation(id: botA.id)
+        let persistedBotsDuringPendingDelete = try await controller.offlineCache.loadBots(for: serverURL)
+        #expect(Set(persistedBotsDuringPendingDelete.map(\.id)) == Set([botA.id, botB.id]))
+
+        releaseBotDelete.signal()
+        do {
+            try await botDeleteTask.value
+            Issue.record("Expected deleteBot to fail with 409")
+        } catch {}
+        #expect(controller.cachedBots.map(\.id) == [botA.id, botB.id])
+        #expect(!controller.confirmedDeletedBotIds.contains(botB.id))
+        #expect(botVM.composerText == "Important unsent draft")
+
+        // 2. Overlapping failed renames ("Server Title" -> "First" -> "Second") plus overlapping
+        //    failed delete restore the confirmed "Server Title" (never a rejected speculative title),
+        //    and concurrent reloadFilteredChats never writes speculative titles to disk.
+        blockFirstChatsFetch.withLock { $0 = false }
+        controller.cachedChatList = ChatList(today: [regularChat])
+        let renameTask1 = Task { try await controller.renameChat(id: "chat-tx-1", title: "First") }
+        try await renameEntered.wait(timeout: .seconds(2))
+        #expect(controller.cachedChatList.today.first?.title == "First")
+
+        let renameTask2 = Task { try await controller.renameChat(id: "chat-tx-1", title: "Second") }
+        try await secondRenameEntered.wait(timeout: .seconds(2))
+        #expect(controller.cachedChatList.today.first?.title == "Second")
+
+        await controller.reloadFilteredChats()
+        #expect(controller.cachedChatList.today.first?.title == "Second")
+        let cachedOnDisk = try await controller.offlineCache.loadChatList(for: serverURL)
+        #expect(cachedOnDisk.today.first?.title == "Server Title")
+
+        failDeleteChat.withLock { $0 = true }
+        let overlappingDeleteTask = Task { try await controller.deleteChat(id: "chat-tx-1") }
+        try await deleteChatEntered.wait(timeout: .seconds(2))
+        #expect(controller.cachedChatList.allItems.isEmpty)
+
+        releaseRename.signal()
+        releaseSecondRename.signal()
+        do { try await renameTask1.value; Issue.record("Expected rename 1 to fail") } catch {}
+        do { try await renameTask2.value; Issue.record("Expected rename 2 to fail") } catch {}
+
+        releaseDeleteChat.signal()
+        do { try await overlappingDeleteTask.value; Issue.record("Expected delete to fail with 409") } catch {}
+        #expect(controller.cachedChatList.today.first?.title == "Server Title")
+
+        // 3. Stale refreshAuthenticatedSession started before deleteChat cannot resurrect the deleted chat.
+        failDeleteChat.withLock { $0 = false }
+        chatsRequestCount.withLock { $0 = 0 }
+        blockFirstChatsFetch.withLock { $0 = true }
+        let staleRefreshTask = Task { await controller.refreshAuthenticatedSession(for: serverURL) }
+        try await sessionRefreshEntered.wait(timeout: .seconds(2))
+        try await controller.deleteChat(id: "chat-tx-1")
+        releaseSessionRefresh.signal()
+        await staleRefreshTask.value
+        #expect(!controller.cachedChatList.allItems.contains(where: { $0.id == "chat-tx-1" }))
+
+        // 4. First-send inserts a pending row that survives reloadFilteredChats in memory without
+        //    being persisted to disk, then rolls back cleanly when POST /messages fails with 500.
+        blockFirstChatsFetch.withLock { $0 = false }
+        let newChatVM = ChatViewModel(controller: controller)
+        let newChatId = newChatVM.chatId
+        await newChatVM.sendPrompt("Hello before failure")
+        try await firstSendEntered.wait(timeout: .seconds(2))
+        #expect(controller.cachedChatList.allItems.contains(where: { $0.id == newChatId }))
+
+        await controller.reloadFilteredChats()
+        #expect(controller.cachedChatList.allItems.contains(where: { $0.id == newChatId }))
+        let persistedDuringPendingSend = try await controller.offlineCache.loadChatList(for: serverURL)
+        #expect(!persistedDuringPendingSend.allItems.contains(where: { $0.id == newChatId }))
+
+        releaseFirstSend.signal()
+        await newChatVM.waitForActiveStream()
+        #expect(!controller.cachedChatList.allItems.contains(where: { $0.id == newChatId }))
+        #expect(!newChatVM.isExistingChat)
+    }
+
+    // MARK: - Helpers
 
     private static func emptyOKResponse(for request: URLRequest) -> (HTTPURLResponse, Data) {
         let path = request.url?.path ?? ""

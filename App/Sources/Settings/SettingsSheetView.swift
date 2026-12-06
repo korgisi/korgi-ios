@@ -839,6 +839,7 @@ struct SettingsSheetView: View {
         .background(.ultraThinMaterial, in: Capsule())
         .overlay(Capsule().stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75))
         .shadow(color: .black.opacity(0.08), radius: 12, y: 3)
+        .keepKeyboardOpenOnTap()
         .padding(.horizontal, 18)
         .padding(.top, 6)
         .padding(.bottom, 14)

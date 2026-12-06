@@ -63,6 +63,7 @@ final class ChatViewModel {
     private(set) var isBranching: Bool = false
     private(set) var isLoadingChat: Bool = false
     private(set) var hasLoadedChatFromServer: Bool = false
+    private(set) var hasResolvedInitialMessages: Bool = true
     private(set) var isOffline: Bool = false
     private(set) var inlineError: String?
     private(set) var toast: KorgiToast?
@@ -385,9 +386,11 @@ final class ChatViewModel {
             self.todos = initialDetail.todos
             self.pendingRequests = initialDetail.pendingRequests
             self.activeGoal = initialDetail.activeGoal ?? initialGoalDetail
+            self.hasResolvedInitialMessages = true
         } else {
             self.chatId = chatId ?? ClientIDGenerator.makeID()
             self.isExistingChat = chatId != nil
+            self.hasResolvedInitialMessages = (chatId == nil)
             self.title = initialTitle ?? Self.newChatPlaceholderTitle
             self.selectedModelId = initialModelId
             self.isIncognito = isIncognito
@@ -406,9 +409,15 @@ final class ChatViewModel {
     // MARK: - Lifecycle (Open / Foreground Reattach / Disappear)
 
     func openChat() async {
-        guard isExistingChat else { return }
+        guard isExistingChat else {
+            hasResolvedInitialMessages = true
+            return
+        }
         syncGoalStatusFromController()
         await loadFromCacheIfAllowed()
+        if !storedMessages.isEmpty {
+            hasResolvedInitialMessages = true
+        }
         if !isIncognito {
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -416,6 +425,7 @@ final class ChatViewModel {
             }
         }
         await reloadChatAndAttachIfActive()
+        hasResolvedInitialMessages = true
     }
 
     /// Called when returning to foreground (`scenePhase == .active`) or after SSE reconnect.
@@ -460,6 +470,7 @@ final class ChatViewModel {
         isGoalBannerHighlighted = false
         storedMessages = []
         hasLoadedChatFromServer = false
+        hasResolvedInitialMessages = true
         streamingTurn = nil
         queuedMessages = []
         todos = []
@@ -631,6 +642,7 @@ final class ChatViewModel {
         isGoalBannerHighlighted = false
         storedMessages = []
         hasLoadedChatFromServer = true
+        hasResolvedInitialMessages = true
         streamingTurn = nil
         queuedMessages = []
         todos = []
@@ -1201,11 +1213,6 @@ final class ChatViewModel {
         await sendPrompt(trimmed, fileParts: fileParts, mode: overrideMode ?? queueMode)
     }
 
-    func sendSuggestion(_ prompt: String) async {
-        guard !isOffline else { return }
-        await sendPrompt(prompt)
-    }
-
     func retryLastPrompt() async {
         guard !isOffline else { return }
         guard lastFailedPrompt != nil || !lastFailedFileParts.isEmpty else { return }
@@ -1246,6 +1253,7 @@ final class ChatViewModel {
         }
 
         let startGeneration = chatGeneration
+        let startSessionGeneration = controller.currentAuthSessionGeneration
         let sourceChatId = chatId
         isBranching = true
         defer {
@@ -1259,11 +1267,14 @@ final class ChatViewModel {
                 id: sourceChatId,
                 messageId: message.id
             )
-            guard chatGeneration == startGeneration else { return nil }
-            isOffline = false
-            Task { @MainActor [weak self] in
-                await self?.controller.reloadFilteredChats()
+            guard chatGeneration == startGeneration,
+                  controller.currentAuthSessionGeneration == startSessionGeneration
+            else {
+                return nil
             }
+            isOffline = false
+            controller.insertConfirmedChat(branched, expectedSessionGeneration: startSessionGeneration)
+            controller.scheduleBackgroundChatListReload()
             return branched
         } catch let error {
             guard chatGeneration == startGeneration else { return nil }
@@ -1283,6 +1294,40 @@ final class ChatViewModel {
             }
             return nil
         }
+    }
+
+    /// Builds an immediate optimistic `ChatDetail` snapshot for a branched chat from this chat's
+    /// already-loaded messages up to and including `branchMessageId` so the new chat opens with
+    /// its message history rendered on frame 1 instead of flashing an empty state.
+    func seededBranchedDetail(for summary: ChatSummary, upTo branchMessageId: String) -> ChatDetail {
+        let prefixMessages: [ChatMessage]
+        if let branchIndex = storedMessages.firstIndex(where: { $0.id == branchMessageId }) {
+            prefixMessages = storedMessages[...branchIndex].map { msg in
+                ChatMessage(
+                    id: msg.id,
+                    role: msg.role,
+                    parts: msg.parts,
+                    metadata: msg.metadata,
+                    runId: nil,
+                    isForked: true,
+                    createdAt: msg.createdAt,
+                    bookmarkedAt: nil
+                )
+            }
+        } else {
+            prefixMessages = []
+        }
+        return ChatDetail(
+            id: summary.id,
+            botId: summary.botId,
+            title: summary.title,
+            modelId: summary.modelId,
+            isIncognito: summary.isIncognito,
+            pinnedAt: summary.pinnedAt,
+            createdAt: summary.createdAt,
+            updatedAt: summary.updatedAt,
+            messages: prefixMessages
+        )
     }
 
     private func precedingUserMessage(before assistantMessageId: String) -> ChatMessage? {
@@ -1411,7 +1456,25 @@ final class ChatViewModel {
         }
 
         let wasNewChat = !isExistingChat
+        let insertedOptimisticChat = wasNewChat && !isIncognito && resolvedBotId == nil
+        let startSessionGeneration = controller.currentAuthSessionGeneration
         isExistingChat = true
+        if insertedOptimisticChat {
+            let now = Date()
+            controller.insertPendingChat(
+                ChatSummary(
+                    id: chatId,
+                    botId: nil,
+                    title: title,
+                    modelId: requestModelId ?? effectiveModelId,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now
+                ),
+                expectedSessionGeneration: startSessionGeneration
+            )
+        }
 
         // If the chat is waiting on pending question requests, sending a normal chat message
         // answers those pending questions ("The user replied instead: …") and resumes the run.
@@ -1462,11 +1525,19 @@ final class ChatViewModel {
         streamAttachGeneration += 1
         streamTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            var serverAcceptedNewChat = false
             do {
                 let connection = try await self.controller.streamClient.sendMessage(
                     chatId: initiatingChatId,
                     request: request
                 )
+                serverAcceptedNewChat = true
+                if insertedOptimisticChat {
+                    self.controller.confirmPendingChat(
+                        id: initiatingChatId,
+                        expectedSessionGeneration: startSessionGeneration
+                    )
+                }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
                 }
@@ -1498,8 +1569,17 @@ final class ChatViewModel {
                 }
                 await self.consumeStream(connection, wasNewChat: wasNewChat)
             } catch let error as KorgiAPIError {
+                if insertedOptimisticChat && !serverAcceptedNewChat {
+                    self.controller.removePendingChat(
+                        id: initiatingChatId,
+                        expectedSessionGeneration: startSessionGeneration
+                    )
+                }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
+                }
+                if insertedOptimisticChat && !serverAcceptedNewChat {
+                    self.isExistingChat = false
                 }
                 if !pendingQuestionsToAnswer.isEmpty {
                     self.requestMutationVersion += 1
@@ -1516,8 +1596,17 @@ final class ChatViewModel {
                     failedGoalMode: shouldStartGoal
                 )
             } catch {
+                if insertedOptimisticChat && !serverAcceptedNewChat {
+                    self.controller.removePendingChat(
+                        id: initiatingChatId,
+                        expectedSessionGeneration: startSessionGeneration
+                    )
+                }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
+                }
+                if insertedOptimisticChat && !serverAcceptedNewChat {
+                    self.isExistingChat = false
                 }
                 if !pendingQuestionsToAnswer.isEmpty {
                     self.requestMutationVersion += 1

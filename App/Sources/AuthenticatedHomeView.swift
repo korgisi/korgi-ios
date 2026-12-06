@@ -287,6 +287,9 @@ struct AuthenticatedHomeView: View {
                         if !isDrawerOpen {
                             // Open via left-edge swipe
                             if value.startLocation.x <= 32, value.translation.width > 0 {
+                                if drawerDragOffset == 0 {
+                                    KeyboardDismiss.dismiss()
+                                }
                                 drawerDragOffset = min(drawerWidth, value.translation.width)
                             }
                         } else if !isSidebarRowSwiping, value.translation.width < 0 {
@@ -336,9 +339,11 @@ struct AuthenticatedHomeView: View {
             onStartNewChat: {
                 startNewChat()
             },
-            onDeletedActiveChat: { _ in
-                activeChatViewModel.resetForNewChat()
-                syncActiveChatId()
+            onDeletedActiveChat: { deletedChatId in
+                if activeChatViewModel.isExistingChat && activeChatViewModel.chatId == deletedChatId {
+                    activeChatViewModel.resetForNewChat()
+                    syncActiveChatId()
+                }
             },
             onCreateBot: {
                 setDrawer(open: false)
@@ -406,30 +411,35 @@ struct AuthenticatedHomeView: View {
             viewModel: sourceViewModel,
             showDrawerButton: showDrawerButton,
             onOpenDrawer: { setDrawer(open: true) },
-            onOpenNotifications: { isNotificationsPresented = true },
-            onCreateBotTapped: {
-                botEditorMode = .create
+            onOpenNotifications: {
+                KeyboardDismiss.dismiss()
+                isNotificationsPresented = true
             },
             onEditBotTapped: { bot in
+                KeyboardDismiss.dismiss()
                 botEditorMode = .edit(bot)
             },
             onManageBotMemoryTapped: { bot in
+                KeyboardDismiss.dismiss()
                 botMemorySheetBot = bot
             },
             onResetBotConversationTapped: { bot in
+                KeyboardDismiss.dismiss()
                 performResetBotConversation(bot)
             },
             onTapModelPicker: {
+                KeyboardDismiss.dismiss()
                 withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.12)) {
                     isModelPickerPresented = true
                 }
             },
             onOpenGoalLimitsSettings: {
+                KeyboardDismiss.dismiss()
                 settingsInitialDestination = .goalLimits
                 isSettingsPresented = true
             },
-            onOpenBranchedChat: { summary in
-                openBranchedChat(summary, from: sourceViewModel)
+            onOpenBranchedChat: { seededDetail in
+                openBranchedChat(seededDetail, from: sourceViewModel)
             }
         )
     }
@@ -633,23 +643,19 @@ struct AuthenticatedHomeView: View {
         }
     }
 
-    private func openBranchedChat(_ summary: ChatSummary, from sourceViewModel: ChatViewModel) {
+    private func openBranchedChat(_ seededDetail: ChatDetail, from sourceViewModel: ChatViewModel) {
         guard activeDestination == .chat, activeChatViewModel === sourceViewModel else {
             return
         }
         bookmarksViewModel.cancelPendingNavigation()
         activeChatViewModel.disconnectStream()
-        let bot = summary.botId.flatMap { botId in
+        let bot = seededDetail.botId.flatMap { botId in
             controller.cachedBots.first { $0.id == botId }
         }
         let nextViewModel = ChatViewModel(
             controller: controller,
-            chatId: summary.id,
-            initialTitle: summary.title,
-            initialModelId: summary.modelId,
-            isIncognito: summary.isIncognito,
-            botId: summary.botId,
-            bot: bot
+            bot: bot,
+            initialDetail: seededDetail
         )
         nextViewModel.showToast(
             NSLocalizedString("chat.action.branched", comment: ""),
@@ -695,6 +701,7 @@ struct AuthenticatedHomeView: View {
     }
 
     private func setDrawer(open: Bool) {
+        KeyboardDismiss.dismiss()
         if !open {
             isSidebarRowSwiping = false
         }

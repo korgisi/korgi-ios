@@ -4,7 +4,6 @@ import SwiftUI
 struct ChatComposerView: View {
     @Bindable var viewModel: ChatViewModel
     let availableModels: ModelList?
-    var focusRequestToken: Int = 0
     let onPickPhotoLibrary: () -> Void
     let onPickCamera: () -> Void
     let onPickFiles: () -> Void
@@ -81,6 +80,7 @@ struct ChatComposerView: View {
                 .padding(.top, 16)
                 .padding(.bottom, 4)
                 .contentShape(Rectangle())
+                .keepKeyboardOpenOnTap()
                 .onTapGesture {
                     if !viewModel.isOffline {
                         isComposerFocused = true
@@ -240,11 +240,6 @@ struct ChatComposerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 6)
         .padding(.bottom, 10)
-        .onChange(of: focusRequestToken) { _, newValue in
-            if newValue > 0 && !viewModel.isOffline {
-                isComposerFocused = true
-            }
-        }
     }
 
     private var goalModeToggleButton: some View {

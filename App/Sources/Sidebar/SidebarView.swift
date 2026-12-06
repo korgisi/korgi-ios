@@ -5,7 +5,6 @@ import UIKit
 /// Grok-inspired sidebar & sliding drawer in Korgi's warm color system.
 ///
 /// Features:
-/// - Clean static profile header with avatar, username, and connected server subtitle.
 /// - Compact top nav items (Artifacts, Bookmarks, Notifications with unread badge).
 /// - Persistent Bots roster directly above conversations (with `+` create button, live presence,
 ///   and context actions for Edit, Memory, Reset conversation, Delete).
@@ -60,25 +59,13 @@ struct SidebarView: View {
         controller.cachedChatList.filtered(query: searchQuery, regularOnly: true)
     }
 
-    private var displayUsername: String {
-        controller.me?.username ?? session.username ?? "admin"
-    }
-
-    private var avatarInitials: String {
-        let trimmed = displayUsername.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = trimmed.first else { return "K" }
-        return String(first).uppercased()
-    }
-
     var body: some View {
         VStack(spacing: 0) {
-            headerBar
-
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     quickNavSection
                         .padding(.horizontal, 10)
-                        .padding(.top, 2)
+                        .padding(.top, 8)
                         .padding(.bottom, 6)
 
                     botsRosterSection
@@ -101,8 +88,8 @@ struct SidebarView: View {
                     Spacer(minLength: 14)
                 }
                 .animation(
-                    reduceMotion ? nil : .spring(duration: 0.34, bounce: 0.06),
-                    value: displayedChats
+                    (reduceMotion || !searchQuery.isEmpty) ? nil : .easeOut(duration: 0.2),
+                    value: controller.cachedChatList
                 )
             }
             .scrollIndicators(.hidden)
@@ -136,6 +123,7 @@ struct SidebarView: View {
         }
         .onChange(of: isDrawerOpen) { _, open in
             if !open {
+                KeyboardDismiss.dismiss()
                 openSwipedChatId = nil
                 draggingSwipedChatId = nil
             }
@@ -222,35 +210,6 @@ struct SidebarView: View {
         }
     }
 
-    // MARK: - Top Header (Static Profile Identity)
-
-    private var headerBar: some View {
-        HStack(spacing: 10) {
-            Text(avatarInitials)
-                .font(.subheadline.bold())
-                .foregroundStyle(.white)
-                .frame(width: 34, height: 34)
-                .background(KorgiTheme.primary, in: Circle())
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(displayUsername)
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(KorgiTheme.textPrimary)
-                    .lineLimit(1)
-                Text(session.serverName ?? session.serverURL.host)
-                    .font(.caption)
-                    .foregroundStyle(KorgiTheme.textMuted)
-                    .lineLimit(1)
-            }
-
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
-    }
-
     // MARK: - Quick Nav Rows
 
     private var quickNavSection: some View {
@@ -259,6 +218,7 @@ struct SidebarView: View {
                 icon: "square.stack.3d.up",
                 title: NSLocalizedString("sidebar.nav.artifacts", comment: "")
             ) {
+                KeyboardDismiss.dismiss()
                 closeAnyOpenSwipe()
                 onOpenComingSoon(
                     NSLocalizedString("sidebar.nav.artifacts", comment: ""),
@@ -271,6 +231,7 @@ struct SidebarView: View {
                 title: NSLocalizedString("sidebar.nav.bookmarks", comment: ""),
                 isSelected: isBookmarksSelected
             ) {
+                KeyboardDismiss.dismiss()
                 closeAnyOpenSwipe()
                 onOpenBookmarks()
             }
@@ -281,6 +242,7 @@ struct SidebarView: View {
                 badgeCount: controller.unreadNotificationCount,
                 badgeStyle: .accent
             ) {
+                KeyboardDismiss.dismiss()
                 closeAnyOpenSwipe()
                 onOpenNotifications()
             }
@@ -363,6 +325,7 @@ struct SidebarView: View {
                     Spacer()
 
                     Button {
+                        KeyboardDismiss.dismiss()
                         closeAnyOpenSwipe()
                         triggerHaptic(.light)
                         onCreateBot()
@@ -385,6 +348,7 @@ struct SidebarView: View {
 
                 if controller.cachedBots.isEmpty {
                     Button {
+                        KeyboardDismiss.dismiss()
                         closeAnyOpenSwipe()
                         triggerHaptic(.light)
                         onCreateBot()
@@ -428,6 +392,7 @@ struct SidebarView: View {
         let isUnresolvedOffline = bot.chatId == nil && controller.isOffline
 
         return Button {
+            KeyboardDismiss.dismiss()
             closeAnyOpenSwipe()
             triggerHaptic(.light)
             onSelectBot(bot)
@@ -602,6 +567,7 @@ struct SidebarView: View {
                             }
                         },
                         onSelect: {
+                            KeyboardDismiss.dismiss()
                             onSelectChat(chat)
                         },
                         onPinToggle: {
@@ -681,7 +647,6 @@ struct SidebarView: View {
                     } message: {
                         Text(NSLocalizedString("sidebar.delete.message", comment: ""))
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
             }
         }
@@ -804,6 +769,7 @@ struct SidebarView: View {
     private var bottomDock: some View {
         HStack(spacing: 10) {
             Button {
+                KeyboardDismiss.dismiss()
                 closeAnyOpenSwipe()
                 onOpenSettings()
             } label: {
@@ -853,8 +819,10 @@ struct SidebarView: View {
             .background(KorgiTheme.surface.opacity(0.94), in: Capsule())
             .overlay(Capsule().stroke(KorgiTheme.border.opacity(0.45), lineWidth: 0.75))
             .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
+            .keepKeyboardOpenOnTap()
 
             Button {
+                KeyboardDismiss.dismiss()
                 closeAnyOpenSwipe()
                 triggerHaptic(.light)
                 onStartNewChat()

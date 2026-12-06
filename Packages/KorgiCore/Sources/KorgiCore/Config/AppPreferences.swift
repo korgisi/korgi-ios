@@ -54,7 +54,9 @@ public struct ModelProviderInfo: Equatable, Hashable, Sendable {
 
     public init(modelId: String) {
         let parts = modelId.split(separator: "/", maxSplits: 1)
-        let rawSlug = parts.count == 2 ? String(parts[0]).lowercased() : "openrouter"
+        let rawPrefix = parts.count == 2 ? String(parts[0]).lowercased() : "openrouter"
+        let strippedSlug = rawPrefix.drop(while: { $0 == "~" })
+        let rawSlug = strippedSlug.isEmpty ? "openrouter" : String(strippedSlug)
         self.slug = rawSlug
 
         switch rawSlug {

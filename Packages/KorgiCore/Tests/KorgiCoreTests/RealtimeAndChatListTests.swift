@@ -330,4 +330,51 @@ struct RealtimeAndChatListTests {
         #expect(revertedT1.today.first?.title == "Renamed Chat")
         #expect(revertedT1.today.first?.isPinned == false)
     }
+
+    @Test("ChatList.removingChat and inserting maintain recency buckets and deduplicate")
+    func chatListRemoveAndInsert() {
+        let now = Date()
+        let olderDate = now.addingTimeInterval(-45 * 86_400)
+        let todayItem = ChatListItem(
+            id: "c1",
+            title: "Today Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0
+        )
+        let olderItem = ChatListItem(
+            id: "c2",
+            title: "Older Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: olderDate,
+            updatedAt: olderDate,
+            unreadNotificationCount: 0
+        )
+        let summary = ChatSummary(
+            id: "c3",
+            title: "Branched Chat",
+            modelId: "~deepseek/deepseek-flash-latest",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now.addingTimeInterval(10),
+            updatedAt: now.addingTimeInterval(10)
+        )
+
+        let base = ChatList(today: [todayItem], older: [olderItem])
+        let withoutC1 = base.removingChat(id: "c1")
+        #expect(withoutC1.today.isEmpty)
+        #expect(withoutC1.older.map(\.id) == ["c2"])
+
+        let withBranch = base.inserting(ChatListItem.from(summary), now: now)
+        #expect(withBranch.today.map(\.id) == ["c3", "c1"])
+        #expect(withBranch.older.map(\.id) == ["c2"])
+
+        let restored = withoutC1.inserting(todayItem, now: now)
+        #expect(restored.today.map(\.id) == ["c1"])
+    }
 }
