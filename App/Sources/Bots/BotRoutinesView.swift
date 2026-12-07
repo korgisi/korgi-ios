@@ -7,16 +7,22 @@ struct BotRoutinesView: View {
 
     @State private var routines: [BotRoutine] = []
     @State private var isLoading = false
-    @State private var errorMessage: String?
+    @State private var loadErrorMessage: String?
+    @State private var mutationErrorMessage: String?
     @State private var mutatingIds: Set<String> = []
     @State private var pendingDeleteRoutine: BotRoutine?
     @State private var loadGeneration = 0
     @State private var mutationVersion = 0
+    @State private var needsReloadAfterMutation = false
+
+    private var displayedErrorMessage: String? {
+        mutationErrorMessage ?? loadErrorMessage
+    }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 20) {
-                if let errorMessage {
+                if let errorMessage = displayedErrorMessage {
                     SettingsStatusBanner(message: errorMessage, tone: .error)
                 }
 
@@ -220,6 +226,7 @@ struct BotRoutinesView: View {
         loadGeneration += 1
         let generation = loadGeneration
         let startingMutation = mutationVersion
+        let startedWhileMutating = !mutatingIds.isEmpty
         isLoading = true
         defer {
             if generation == loadGeneration {
@@ -228,12 +235,30 @@ struct BotRoutinesView: View {
         }
         do {
             let loaded = try await controller.apiClient.listBotRoutines(botId: bot.id)
-            guard generation == loadGeneration, mutationVersion == startingMutation else { return }
+            guard generation == loadGeneration else { return }
+            if startedWhileMutating || mutationVersion != startingMutation || !mutatingIds.isEmpty {
+                if mutatingIds.isEmpty {
+                    Task { await loadRoutines() }
+                } else {
+                    needsReloadAfterMutation = true
+                }
+                return
+            }
             routines = loaded
-            errorMessage = nil
+            loadErrorMessage = nil
         } catch {
             guard generation == loadGeneration else { return }
-            errorMessage = routineErrorMessage(for: error)
+            loadErrorMessage = routineErrorMessage(for: error)
+        }
+    }
+
+    @MainActor
+    private func finishMutation(id: String) {
+        mutatingIds.remove(id)
+        mutationVersion += 1
+        if mutatingIds.isEmpty && needsReloadAfterMutation {
+            needsReloadAfterMutation = false
+            Task { await loadRoutines() }
         }
     }
 
@@ -242,8 +267,8 @@ struct BotRoutinesView: View {
         guard !mutatingIds.contains(routine.id) else { return }
         mutatingIds.insert(routine.id)
         mutationVersion += 1
-        errorMessage = nil
-        defer { mutatingIds.remove(routine.id) }
+        mutationErrorMessage = nil
+        defer { finishMutation(id: routine.id) }
 
         do {
             let updated: BotRoutine = if enabled {
@@ -255,7 +280,7 @@ struct BotRoutinesView: View {
                 routines[idx] = updated
             }
         } catch {
-            errorMessage = routineErrorMessage(for: error)
+            mutationErrorMessage = routineErrorMessage(for: error)
         }
     }
 
@@ -264,14 +289,14 @@ struct BotRoutinesView: View {
         guard !mutatingIds.contains(routine.id) else { return }
         mutatingIds.insert(routine.id)
         mutationVersion += 1
-        errorMessage = nil
-        defer { mutatingIds.remove(routine.id) }
+        mutationErrorMessage = nil
+        defer { finishMutation(id: routine.id) }
 
         do {
             _ = try await controller.apiClient.deleteBotRoutine(botId: bot.id, routineId: routine.id)
             routines.removeAll { $0.id == routine.id }
         } catch {
-            errorMessage = routineErrorMessage(for: error)
+            mutationErrorMessage = routineErrorMessage(for: error)
         }
     }
 

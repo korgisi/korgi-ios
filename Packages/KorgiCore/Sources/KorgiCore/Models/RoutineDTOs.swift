@@ -134,6 +134,9 @@ public enum CronScheduleFormatter {
         if tz.isEmpty || tz.uppercased() == "UTC" {
             return tz.isEmpty ? base : "\(base) (UTC)"
         }
+        if tz.hasPrefix("Etc/") {
+            return "\(base) (\(tz))"
+        }
         let shortTz = tz.split(separator: "/").last.map { String($0).replacingOccurrences(of: "_", with: " ") } ?? tz
         return "\(base) (\(shortTz))"
     }
@@ -144,19 +147,21 @@ public enum CronScheduleFormatter {
         guard parts.count == 5 else { return trimmed }
         let (minute, hour, dom, month, dow) = (parts[0], parts[1], parts[2], parts[3], parts[4])
 
-        // Every N minutes: */N * * * *
+        // Every N minutes: */N * * * * (only when N evenly divides 60)
         if minute.hasPrefix("*/"),
            let step = Int(minute.dropFirst(2)),
            step > 0,
+           60 % step == 0,
            hour == "*", dom == "*", month == "*", dow == "*" {
             return step == 1 ? "Every minute" : "Every \(step) minutes"
         }
 
-        // Every N hours: 0 */N * * *
+        // Every N hours: 0 */N * * * (only when N evenly divides 24)
         if minute == "0",
            hour.hasPrefix("*/"),
            let step = Int(hour.dropFirst(2)),
            step > 0,
+           24 % step == 0,
            dom == "*", month == "*", dow == "*" {
             return step == 1 ? "Every hour" : "Every \(step) hours"
         }

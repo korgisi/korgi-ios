@@ -35,10 +35,16 @@ struct RoutinesTests {
         #expect(CronScheduleFormatter.describeCron("30 18 * * *") == "Daily at 6:30 PM")
         #expect(CronScheduleFormatter.describeCron("*/15 * * * *") == "Every 15 minutes")
         #expect(CronScheduleFormatter.describeCron("0 */2 * * *") == "Every 2 hours")
+        #expect(CronScheduleFormatter.describeCron("*/7 * * * *") == "*/7 * * * *")
+        #expect(CronScheduleFormatter.describeCron("0 */5 * * *") == "0 */5 * * *")
         #expect(CronScheduleFormatter.describeCron("0 9 1 * *") == "0 9 1 * *")
         #expect(
             CronScheduleFormatter.describe(cron: "0 8 * * 1-5", timezone: "America/New_York")
                 == "Weekdays at 8:00 AM (New York)"
+        )
+        #expect(
+            CronScheduleFormatter.describe(cron: "0 8 * * 1-5", timezone: "Etc/GMT+5")
+                == "Weekdays at 8:00 AM (Etc/GMT+5)"
         )
     }
 
