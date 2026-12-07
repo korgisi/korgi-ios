@@ -267,12 +267,15 @@ final class ChatViewModel {
         pendingRequests.contains { $0.status == .pending }
     }
 
-    /// Pending requests plus recently answered requests kept visible while sibling requests remain
-    /// or while the resumed turn is streaming, in deterministic order.
+    /// Pending requests plus recently answered requests kept visible only while sibling requests
+    /// remain waiting on user input (once processing resumes or no pending requests remain,
+    /// answered cards disappear cleanly).
     var displayPendingRequests: [PendingRunRequest] {
         var byId: [String: PendingRunRequest] = [:]
-        for request in locallyAnsweredRequests {
-            byId[request.id] = request
+        if !isStreaming && hasActivePendingRequests {
+            for request in locallyAnsweredRequests {
+                byId[request.id] = request
+            }
         }
         for request in pendingRequests where request.status == .pending {
             if requestSubmissionStates[request.id]?.answeredRecord == nil {
@@ -291,9 +294,11 @@ final class ChatViewModel {
         request.status == .answered || requestSubmissionStates[request.id]?.answeredRecord != nil
     }
 
-    /// Answered requests kept visible in chronological position above the resumed streaming turn.
+    /// Answered requests kept visible while sibling requests on the same run are still waiting;
+    /// hidden once no pending requests remain or the resumed turn is streaming.
     var answeredDisplayRequests: [PendingRunRequest] {
-        displayPendingRequests.filter { isDisplayRequestAnswered($0) }
+        guard !isStreaming, hasActivePendingRequests else { return [] }
+        return displayPendingRequests.filter { isDisplayRequestAnswered($0) }
     }
 
     /// Active pending requests displayed below the current streaming turn for immediate interaction.
@@ -1527,9 +1532,7 @@ final class ChatViewModel {
         streamingTurnStartedAt = Date()
         streamingTurn = StreamingTurnState(
             runId: previousWaitingRunId ?? freshMessageId,
-            runStatus: .running,
-            speakingBotName: activeBot?.name,
-            speakingBotAvatar: activeBot?.avatarEmoji
+            runStatus: .running
         )
         isStreaming = true
 
@@ -1792,9 +1795,7 @@ final class ChatViewModel {
             streamingTurnStartedAt = Date()
             streamingTurn = StreamingTurnState(
                 runId: effectiveRunId,
-                runStatus: .running,
-                speakingBotName: activeBot?.name,
-                speakingBotAvatar: activeBot?.avatarEmoji
+                runStatus: .running
             )
             isStreaming = true
 
@@ -1996,9 +1997,7 @@ final class ChatViewModel {
         streamingTurnStartedAt = Date()
         streamingTurn = StreamingTurnState(
             runId: runId,
-            runStatus: .running,
-            speakingBotName: activeBot?.name,
-            speakingBotAvatar: activeBot?.avatarEmoji
+            runStatus: .running
         )
         isStreaming = true
 
@@ -2138,9 +2137,7 @@ final class ChatViewModel {
     private func consumeStreamCore(_ connection: RunStreamConnection) async -> Bool {
         var staging = streamingTurn ?? StreamingTurnState(
             runId: connection.metadata.effectiveRunId ?? activeRunId,
-            runStatus: .running,
-            speakingBotName: activeBot?.name,
-            speakingBotAvatar: activeBot?.avatarEmoji
+            runStatus: .running
         )
         staging.queuedMessages = queuedMessages
         var lastCommitTime = DispatchTime.now().uptimeNanoseconds
@@ -2236,9 +2233,7 @@ final class ChatViewModel {
                 self.streamingTurnStartedAt = Date()
                 self.streamingTurn = StreamingTurnState(
                     runId: attachedRunId,
-                    runStatus: .running,
-                    speakingBotName: self.activeBot?.name,
-                    speakingBotAvatar: self.activeBot?.avatarEmoji
+                    runStatus: .running
                 )
                 await self.consumeStream(connection, wasNewChat: false)
             } catch {

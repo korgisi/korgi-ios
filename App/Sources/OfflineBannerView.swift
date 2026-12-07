@@ -19,6 +19,11 @@ struct OfflineBannerView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(.orange.opacity(0.12))
+        .background(.orange.opacity(0.14))
+        .background(KorgiTheme.background.opacity(0.75))
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
     }
 }

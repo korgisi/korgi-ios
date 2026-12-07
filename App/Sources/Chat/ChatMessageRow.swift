@@ -1,7 +1,7 @@
 import KorgiCore
 import SwiftUI
 
-/// Renders a stored `ChatMessage` (`user`, `assistant`, or `data`) with multi-bot attribution,
+/// Renders a stored `ChatMessage` (`user`, `assistant`, or `data`) with
 /// attachments, scheduled-trigger pills, compaction dividers, stop-reason footers, and a single
 /// per-message action row (Copy, Retry, Branch, Bookmark, More/Inspect Run, Sources).
 struct StoredMessageRow: View {
@@ -109,10 +109,6 @@ struct StoredMessageRow: View {
         let sourcesAllowed = !presentation.sources.isEmpty && onOpenSources != nil
 
         return VStack(alignment: .leading, spacing: 8) {
-            if let botName = speakingBotName {
-                BotAttributionHeader(name: botName, avatar: speakingBotAvatar)
-            }
-
             if activityAllowed, let onOpenActivity {
                 TurnActivitySummaryLink(
                     presentation: presentation,
@@ -402,14 +398,6 @@ struct StoredMessageRow: View {
         }
     }
 
-    private var speakingBotName: String? {
-        message.metadata?["botName"]?.stringValue
-    }
-
-    private var speakingBotAvatar: String? {
-        message.metadata?["botAvatar"]?.stringValue ?? message.metadata?["avatarEmoji"]?.stringValue
-    }
-
     private var stopReasonFooterText: String? {
         guard let reason = message.metadata?["stopReason"]?.stringValue else { return nil }
         return ChatStopReasonFormatter.localizedFooter(for: reason)
@@ -433,10 +421,6 @@ struct StreamingAssistantRow: View {
         let canOpenActivity = presentation.hasActivityDetails && onOpenActivity != nil
 
         VStack(alignment: .leading, spacing: 8) {
-            if let botName = turn.speakingBotName {
-                BotAttributionHeader(name: botName, avatar: turn.speakingBotAvatar)
-            }
-
             if !turn.isCompacting && turn.compactionNoticeVisible {
                 CompactionDividerView()
             }
@@ -491,28 +475,6 @@ struct StreamingAssistantRow: View {
 }
 
 // MARK: - Supporting Subviews
-
-struct BotAttributionHeader: View {
-    let name: String
-    let avatar: String?
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if let avatar, !avatar.isEmpty {
-                Text(avatar)
-                    .font(.caption)
-            } else {
-                Image(systemName: "sparkles")
-                    .font(.caption2)
-                    .foregroundStyle(.tint)
-            }
-            Text(name)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
 
 struct CompactionDividerView: View {
     var body: some View {
