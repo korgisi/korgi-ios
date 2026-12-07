@@ -138,6 +138,7 @@ struct ChatScreenView: View {
                         )
                     }
                 }
+                .zIndex(1)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {

@@ -96,6 +96,7 @@ struct BotsDirectoryView: View {
                 OfflineBannerView {
                     Task { await reloadBots() }
                 }
+                .zIndex(1)
             }
         }
         .overlay(alignment: .top) {

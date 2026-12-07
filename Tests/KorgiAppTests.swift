@@ -3830,6 +3830,201 @@ struct KorgiAppTests {
         #expect(vm.submissionState(for: "req-answered").answeredRecord?.compactAnswerSummary == "Infrastructure / DevOps")
     }
 
+    @Test("Answered question cards disappear immediately once the run resumes processing")
+    @MainActor
+    func answeredQuestionDisappearsDuringResumedProcessing() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_375_000)
+        let singleQuestion = PendingRunRequest(
+            id: "req-single-q",
+            runId: "run-single-q",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-single-q",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Which field?"])])],
+            createdAt: now
+        )
+        let replyInChatQuestion = PendingRunRequest(
+            id: "req-chat-q",
+            runId: "run-chat-q",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-chat-q",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Preferred stack?"])])],
+            createdAt: now
+        )
+
+        let chatGetEntered = AsyncTestSignal()
+        let releaseChatGet = DispatchSemaphore(value: 0)
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/runs/run-single-q/answers" {
+                let sse = """
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"Got it."}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-single-q"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-single-q" {
+                chatGetEntered.signal()
+                _ = releaseChatGet.wait(timeout: .now() + 2.0)
+                let detail = ChatDetail(
+                    id: "chat-single-q",
+                    title: "Workki",
+                    modelId: nil,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(2),
+                    messages: [
+                        ChatMessage(
+                            id: "m-1",
+                            role: .assistant,
+                            parts: [.text(.init(text: "Got it."))],
+                            runId: "run-single-q",
+                            createdAt: now.addingTimeInterval(2)
+                        ),
+                    ],
+                    pendingRequests: []
+                )
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(detail)
+                )
+            }
+            if request.httpMethod == "POST", path == "/api/v1/chats/chat-reply-q/messages" {
+                let sse = """
+                data: {"type":"text-start","id":"t2"}
+
+                data: {"type":"text-delta","id":"t2","delta":"Using Swift."}
+
+                data: {"type":"text-end","id":"t2"}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-chat-q"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-reply-q" {
+                let detail = ChatDetail(
+                    id: "chat-reply-q",
+                    title: "Stack",
+                    modelId: nil,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(2),
+                    messages: [
+                        ChatMessage(
+                            id: "m-2",
+                            role: .assistant,
+                            parts: [.text(.init(text: "Using Swift."))],
+                            runId: "run-chat-q",
+                            createdAt: now.addingTimeInterval(2)
+                        ),
+                    ],
+                    pendingRequests: []
+                )
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    try KorgiCoding.makeEncoder().encode(detail)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer {
+            releaseChatGet.signal()
+            cleanup()
+        }
+
+        // 1. Submitting the final/only question hides the answered card while processing streams
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-single-q",
+                title: "Workki",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [singleQuestion]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        var draft = vm.questionDraft(for: singleQuestion)
+        draft.setCustomText("Software engineering", forQuestionAt: 0)
+        vm.updateQuestionDraft(draft, for: singleQuestion.id)
+
+        await vm.submitQuestionAnswer(for: singleQuestion)
+        #expect(vm.isStreaming)
+        #expect(vm.streamingTurn != nil)
+        #expect(vm.answeredDisplayRequests.isEmpty)
+        #expect(vm.displayPendingRequests.isEmpty)
+
+        try await chatGetEntered.wait()
+        releaseChatGet.signal()
+        await vm.waitForActiveStream()
+        #expect(vm.answeredDisplayRequests.isEmpty)
+        #expect(vm.displayPendingRequests.isEmpty)
+
+        // 2. Replying in chat to a pending question also hides the answered card while processing
+        let replyVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-reply-q",
+                title: "Stack",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [replyInChatQuestion]
+            )
+        )
+        defer { replyVM.resetForNewChat() }
+
+        replyVM.composerText = "Swift"
+        await replyVM.sendCurrentMessage()
+        #expect(replyVM.isStreaming)
+        #expect(replyVM.streamingTurn != nil)
+        #expect(replyVM.answeredDisplayRequests.isEmpty)
+        #expect(replyVM.displayPendingRequests.isEmpty)
+        await replyVM.waitForActiveStream()
+    }
+
     // MARK: - Helpers
 
     private static func emptyOKResponse(for request: URLRequest) -> (HTTPURLResponse, Data) {

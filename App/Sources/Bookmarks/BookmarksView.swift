@@ -55,6 +55,7 @@ struct BookmarksView: View {
                 OfflineBannerView {
                     Task { await viewModel.refresh(showSkeletonIfEmpty: viewModel.bookmarks.isEmpty) }
                 }
+                .zIndex(1)
             }
         }
         .overlay(alignment: .top) {
