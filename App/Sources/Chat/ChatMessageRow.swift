@@ -70,7 +70,22 @@ struct StoredMessageRow: View {
 
     @ViewBuilder
     private var dataMessagePill: some View {
-        if let triggerTitle = scheduledTriggerTitle {
+        if let routineTitle = routineTriggerTitle {
+            HStack {
+                Spacer()
+                Label(
+                    String(format: NSLocalizedString("chat.routine_trigger", comment: ""), routineTitle),
+                    systemImage: "clock.arrow.2.circlepath"
+                )
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color(.secondarySystemBackground), in: Capsule())
+                Spacer()
+            }
+            .padding(.vertical, 4)
+        } else if let triggerTitle = scheduledTriggerTitle {
             HStack {
                 Spacer()
                 Label(
@@ -379,6 +394,15 @@ struct StoredMessageRow: View {
 
     private var fileAttachments: [ChatFileAttachment] {
         ChatFileAttachment.extract(from: message.parts)
+    }
+
+    private var routineTriggerTitle: String? {
+        for part in message.parts {
+            if case .data(let dataPart) = part, dataPart.type == "data-routine-trigger" {
+                return dataPart.data["title"]?.stringValue ?? NSLocalizedString("chat.routine_trigger_default", comment: "")
+            }
+        }
+        return nil
     }
 
     private var scheduledTriggerTitle: String? {

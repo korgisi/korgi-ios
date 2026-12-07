@@ -1378,7 +1378,7 @@ final class ChatViewModel {
     private func isScheduledTriggerMessage(_ message: ChatMessage) -> Bool {
         message.parts.contains { part in
             if case .data(let dataPart) = part {
-                return dataPart.type == "data-scheduled-trigger"
+                return dataPart.type == "data-scheduled-trigger" || dataPart.type == "data-routine-trigger"
             }
             return false
         }
