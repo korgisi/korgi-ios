@@ -216,6 +216,31 @@ struct BotDetailView: View {
             Divider().padding(.leading, 54)
 
             NavigationLink {
+                BotRoutinesView(controller: controller, bot: bot)
+            } label: {
+                HStack(spacing: 14) {
+                    Image(systemName: "clock.arrow.2.circlepath")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(KorgiTheme.textSecondary)
+                        .frame(width: 24)
+                    Text(NSLocalizedString("bots.action.manage_routines", comment: ""))
+                        .font(.body)
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.textMuted)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("bots.detail.routines_row")
+
+            Divider().padding(.leading, 54)
+
+            NavigationLink {
                 MemoriesSettingsView(controller: controller, scope: .bot(bot))
             } label: {
                 HStack(spacing: 14) {

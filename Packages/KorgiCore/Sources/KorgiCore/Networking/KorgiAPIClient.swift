@@ -258,6 +258,61 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
         try await http.send(APIEndpoint(method: .delete, path: "/api/v1/bots/\(escapePath(botId))/memory"))
     }
 
+    public func listBotRoutines(botId: String) async throws(KorgiAPIError) -> [BotRoutine] {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/bots/\(escapePath(botId))/routines"))
+    }
+
+    public func createBotRoutine(
+        botId: String,
+        _ request: CreateRoutineRequest
+    ) async throws(KorgiAPIError) -> BotRoutine {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/bots/\(escapePath(botId))/routines"),
+            body: request
+        )
+    }
+
+    public func updateBotRoutine(
+        botId: String,
+        routineId: String,
+        _ request: UpdateRoutineRequest
+    ) async throws(KorgiAPIError) -> BotRoutine {
+        try await http.send(
+            APIEndpoint(
+                method: .patch,
+                path: "/api/v1/bots/\(escapePath(botId))/routines/\(escapePath(routineId))"
+            ),
+            body: request
+        )
+    }
+
+    public func pauseBotRoutine(botId: String, routineId: String) async throws(KorgiAPIError) -> BotRoutine {
+        try await http.send(
+            APIEndpoint(
+                method: .post,
+                path: "/api/v1/bots/\(escapePath(botId))/routines/\(escapePath(routineId))/pause"
+            )
+        )
+    }
+
+    public func resumeBotRoutine(botId: String, routineId: String) async throws(KorgiAPIError) -> BotRoutine {
+        try await http.send(
+            APIEndpoint(
+                method: .post,
+                path: "/api/v1/bots/\(escapePath(botId))/routines/\(escapePath(routineId))/resume"
+            )
+        )
+    }
+
+    public func deleteBotRoutine(botId: String, routineId: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(
+            APIEndpoint(
+                method: .delete,
+                path: "/api/v1/bots/\(escapePath(botId))/routines/\(escapePath(routineId))"
+            )
+        )
+    }
+
     // MARK: - Models, Usage, Files, Bookmarks, Notifications, Devices
 
     public func listModels() async throws(KorgiAPIError) -> ModelList {

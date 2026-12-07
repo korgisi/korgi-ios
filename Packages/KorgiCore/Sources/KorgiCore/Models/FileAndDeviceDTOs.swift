@@ -128,6 +128,8 @@ public enum NotificationKind: Equatable, Hashable, Sendable, Codable {
     case scheduledFollowUpFailed
     case goalCompleted
     case goalPaused
+    case routineCompleted
+    case routineFailed
     case unknown(String)
 
     public init(rawValue: String) {
@@ -136,6 +138,8 @@ public enum NotificationKind: Equatable, Hashable, Sendable, Codable {
         case "scheduled_follow_up_failed": self = .scheduledFollowUpFailed
         case "goal_completed": self = .goalCompleted
         case "goal_paused": self = .goalPaused
+        case "routine_completed": self = .routineCompleted
+        case "routine_failed": self = .routineFailed
         default: self = .unknown(rawValue)
         }
     }
@@ -146,6 +150,8 @@ public enum NotificationKind: Equatable, Hashable, Sendable, Codable {
         case .scheduledFollowUpFailed: "scheduled_follow_up_failed"
         case .goalCompleted: "goal_completed"
         case .goalPaused: "goal_paused"
+        case .routineCompleted: "routine_completed"
+        case .routineFailed: "routine_failed"
         case .unknown(let value): value
         }
     }
