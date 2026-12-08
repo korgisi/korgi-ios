@@ -118,6 +118,16 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "bookmarks.action.show_more", value: nil, table: nil) == "Показать полностью")
         #expect(enBundle.localizedString(forKey: "bookmarks.action.show_less", value: nil, table: nil) == "Show less")
         #expect(ruBundle.localizedString(forKey: "bookmarks.action.show_less", value: nil, table: nil) == "Свернуть")
+        #expect(enBundle.localizedString(forKey: "bots.avatar.surprise_me", value: nil, table: nil) == "Surprise Me")
+        #expect(ruBundle.localizedString(forKey: "bots.avatar.surprise_me", value: nil, table: nil) == "Случайный")
+        #expect(enBundle.localizedString(forKey: "bots.avatar.category.coat", value: nil, table: nil) == "Coat")
+        #expect(ruBundle.localizedString(forKey: "bots.avatar.category.coat", value: nil, table: nil) == "Окрас")
+        #expect(enBundle.localizedString(forKey: "bots.avatar.headwear.wizard", value: nil, table: nil) == "Wizard")
+        #expect(ruBundle.localizedString(forKey: "bots.avatar.headwear.wizard", value: nil, table: nil) == "Волшебник")
+        #expect(enBundle.localizedString(forKey: "bots.avatar.eyewear.monocle", value: nil, table: nil) == "Monocle")
+        #expect(ruBundle.localizedString(forKey: "bots.avatar.eyewear.monocle", value: nil, table: nil) == "Монокль")
+        #expect(enBundle.localizedString(forKey: "bots.avatar.expression.blep", value: nil, table: nil) == "Blep")
+        #expect(ruBundle.localizedString(forKey: "bots.avatar.expression.blep", value: nil, table: nil) == "Язычок")
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
@@ -4236,5 +4246,67 @@ private final class MockMcpWebAuthStarter: McpWebAuthSessionStarting {
         lastURL = url
         lastCallbackScheme = callbackURLScheme
         return nextResult
+    }
+}
+
+@Suite("Pixel Puppet Avatar Catalog & Sprite Grid Tests")
+struct PixelPuppetAvatarTests {
+    @Test("All wardrobe items produce valid 24x24 sprite layers and localized titles")
+    @MainActor
+    func catalogIntegrity() {
+        defer { KorgiLocalization.resetToSystem() }
+        KorgiLocalization.setLanguage(.english)
+
+        for coat in BotAvatarRecipe.CoatPalette.allCases {
+            #expect(!coat.localizedTitle.isEmpty)
+            #expect(!coat.localizedTitle.hasPrefix("bots.avatar."))
+            _ = coat.colors
+        }
+
+        for headwear in BotAvatarRecipe.Headwear.allCases {
+            #expect(!headwear.localizedTitle.isEmpty)
+            #expect(!headwear.localizedTitle.hasPrefix("bots.avatar."))
+            if headwear == .none {
+                #expect(AvatarHeadwearSprites.layer(for: headwear) == nil)
+            } else {
+                let layer = AvatarHeadwearSprites.layer(for: headwear)
+                #expect(layer != nil)
+                #expect(layer?.sprite.cells.isEmpty == false)
+                for cell in layer?.sprite.cells ?? [] {
+                    #expect((0..<PixelSprite.gridDimension).contains(cell.x))
+                    #expect((0..<PixelSprite.gridDimension).contains(cell.y))
+                }
+            }
+        }
+
+        for eyewear in BotAvatarRecipe.Eyewear.allCases {
+            #expect(!eyewear.localizedTitle.isEmpty)
+            #expect(!eyewear.localizedTitle.hasPrefix("bots.avatar."))
+            if eyewear == .none {
+                #expect(AvatarEyewearSprites.layer(for: eyewear) == nil)
+            } else {
+                let layer = AvatarEyewearSprites.layer(for: eyewear)
+                #expect(layer != nil)
+                #expect(layer?.sprite.cells.isEmpty == false)
+                for cell in layer?.sprite.cells ?? [] {
+                    #expect((0..<PixelSprite.gridDimension).contains(cell.x))
+                    #expect((0..<PixelSprite.gridDimension).contains(cell.y))
+                }
+            }
+        }
+
+        for expression in BotAvatarRecipe.Expression.allCases {
+            #expect(!expression.localizedTitle.isEmpty)
+            #expect(!expression.localizedTitle.hasPrefix("bots.avatar."))
+            let openLayers = AvatarExpressionSprites.layers(for: expression, isBlinking: false)
+            let blinkLayers = AvatarExpressionSprites.layers(for: expression, isBlinking: true)
+            #expect(openLayers.count == 2)
+            #expect(blinkLayers.count == 2)
+        }
+
+        #expect(CorgiBaseSprites.baseLayers.count == 3)
+        for layer in CorgiBaseSprites.baseLayers {
+            #expect(!layer.sprite.cells.isEmpty)
+        }
     }
 }

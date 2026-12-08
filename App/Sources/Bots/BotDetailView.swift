@@ -117,7 +117,10 @@ struct BotDetailView: View {
     private var heroCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
-                BotAvatarCircle(avatar: bot.avatar, size: 56)
+                InteractiveBotAvatarView(
+                    recipe: BotAvatarRecipe.resolve(from: bot.avatar),
+                    size: 88
+                )
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(bot.name)

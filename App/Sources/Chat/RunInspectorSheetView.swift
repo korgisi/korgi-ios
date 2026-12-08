@@ -115,13 +115,7 @@ struct RunInspectorDetailView: View {
                         .foregroundStyle(KorgiTheme.textSecondary)
                     Spacer()
                     HStack(spacing: 6) {
-                        if let avatar = botIdentity.avatar, !avatar.isEmpty {
-                            Text(avatar)
-                        } else {
-                            Image(systemName: "sparkles")
-                                .font(.caption)
-                                .foregroundStyle(KorgiTheme.primary)
-                        }
+                        BotAvatarCircle(avatar: botIdentity.avatar, size: 22)
                         Text(botIdentity.name)
                             .fontWeight(.semibold)
                             .foregroundStyle(KorgiTheme.textPrimary)
@@ -324,14 +318,7 @@ struct RunInspectorDetailView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 if isBotConsult {
-                    if let avatar, !avatar.isEmpty {
-                        Text(avatar)
-                            .font(.subheadline)
-                    } else {
-                        Image(systemName: "sparkles")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(KorgiTheme.primary)
-                    }
+                    BotAvatarCircle(avatar: avatar, size: 22)
                 } else {
                     let kind = SubagentKind(rawValue: child.agentType ?? "general")
                     Image(systemName: kind.symbolName)

@@ -595,7 +595,11 @@ struct ChatScreenView: View {
                 VStack(spacing: 16) {
                     if let bot = viewModel.activeBot {
                         VStack(spacing: 10) {
-                            BotAvatarCircle(avatar: bot.avatar, size: max(64, botEmojiSize + 14))
+                            InteractiveBotAvatarView(
+                                recipe: BotAvatarRecipe.resolve(from: bot.avatar),
+                                size: max(96, botEmojiSize + 44),
+                                isAttentive: !viewModel.composerText.isEmpty || viewModel.isStreaming
+                            )
                             Text(bot.name)
                                 .font(.title2.bold())
                                 .foregroundStyle(KorgiTheme.textPrimary)
