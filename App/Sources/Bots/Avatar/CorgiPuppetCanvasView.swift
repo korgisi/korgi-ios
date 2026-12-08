@@ -7,7 +7,7 @@ import SwiftUI
 /// distinct `z` depths (`-0.35 ... +0.82`) with optional 2.5D parallax, stepped
 /// pixel drop-shadows, blinking, breathing, and squash-and-stretch boop physics.
 /// Compact mode skips shadows/parallax for 120fps scrolling in small badges.
-struct CorgiPuppetCanvasView: View {
+struct CorgiPuppetCanvasView: View, @preconcurrency Animatable {
     let recipe: BotAvatarRecipe
     var lookOffset: CGSize = .zero
     var blinkProgress: CGFloat = 0
@@ -17,6 +17,19 @@ struct CorgiPuppetCanvasView: View {
     var isCompact: Bool = false
 
     @Environment(\.displayScale) private var displayScale
+
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get {
+            AnimatablePair(
+                AnimatablePair(lookOffset.width, lookOffset.height),
+                boopProgress
+            )
+        }
+        set {
+            lookOffset = CGSize(width: newValue.first.first, height: newValue.first.second)
+            boopProgress = newValue.second
+        }
+    }
 
     var body: some View {
         Canvas(opaque: false, rendersAsynchronously: false) { context, size in
