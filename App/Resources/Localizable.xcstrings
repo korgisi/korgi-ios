@@ -8856,57 +8856,6 @@
         }
       }
     },
-    "settings.goal_limits.error.run_timeout" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter a timeout between 1 second and 24 hours."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Введите таймаут от 1 секунды до 24 часов."
-          }
-        }
-      }
-    },
-    "settings.goal_limits.error.run_tokens" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter between 1 and 10,000,000 tokens per turn."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Введите значение от 1 до 10 000 000 токенов за ход."
-          }
-        }
-      }
-    },
-    "settings.goal_limits.error.run_tool_failures" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enter between 1 and 50 consecutive tool failures."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Введите значение от 1 до 50 ошибок инструментов подряд."
-          }
-        }
-      }
-    },
     "settings.goal_limits.error.save" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9128,57 +9077,6 @@
         }
       }
     },
-    "settings.goal_limits.run.max_tokens" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Max Tokens / Turn"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Макс. токенов за ход"
-          }
-        }
-      }
-    },
-    "settings.goal_limits.run.max_tool_failures" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Max Tool Failures"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Макс. ошибок инструментов"
-          }
-        }
-      }
-    },
-    "settings.goal_limits.run.timeout" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Turn Timeout"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Таймаут хода"
-          }
-        }
-      }
-    },
     "settings.goal_limits.save" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9270,13 +9168,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Applied per turn or run segment at run start. Token limits count only the in-flight turn rather than prior chat history."
+            "value" : "Applied per turn at run start for chat replies and routines."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Применяются на один ход или сегмент при запуске. Лимит токенов учитывает только текущий ход без истории переписки."
+            "value" : "Применяются на один ход при запуске для ответов в чате и рутин."
           }
         }
       }

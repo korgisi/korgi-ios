@@ -34,12 +34,8 @@ struct GoalLimitsSettingsView: View {
     @State private var stepsText: String = ""
     @State private var durationText: String = ""
     @State private var durationUnit: DurationUnit = .minutes
-    @State private var runTokensText: String = ""
     @State private var runStepsText: String = ""
     @State private var runCostText: String = ""
-    @State private var runTimeoutText: String = ""
-    @State private var runTimeoutUnit: DurationUnit = .minutes
-    @State private var runToolFailuresText: String = ""
     @State private var isLoading: Bool = false
     @State private var isSaving: Bool = false
     @State private var isResetting: Bool = false
@@ -93,17 +89,6 @@ struct GoalLimitsSettingsView: View {
         return seconds
     }
 
-    private var parsedRunTokens: Int? {
-        let trimmed = runTokensText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Int(trimmed),
-              value >= UserSettingsLimits.minRunTokens,
-              value <= UserSettingsLimits.maxRunTokens
-        else {
-            return nil
-        }
-        return value
-    }
-
     private var parsedRunSteps: Int? {
         let trimmed = runStepsText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let value = Int(trimmed),
@@ -131,51 +116,21 @@ struct GoalLimitsSettingsView: View {
         return rounded
     }
 
-    private var parsedRunTimeoutSeconds: Int? {
-        let trimmed = runTimeoutText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Int(trimmed), value > 0 else { return nil }
-        let (seconds, overflow) = value.multipliedReportingOverflow(by: runTimeoutUnit.multiplier)
-        guard !overflow,
-              seconds >= UserSettingsLimits.minRunTimeoutSeconds,
-              seconds <= UserSettingsLimits.maxRunTimeoutSeconds
-        else {
-            return nil
-        }
-        return seconds
-    }
-
-    private var parsedRunToolFailures: Int? {
-        let trimmed = runToolFailuresText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let value = Int(trimmed),
-              value >= UserSettingsLimits.minRunToolFailures,
-              value <= UserSettingsLimits.maxRunToolFailures
-        else {
-            return nil
-        }
-        return value
-    }
-
     private var hasUnsavedChanges: Bool {
         guard let loaded = loadedSettings,
               let cost = parsedCost,
               let steps = parsedSteps,
               let duration = parsedDurationSeconds,
-              let runTokens = parsedRunTokens,
               let runSteps = parsedRunSteps,
-              let runCost = parsedRunCost,
-              let runTimeout = parsedRunTimeoutSeconds,
-              let runToolFailures = parsedRunToolFailures
+              let runCost = parsedRunCost
         else {
             return false
         }
         return abs(cost - loaded.goalMaxCostUsd) > 0.0001
             || steps != loaded.goalMaxSteps
             || duration != loaded.goalMaxDurationSeconds
-            || runTokens != loaded.runMaxTokens
             || runSteps != loaded.runMaxSteps
             || abs(runCost - loaded.runMaxCostUsd) > 0.0001
-            || abs(Double(runTimeout) - loaded.runTimeoutSeconds) > 0.5
-            || runToolFailures != loaded.runMaxToolFailures
     }
 
     private var canSave: Bool {
@@ -184,11 +139,8 @@ struct GoalLimitsSettingsView: View {
             && parsedCost != nil
             && parsedSteps != nil
             && parsedDurationSeconds != nil
-            && parsedRunTokens != nil
             && parsedRunSteps != nil
             && parsedRunCost != nil
-            && parsedRunTimeoutSeconds != nil
-            && parsedRunToolFailures != nil
             && hasUnsavedChanges
     }
 
@@ -414,31 +366,6 @@ struct GoalLimitsSettingsView: View {
             title: NSLocalizedString("settings.goal_limits.section.server_run_limits", comment: ""),
             footer: NSLocalizedString("settings.goal_limits.server_run_limits_footer", comment: "")
         ) {
-            // Max Tokens / Turn
-            VStack(alignment: .leading, spacing: 8) {
-                Text(NSLocalizedString("settings.goal_limits.run.max_tokens", comment: ""))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(KorgiTheme.textMuted)
-
-                TextField("200000", text: $runTokensText)
-                    .font(.body.monospacedDigit())
-                    .foregroundStyle(KorgiTheme.textPrimary)
-                    .keyboardType(.numberPad)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                if !runTokensText.isEmpty && parsedRunTokens == nil {
-                    Text(NSLocalizedString("settings.goal_limits.error.run_tokens", comment: ""))
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-            }
-            .padding(16)
-
-            Divider().padding(.leading, 16)
-
             // Max Steps / Turn
             VStack(alignment: .leading, spacing: 8) {
                 Text(NSLocalizedString("settings.goal_limits.run.max_steps", comment: ""))
@@ -491,69 +418,6 @@ struct GoalLimitsSettingsView: View {
                 }
             }
             .padding(16)
-
-            Divider().padding(.leading, 16)
-
-            // Turn Timeout
-            VStack(alignment: .leading, spacing: 8) {
-                Text(NSLocalizedString("settings.goal_limits.run.timeout", comment: ""))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(KorgiTheme.textMuted)
-
-                HStack(spacing: 10) {
-                    TextField("5", text: $runTimeoutText)
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(KorgiTheme.textPrimary)
-                        .keyboardType(.numberPad)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                    Picker("", selection: $runTimeoutUnit) {
-                        ForEach(DurationUnit.allCases) { unit in
-                            Text(unit.localizedShortLabel).tag(unit)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .tint(KorgiTheme.textPrimary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-
-                if !runTimeoutText.isEmpty && parsedRunTimeoutSeconds == nil {
-                    Text(NSLocalizedString("settings.goal_limits.error.run_timeout", comment: ""))
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-            }
-            .padding(16)
-
-            Divider().padding(.leading, 16)
-
-            // Max Tool Failures
-            VStack(alignment: .leading, spacing: 8) {
-                Text(NSLocalizedString("settings.goal_limits.run.max_tool_failures", comment: ""))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(KorgiTheme.textMuted)
-
-                TextField("3", text: $runToolFailuresText)
-                    .font(.body.monospacedDigit())
-                    .foregroundStyle(KorgiTheme.textPrimary)
-                    .keyboardType(.numberPad)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                if !runToolFailuresText.isEmpty && parsedRunToolFailures == nil {
-                    Text(NSLocalizedString("settings.goal_limits.error.run_tool_failures", comment: ""))
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
-            }
-            .padding(16)
         }
     }
 
@@ -562,23 +426,14 @@ struct GoalLimitsSettingsView: View {
         costText = Self.formatDecimalInput(settings.goalMaxCostUsd)
         stepsText = "\(settings.goalMaxSteps)"
         applyDuration(seconds: settings.goalMaxDurationSeconds)
-        runTokensText = "\(settings.runMaxTokens)"
         runStepsText = "\(settings.runMaxSteps)"
         runCostText = Self.formatDecimalInput(settings.runMaxCostUsd)
-        applyRunTimeout(seconds: Int(settings.runTimeoutSeconds.rounded()))
-        runToolFailuresText = "\(settings.runMaxToolFailures)"
     }
 
     private func applyDuration(seconds: Int) {
         let (unit, text) = Self.decomposeDuration(seconds: seconds)
         durationUnit = unit
         durationText = text
-    }
-
-    private func applyRunTimeout(seconds: Int) {
-        let (unit, text) = Self.decomposeDuration(seconds: seconds)
-        runTimeoutUnit = unit
-        runTimeoutText = text
     }
 
     private static func decomposeDuration(seconds: Int) -> (DurationUnit, String) {
@@ -619,11 +474,8 @@ struct GoalLimitsSettingsView: View {
         guard let cost = parsedCost,
               let steps = parsedSteps,
               let duration = parsedDurationSeconds,
-              let runTokens = parsedRunTokens,
               let runSteps = parsedRunSteps,
               let runCost = parsedRunCost,
-              let runTimeout = parsedRunTimeoutSeconds,
-              let runToolFailures = parsedRunToolFailures,
               let loaded = loadedSettings
         else {
             return
@@ -633,12 +485,8 @@ struct GoalLimitsSettingsView: View {
         let submittedStepsText = stepsText
         let submittedDurationText = durationText
         let submittedDurationUnit = durationUnit
-        let submittedRunTokensText = runTokensText
         let submittedRunStepsText = runStepsText
         let submittedRunCostText = runCostText
-        let submittedRunTimeoutText = runTimeoutText
-        let submittedRunTimeoutUnit = runTimeoutUnit
-        let submittedRunToolFailuresText = runToolFailuresText
 
         mutationVersion += 1
         isSaving = true
@@ -651,10 +499,7 @@ struct GoalLimitsSettingsView: View {
             goalMaxSteps: steps != loaded.goalMaxSteps ? .set(steps) : .unchanged,
             goalMaxDurationSeconds: duration != loaded.goalMaxDurationSeconds ? .set(duration) : .unchanged,
             runMaxSteps: runSteps != loaded.runMaxSteps ? .set(runSteps) : .unchanged,
-            runMaxTokens: runTokens != loaded.runMaxTokens ? .set(runTokens) : .unchanged,
-            runMaxCostUsd: abs(runCost - loaded.runMaxCostUsd) > 0.0001 ? .set(runCost) : .unchanged,
-            runTimeoutSeconds: abs(Double(runTimeout) - loaded.runTimeoutSeconds) > 0.5 ? .set(Double(runTimeout)) : .unchanged,
-            runMaxToolFailures: runToolFailures != loaded.runMaxToolFailures ? .set(runToolFailures) : .unchanged
+            runMaxCostUsd: abs(runCost - loaded.runMaxCostUsd) > 0.0001 ? .set(runCost) : .unchanged
         )
 
         do {
@@ -669,20 +514,11 @@ struct GoalLimitsSettingsView: View {
             if durationText == submittedDurationText && durationUnit == submittedDurationUnit {
                 applyDuration(seconds: updated.goalMaxDurationSeconds)
             }
-            if runTokensText == submittedRunTokensText {
-                runTokensText = "\(updated.runMaxTokens)"
-            }
             if runStepsText == submittedRunStepsText {
                 runStepsText = "\(updated.runMaxSteps)"
             }
             if runCostText == submittedRunCostText {
                 runCostText = Self.formatDecimalInput(updated.runMaxCostUsd)
-            }
-            if runTimeoutText == submittedRunTimeoutText && runTimeoutUnit == submittedRunTimeoutUnit {
-                applyRunTimeout(seconds: Int(updated.runTimeoutSeconds.rounded()))
-            }
-            if runToolFailuresText == submittedRunToolFailuresText {
-                runToolFailuresText = "\(updated.runMaxToolFailures)"
             }
             successMessage = NSLocalizedString("settings.goal_limits.saved", comment: "")
         } catch let error {

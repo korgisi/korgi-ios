@@ -10,13 +10,7 @@ public enum UserSettingsLimits {
 
     public static let minRunSteps: Int = 1
     public static let maxRunSteps: Int = 1_000
-    public static let minRunTokens: Int = 1
-    public static let maxRunTokens: Int = 10_000_000
     public static let maxRunCostUsd: Double = 1_000
-    public static let minRunTimeoutSeconds: Int = 1
-    public static let maxRunTimeoutSeconds: Int = 86_400
-    public static let minRunToolFailures: Int = 1
-    public static let maxRunToolFailures: Int = 50
 
     public static let maxPersonaChars: Int = 32_000
     public static let maxMemoryContentChars: Int = 500
@@ -26,36 +20,27 @@ public enum UserSettingsLimits {
     public static let maxPasswordLength: Int = 256
 }
 
-/// Effective default Goal mode caps and per-turn / per-segment run limits
+/// Effective default Goal mode caps and per-turn run limits
 /// (user overrides falling back to server env defaults) (`GET / PATCH /api/v1/settings`).
 public struct UserSettings: Equatable, Hashable, Sendable, Codable {
     public let goalMaxCostUsd: Double
     public let goalMaxSteps: Int
     public let goalMaxDurationSeconds: Int
     public let runMaxSteps: Int
-    public let runMaxTokens: Int
     public let runMaxCostUsd: Double
-    public let runTimeoutSeconds: Double
-    public let runMaxToolFailures: Int
 
     public init(
         goalMaxCostUsd: Double,
         goalMaxSteps: Int,
         goalMaxDurationSeconds: Int,
         runMaxSteps: Int,
-        runMaxTokens: Int,
-        runMaxCostUsd: Double,
-        runTimeoutSeconds: Double,
-        runMaxToolFailures: Int
+        runMaxCostUsd: Double
     ) {
         self.goalMaxCostUsd = goalMaxCostUsd
         self.goalMaxSteps = goalMaxSteps
         self.goalMaxDurationSeconds = goalMaxDurationSeconds
         self.runMaxSteps = runMaxSteps
-        self.runMaxTokens = runMaxTokens
         self.runMaxCostUsd = runMaxCostUsd
-        self.runTimeoutSeconds = runTimeoutSeconds
-        self.runMaxToolFailures = runMaxToolFailures
     }
 }
 
@@ -73,29 +58,20 @@ public struct UpdateUserSettingsRequest: Equatable, Hashable, Sendable, Encodabl
     public let goalMaxSteps: PatchValue<Int>
     public let goalMaxDurationSeconds: PatchValue<Int>
     public let runMaxSteps: PatchValue<Int>
-    public let runMaxTokens: PatchValue<Int>
     public let runMaxCostUsd: PatchValue<Double>
-    public let runTimeoutSeconds: PatchValue<Double>
-    public let runMaxToolFailures: PatchValue<Int>
 
     public init(
         goalMaxCostUsd: PatchValue<Double> = .unchanged,
         goalMaxSteps: PatchValue<Int> = .unchanged,
         goalMaxDurationSeconds: PatchValue<Int> = .unchanged,
         runMaxSteps: PatchValue<Int> = .unchanged,
-        runMaxTokens: PatchValue<Int> = .unchanged,
-        runMaxCostUsd: PatchValue<Double> = .unchanged,
-        runTimeoutSeconds: PatchValue<Double> = .unchanged,
-        runMaxToolFailures: PatchValue<Int> = .unchanged
+        runMaxCostUsd: PatchValue<Double> = .unchanged
     ) {
         self.goalMaxCostUsd = goalMaxCostUsd
         self.goalMaxSteps = goalMaxSteps
         self.goalMaxDurationSeconds = goalMaxDurationSeconds
         self.runMaxSteps = runMaxSteps
-        self.runMaxTokens = runMaxTokens
         self.runMaxCostUsd = runMaxCostUsd
-        self.runTimeoutSeconds = runTimeoutSeconds
-        self.runMaxToolFailures = runMaxToolFailures
     }
 
     public static var resetAllToDefaults: UpdateUserSettingsRequest {
@@ -104,10 +80,7 @@ public struct UpdateUserSettingsRequest: Equatable, Hashable, Sendable, Encodabl
             goalMaxSteps: .resetToDefault,
             goalMaxDurationSeconds: .resetToDefault,
             runMaxSteps: .resetToDefault,
-            runMaxTokens: .resetToDefault,
-            runMaxCostUsd: .resetToDefault,
-            runTimeoutSeconds: .resetToDefault,
-            runMaxToolFailures: .resetToDefault
+            runMaxCostUsd: .resetToDefault
         )
     }
 
@@ -116,10 +89,7 @@ public struct UpdateUserSettingsRequest: Equatable, Hashable, Sendable, Encodabl
         case goalMaxSteps
         case goalMaxDurationSeconds
         case runMaxSteps
-        case runMaxTokens
         case runMaxCostUsd
-        case runTimeoutSeconds
-        case runMaxToolFailures
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -128,10 +98,7 @@ public struct UpdateUserSettingsRequest: Equatable, Hashable, Sendable, Encodabl
         try encodePatchValue(goalMaxSteps, forKey: .goalMaxSteps, into: &container)
         try encodePatchValue(goalMaxDurationSeconds, forKey: .goalMaxDurationSeconds, into: &container)
         try encodePatchValue(runMaxSteps, forKey: .runMaxSteps, into: &container)
-        try encodePatchValue(runMaxTokens, forKey: .runMaxTokens, into: &container)
         try encodePatchValue(runMaxCostUsd, forKey: .runMaxCostUsd, into: &container)
-        try encodePatchValue(runTimeoutSeconds, forKey: .runTimeoutSeconds, into: &container)
-        try encodePatchValue(runMaxToolFailures, forKey: .runMaxToolFailures, into: &container)
     }
 
     private func encodePatchValue<Value: Encodable>(
