@@ -400,11 +400,11 @@ struct BotEditorSheet: View {
                 .padding(.horizontal, 14)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         wardrobeOptionsRow
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 2)
+                    .padding(.vertical, 4)
                 }
             }
             .padding(.vertical, 14)
@@ -499,17 +499,22 @@ struct BotEditorSheet: View {
         Button(action: action) {
             VStack(spacing: 6) {
                 CorgiPuppetCanvasView(recipe: previewRecipe, isCompact: true)
-                    .frame(width: 48, height: 48)
+                    .frame(width: 52, height: 52)
                     .background(
                         previewRecipe.coat.colors.badgeBackground,
-                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .stroke(
                                 isSelected ? KorgiTheme.primary : previewRecipe.coat.colors.badgeBorder,
-                                lineWidth: isSelected ? 2 : 0.7
+                                lineWidth: isSelected ? 2 : 0.75
                             )
+                    )
+                    .shadow(
+                        color: isSelected ? KorgiTheme.primary.opacity(0.22) : .clear,
+                        radius: 5,
+                        y: 1
                     )
 
                 Text(title)
@@ -517,17 +522,9 @@ struct BotEditorSheet: View {
                     .foregroundStyle(isSelected ? KorgiTheme.primary : KorgiTheme.textSecondary)
                     .lineLimit(1)
             }
-            .frame(width: 68)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 4)
-            .background(
-                isSelected ? KorgiTheme.primarySoft.opacity(0.6) : KorgiTheme.surfaceSubtle.opacity(0.6),
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(isSelected ? KorgiTheme.primary : Color.clear, lineWidth: 1.4)
-            )
+            .frame(width: 62)
+            .contentShape(Rectangle())
+            .animation(.easeInOut(duration: 0.16), value: isSelected)
         }
         .buttonStyle(.plain)
         .disabled(isSaving || isResetting || isDeleting)
