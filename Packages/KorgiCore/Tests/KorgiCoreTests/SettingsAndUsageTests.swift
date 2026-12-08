@@ -32,22 +32,28 @@ struct SettingsAndUsageTests {
         let partial = UpdateUserSettingsRequest(
             goalMaxCostUsd: .set(12.5),
             goalMaxSteps: .unchanged,
-            goalMaxDurationSeconds: .resetToDefault
+            goalMaxDurationSeconds: .resetToDefault,
+            runMaxSteps: .set(40),
+            runMaxCostUsd: .unchanged
         )
         let data = try KorgiCoding.makeEncoder().encode(partial)
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(json["goalMaxCostUsd"] as? Double == 12.5)
         #expect(json["goalMaxSteps"] == nil)
         #expect(json["goalMaxDurationSeconds"] is NSNull)
+        #expect(json["runMaxSteps"] as? Int == 40)
+        #expect(json["runMaxCostUsd"] == nil)
 
         let resetData = try KorgiCoding.makeEncoder().encode(UpdateUserSettingsRequest.resetAllToDefaults)
         let resetJSON = try #require(JSONSerialization.jsonObject(with: resetData) as? [String: Any])
         #expect(resetJSON["goalMaxCostUsd"] is NSNull)
         #expect(resetJSON["goalMaxSteps"] is NSNull)
         #expect(resetJSON["goalMaxDurationSeconds"] is NSNull)
+        #expect(resetJSON["runMaxSteps"] is NSNull)
+        #expect(resetJSON["runMaxCostUsd"] is NSNull)
     }
 
-    @Test("GET and PATCH /api/v1/settings decode caps and server run limits")
+    @Test("GET and PATCH /api/v1/settings decode caps and per-turn run limits")
     func getAndPatchUserSettings() async throws {
         let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
         let captured = OSAllocatedUnfairLock<[(String, String, Data?)]>(initialState: [])
@@ -70,10 +76,7 @@ struct SettingsAndUsageTests {
                   "goalMaxSteps": 300,
                   "goalMaxDurationSeconds": 7200,
                   "runMaxSteps": 40,
-                  "runMaxTokens": 120000,
-                  "runMaxCostUsd": 2.0,
-                  "runTimeoutSeconds": 300.0,
-                  "runMaxToolFailures": 5
+                  "runMaxCostUsd": 2.0
                 }
                 """
                 return (response, Data(json.utf8))
@@ -84,10 +87,7 @@ struct SettingsAndUsageTests {
               "goalMaxSteps": 200,
               "goalMaxDurationSeconds": 3600,
               "runMaxSteps": 40,
-              "runMaxTokens": 120000,
-              "runMaxCostUsd": 2.0,
-              "runTimeoutSeconds": 300.0,
-              "runMaxToolFailures": 5
+              "runMaxCostUsd": 2.0
             }
             """
             return (response, Data(json.utf8))
@@ -98,10 +98,7 @@ struct SettingsAndUsageTests {
         #expect(initial.goalMaxSteps == 200)
         #expect(initial.goalMaxDurationSeconds == 3600)
         #expect(initial.runMaxSteps == 40)
-        #expect(initial.runMaxTokens == 120_000)
         #expect(initial.runMaxCostUsd == 2.0)
-        #expect(initial.runTimeoutSeconds == 300.0)
-        #expect(initial.runMaxToolFailures == 5)
 
         let updated = try await client.updateSettings(
             UpdateUserSettingsRequest(
