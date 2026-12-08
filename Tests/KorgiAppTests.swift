@@ -5151,6 +5151,77 @@ struct KorgiAppTests {
         #expect(chatsRequestCount.withLock { $0 } == countBeforeIncognito)
     }
 
+    @Test("selectModel updates confirmed cache from accepted response and preserves model when chat list refresh fails")
+    @MainActor
+    func selectModelPreservesAcceptedModelWhenChatListRefreshFails() async throws {
+        let now = Date()
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+
+            if method == "PUT", path == "/api/v1/chats/chat-model-1/model" {
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(#"{"modelId":"model-b"}"#.utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats" {
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 500,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(#"{"error":{"code":"internal_error","message":"list unavailable"}}"#.utf8)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+        let serverURL = try #require(controller.activeSession?.serverURL)
+
+        let initialItem = ChatListItem(
+            id: "chat-model-1",
+            title: "Model Chat",
+            modelId: "model-a",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0
+        )
+        controller.cachedChatList = ChatList(today: [initialItem])
+
+        let vm = ChatViewModel(
+            controller: controller,
+            chatId: "chat-model-1",
+            initialTitle: "Model Chat",
+            initialModelId: "model-a",
+            isIncognito: false
+        )
+
+        await vm.selectModel("model-b")
+
+        #expect(vm.selectedModelId == "model-b")
+        #expect(controller.cachedChatList.today.first?.modelId == "model-b")
+
+        await vm.syncLiveMetadata()
+
+        #expect(vm.selectedModelId == "model-b")
+        let persisted = try await controller.offlineCache.loadChatList(for: serverURL)
+        #expect(persisted.today.first?.modelId == "model-b")
+    }
+
     // MARK: - Helpers
 
     private static func emptyOKResponse(for request: URLRequest) -> (HTTPURLResponse, Data) {

@@ -469,6 +469,7 @@ public struct ChatListItem: Equatable, Hashable, Sendable, Codable, Identifiable
 
     public func updating(
         title: String? = nil,
+        modelId: String?? = nil,
         pinnedAt: Date?? = nil,
         unreadNotificationCount: Int? = nil,
         waitingRunId: String?? = nil,
@@ -477,7 +478,7 @@ public struct ChatListItem: Equatable, Hashable, Sendable, Codable, Identifiable
         ChatListItem(
             id: id,
             title: title ?? self.title,
-            modelId: modelId,
+            modelId: modelId ?? self.modelId,
             isIncognito: isIncognito,
             pinnedAt: pinnedAt ?? self.pinnedAt,
             createdAt: createdAt,

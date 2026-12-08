@@ -1930,6 +1930,24 @@ final class AppSessionController {
         republishProjectedChats()
     }
 
+    /// Updates a server-confirmed chat's model in the confirmed list and offline cache.
+    func updateConfirmedChatModel(
+        id: String,
+        modelId: String?,
+        expectedSessionGeneration: Int
+    ) async {
+        guard authSessionGeneration == expectedSessionGeneration else { return }
+        chatMutationVersion += 1
+        chatListReloadSequence += 1
+        updateConfirmedChatList { list in
+            list.updatingItem(id: id) { $0.updating(modelId: .some(modelId)) }
+        }
+        if let serverURL = activeSession?.serverURL {
+            try? await offlineCache.saveChatList(confirmedChatList, for: serverURL)
+            guard authSessionGeneration == expectedSessionGeneration else { return }
+        }
+    }
+
     func pinOrUnpinChat(_ chat: ChatListItem) async throws(KorgiAPIError) {
         guard !pendingPinChatIds.contains(chat.id) else { return }
         let startSessionGeneration = authSessionGeneration

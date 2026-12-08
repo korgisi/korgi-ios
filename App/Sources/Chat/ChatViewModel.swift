@@ -2156,6 +2156,7 @@ final class ChatViewModel {
 
     func selectModel(_ modelId: String) async {
         let previous = selectedModelId
+        let startSessionGeneration = controller.currentAuthSessionGeneration
         selectedModelId = modelId
         guard isExistingChat else { return }
 
@@ -2164,6 +2165,13 @@ final class ChatViewModel {
             let response = try await controller.apiClient.setChatModel(id: chatId, modelId: modelId)
             selectedModelId = response.modelId
             pendingModelOverride = nil
+            if !isIncognito {
+                await controller.updateConfirmedChatModel(
+                    id: chatId,
+                    modelId: response.modelId,
+                    expectedSessionGeneration: startSessionGeneration
+                )
+            }
             await controller.invalidate(.chatModelChanged(chatId: chatId))
         } catch {
             if pendingModelOverride == modelId {
