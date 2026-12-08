@@ -8822,6 +8822,91 @@
         }
       }
     },
+    "settings.goal_limits.error.run_cost" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a USD amount greater than $0 and up to $1,000."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите сумму больше $0 и не более $1 000."
+          }
+        }
+      }
+    },
+    "settings.goal_limits.error.run_steps" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter between 1 and 1,000 steps per turn."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите значение от 1 до 1 000 шагов за ход."
+          }
+        }
+      }
+    },
+    "settings.goal_limits.error.run_timeout" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a timeout between 1 second and 24 hours."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите таймаут от 1 секунды до 24 часов."
+          }
+        }
+      }
+    },
+    "settings.goal_limits.error.run_tokens" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter between 1 and 10,000,000 tokens per turn."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите значение от 1 до 10 000 000 токенов за ход."
+          }
+        }
+      }
+    },
+    "settings.goal_limits.error.run_tool_failures" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter between 1 and 50 consecutive tool failures."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите значение от 1 до 50 ошибок инструментов подряд."
+          }
+        }
+      }
+    },
     "settings.goal_limits.error.save" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8981,13 +9066,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This resets your default Goal mode caps to the server's configured defaults."
+            "value" : "This resets your default Goal mode caps and per-turn run limits to the server's configured defaults."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Лимиты целей будут сброшены к значениям по умолчанию, заданным на сервере."
+            "value" : "Лимиты целей и лимиты на один запуск будут сброшены к значениям по умолчанию, заданным на сервере."
           }
         }
       }
@@ -8998,13 +9083,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reset Goal Caps?"
+            "value" : "Reset Limits?"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сбросить лимиты целей?"
+            "value" : "Сбросить лимиты?"
           }
         }
       }
@@ -9117,13 +9202,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Default goal limits saved."
+            "value" : "Limits saved."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Лимиты целей сохранены."
+            "value" : "Лимиты сохранены."
           }
         }
       }
@@ -9168,13 +9253,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Server Per-Turn Run Limits"
+            "value" : "Per-Turn Run Limits"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Серверные лимиты на один запуск"
+            "value" : "Лимиты на один запуск"
           }
         }
       }
@@ -9185,13 +9270,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Read-only guardrails configured on your Korgi server for each run segment."
+            "value" : "Applied per turn or run segment at run start. Token limits count only the in-flight turn rather than prior chat history."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ограничения на один шаг/сегмент, заданные в конфигурации вашего сервера Korgi (только чтение)."
+            "value" : "Применяются на один ход или сегмент при запуске. Лимит токенов учитывает только текущий ход без истории переписки."
           }
         }
       }

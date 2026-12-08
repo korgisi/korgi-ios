@@ -32,19 +32,34 @@ struct SettingsAndUsageTests {
         let partial = UpdateUserSettingsRequest(
             goalMaxCostUsd: .set(12.5),
             goalMaxSteps: .unchanged,
-            goalMaxDurationSeconds: .resetToDefault
+            goalMaxDurationSeconds: .resetToDefault,
+            runMaxSteps: .set(40),
+            runMaxTokens: .set(250_000),
+            runMaxCostUsd: .unchanged,
+            runTimeoutSeconds: .resetToDefault,
+            runMaxToolFailures: .set(5)
         )
         let data = try KorgiCoding.makeEncoder().encode(partial)
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(json["goalMaxCostUsd"] as? Double == 12.5)
         #expect(json["goalMaxSteps"] == nil)
         #expect(json["goalMaxDurationSeconds"] is NSNull)
+        #expect(json["runMaxSteps"] as? Int == 40)
+        #expect(json["runMaxTokens"] as? Int == 250_000)
+        #expect(json["runMaxCostUsd"] == nil)
+        #expect(json["runTimeoutSeconds"] is NSNull)
+        #expect(json["runMaxToolFailures"] as? Int == 5)
 
         let resetData = try KorgiCoding.makeEncoder().encode(UpdateUserSettingsRequest.resetAllToDefaults)
         let resetJSON = try #require(JSONSerialization.jsonObject(with: resetData) as? [String: Any])
         #expect(resetJSON["goalMaxCostUsd"] is NSNull)
         #expect(resetJSON["goalMaxSteps"] is NSNull)
         #expect(resetJSON["goalMaxDurationSeconds"] is NSNull)
+        #expect(resetJSON["runMaxSteps"] is NSNull)
+        #expect(resetJSON["runMaxTokens"] is NSNull)
+        #expect(resetJSON["runMaxCostUsd"] is NSNull)
+        #expect(resetJSON["runTimeoutSeconds"] is NSNull)
+        #expect(resetJSON["runMaxToolFailures"] is NSNull)
     }
 
     @Test("GET and PATCH /api/v1/settings decode caps and server run limits")

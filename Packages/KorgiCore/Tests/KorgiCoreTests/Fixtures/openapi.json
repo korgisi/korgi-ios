@@ -553,8 +553,8 @@
         "tags": [
           "settings"
         ],
-        "summary": "Read default goal caps and server run limits",
-        "description": "Returns effective default goal caps (user overrides falling back to\nserver env defaults) alongside the server's per-turn run limits.",
+        "summary": "Read default goal caps and per-turn run limits",
+        "description": "Returns effective default goal caps and per-turn run limits (user\noverrides falling back to server env defaults).",
         "operationId": "getSettings",
         "parameters": [
           {
@@ -661,8 +661,8 @@
         "tags": [
           "settings"
         ],
-        "summary": "Update default goal caps",
-        "description": "Updates user-editable default goal caps applied to subsequent goals.\nOmitted fields remain unchanged; `null` resets a field to the server default.",
+        "summary": "Update default goal caps and per-turn run limits",
+        "description": "Updates user-editable default goal caps and per-turn run limits applied\nto subsequent runs/goals. Omitted fields remain unchanged; `null` resets a\nfield to the server default.",
         "operationId": "updateSettings",
         "parameters": [
           {
@@ -13116,11 +13116,85 @@
             ],
             "title": "Goalmaxdurationseconds",
             "description": "Default max active duration in seconds per goal (`null` resets to server default)."
+          },
+          "runMaxSteps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runmaxsteps",
+            "description": "Per-turn max model steps (`null` resets to server default)."
+          },
+          "runMaxTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runmaxtokens",
+            "description": "Per-turn max in-flight tokens (`null` resets to server default)."
+          },
+          "runMaxCostUsd": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runmaxcostusd",
+            "description": "Per-turn max USD cost (`null` resets to server default)."
+          },
+          "runTimeoutSeconds": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 86400.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtimeoutseconds",
+            "description": "Per-turn wall-clock timeout in seconds (`null` resets to server default)."
+          },
+          "runMaxToolFailures": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runmaxtoolfailures",
+            "description": "Per-turn consecutive failed tool-step limit (`null` resets to server default)."
           }
         },
         "type": "object",
         "title": "UpdateUserSettingsRequest",
-        "description": "Partial update of user-editable default goal caps. Omit a field to keep\nit unchanged; pass `null` to reset a field to the server default."
+        "description": "Partial update of user-editable default goal caps and per-turn run limits.\nOmit a field to keep it unchanged; pass `null` to reset a field to the server default."
       },
       "UploadedFile": {
         "properties": {
@@ -13313,27 +13387,27 @@
           "runMaxSteps": {
             "type": "integer",
             "title": "Runmaxsteps",
-            "description": "Server per-turn/per-segment step limit."
+            "description": "Effective per-turn/per-segment step limit."
           },
           "runMaxTokens": {
             "type": "integer",
             "title": "Runmaxtokens",
-            "description": "Server per-turn/per-segment token limit."
+            "description": "Effective per-turn/per-segment in-flight token limit."
           },
           "runMaxCostUsd": {
             "type": "number",
             "title": "Runmaxcostusd",
-            "description": "Server per-turn/per-segment OpenRouter USD cost limit."
+            "description": "Effective per-turn/per-segment OpenRouter USD cost limit."
           },
           "runTimeoutSeconds": {
             "type": "number",
             "title": "Runtimeoutseconds",
-            "description": "Server per-turn/per-segment wall-clock timeout in seconds."
+            "description": "Effective per-turn/per-segment wall-clock timeout in seconds."
           },
           "runMaxToolFailures": {
             "type": "integer",
             "title": "Runmaxtoolfailures",
-            "description": "Server consecutive failed tool-step limit."
+            "description": "Effective consecutive failed tool-step limit."
           }
         },
         "type": "object",
@@ -13348,7 +13422,7 @@
           "runMaxToolFailures"
         ],
         "title": "UserSettingsResponse",
-        "description": "Effective default goal caps and server per-turn run limits."
+        "description": "Effective default goal caps and per-turn run limits (user overrides falling\nback to server env defaults)."
       },
       "ValidationError": {
         "properties": {
