@@ -4035,6 +4035,387 @@ struct KorgiAppTests {
         await replyVM.waitForActiveStream()
     }
 
+    @Test("handleForegroundResume fetches latest finished message when /stream returns empty [DONE] and clears stale inlineError")
+    @MainActor
+    func foregroundResumeLoadsCompletedMessageAfterBackground() async throws {
+        let now = Date()
+        let failFirstSend = OSAllocatedUnfairLock<Bool>(initialState: true)
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/chats/chat-bg-done/messages" {
+                let shouldFail = failFirstSend.withLock { value -> Bool in
+                    let current = value
+                    value = false
+                    return current
+                }
+                if shouldFail {
+                    throw URLError(.networkConnectionLost)
+                }
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-bg-done/stream" {
+                let sse = "data: [DONE]\n\n"
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-bg-done" {
+                let detail = ChatDetail(
+                    id: "chat-bg-done",
+                    title: "Background Completed",
+                    modelId: nil,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(5),
+                    messages: [
+                        ChatMessage(
+                            id: "u-1",
+                            role: .user,
+                            parts: [.text(.init(text: "Hello"))],
+                            runId: "run-1",
+                            createdAt: now
+                        ),
+                        ChatMessage(
+                            id: "a-1",
+                            role: .assistant,
+                            parts: [.text(.init(text: "Finished while backgrounded."))],
+                            runId: "run-1",
+                            createdAt: now.addingTimeInterval(5)
+                        ),
+                    ]
+                )
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    try KorgiCoding.makeEncoder().encode(detail)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-bg-done",
+                title: "Background Completed",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [
+                    ChatMessage(
+                        id: "u-1",
+                        role: .user,
+                        parts: [.text(.init(text: "Hello"))],
+                        runId: "run-1",
+                        createdAt: now
+                    ),
+                ]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        vm.composerText = "Trigger drop"
+        await vm.sendCurrentMessage()
+        await vm.waitForActiveStream()
+        #expect(vm.inlineError != nil)
+
+        await vm.handleForegroundResume()
+
+        #expect(vm.inlineError == nil)
+        #expect(!vm.isStreaming)
+        #expect(!vm.isOffline)
+        #expect(vm.storedMessages.count == 2)
+        #expect(vm.storedMessages.last?.plainTextContent == "Finished while backgrounded.")
+    }
+
+    @Test("handleForegroundResume reattaches to active server stream and reconciles final message on [DONE]")
+    @MainActor
+    func foregroundResumeReattachesActiveRunAndReconciles() async throws {
+        let now = Date()
+        let streamFinishedOnServer = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "GET", path == "/api/v1/chats/chat-bg-live/stream" {
+                let sse = """
+                data: {"type":"start","messageId":"a-live"}
+
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"Live chunk after resume."}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                streamFinishedOnServer.withLock { $0 = true }
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: [
+                            "Content-Type": "text/event-stream",
+                            "x-stream-id": "run-live-1",
+                        ]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-bg-live" {
+                let finished = streamFinishedOnServer.withLock { $0 }
+                var messages = [
+                    ChatMessage(
+                        id: "u-live",
+                        role: .user,
+                        parts: [.text(.init(text: "Keep going"))],
+                        runId: "run-live-1",
+                        createdAt: now
+                    ),
+                ]
+                if finished {
+                    messages.append(
+                        ChatMessage(
+                            id: "a-live",
+                            role: .assistant,
+                            parts: [.text(.init(text: "Live chunk after resume."))],
+                            runId: "run-live-1",
+                            createdAt: now.addingTimeInterval(3)
+                        )
+                    )
+                }
+                let detail = ChatDetail(
+                    id: "chat-bg-live",
+                    title: "Live Run",
+                    modelId: nil,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(3),
+                    messages: messages
+                )
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    try KorgiCoding.makeEncoder().encode(detail)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-bg-live",
+                title: "Live Run",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [
+                    ChatMessage(
+                        id: "u-live",
+                        role: .user,
+                        parts: [.text(.init(text: "Keep going"))],
+                        runId: "run-live-1",
+                        createdAt: now
+                    ),
+                ]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        await vm.handleForegroundResume()
+        await vm.waitForActiveStream()
+
+        #expect(!vm.isStreaming)
+        #expect(vm.storedMessages.count == 2)
+        #expect(vm.storedMessages.last?.plainTextContent == "Live chunk after resume.")
+    }
+
+    @Test("handleForegroundResume retries transient wake-up networkConnectionLost error once")
+    @MainActor
+    func foregroundResumeRetriesTransientNetworkDrop() async throws {
+        let now = Date()
+        let streamAttempts = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let getChatAttempts = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "GET", path == "/api/v1/chats/chat-bg-retry/stream" {
+                let attempt = streamAttempts.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if attempt == 1 {
+                    throw URLError(.networkConnectionLost)
+                }
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream"]
+                    )!,
+                    Data("data: [DONE]\n\n".utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-bg-retry" {
+                let attempt = getChatAttempts.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if attempt == 1 {
+                    throw URLError(.networkConnectionLost)
+                }
+                let detail = ChatDetail(
+                    id: "chat-bg-retry",
+                    title: "Retry Success",
+                    modelId: nil,
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(4),
+                    messages: [
+                        ChatMessage(
+                            id: "u-r1",
+                            role: .user,
+                            parts: [.text(.init(text: "Ping"))],
+                            runId: "run-r1",
+                            createdAt: now
+                        ),
+                        ChatMessage(
+                            id: "a-r1",
+                            role: .assistant,
+                            parts: [.text(.init(text: "Recovered after socket drop."))],
+                            runId: "run-r1",
+                            createdAt: now.addingTimeInterval(4)
+                        ),
+                    ]
+                )
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    try KorgiCoding.makeEncoder().encode(detail)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-bg-retry",
+                title: "Retry Success",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [
+                    ChatMessage(
+                        id: "u-r1",
+                        role: .user,
+                        parts: [.text(.init(text: "Ping"))],
+                        runId: "run-r1",
+                        createdAt: now
+                    ),
+                ]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        await vm.handleForegroundResume()
+
+        #expect(streamAttempts.withLock { $0 } == 2)
+        #expect(getChatAttempts.withLock { $0 } == 2)
+        #expect(!vm.isOffline)
+        #expect(vm.storedMessages.last?.plainTextContent == "Recovered after socket drop.")
+    }
+
+    @Test("AppSessionController emits lastForegroundResumeSignal when returning from background to active")
+    @MainActor
+    func scenePhaseEmitsForegroundResumeSignal() async throws {
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if path == "/api/v1/events" {
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream"]
+                    )!,
+                    Data(": keepalive\n\n".utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        #expect(controller.lastForegroundResumeSignal == nil)
+
+        controller.handleScenePhaseChange(.background)
+        controller.handleScenePhaseChange(.active)
+
+        let firstSignal = controller.lastForegroundResumeSignal
+        #expect(firstSignal != nil)
+
+        controller.handleScenePhaseChange(.background)
+        controller.handleScenePhaseChange(.active)
+
+        #expect(controller.lastForegroundResumeSignal != nil)
+        #expect(controller.lastForegroundResumeSignal != firstSignal)
+    }
+
     // MARK: - Helpers
 
     private static func emptyOKResponse(for request: URLRequest) -> (HTTPURLResponse, Data) {
