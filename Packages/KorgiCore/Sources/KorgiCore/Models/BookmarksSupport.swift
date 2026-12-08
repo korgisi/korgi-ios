@@ -8,9 +8,19 @@ extension ChatMessage {
         bookmarkedAt != nil
     }
 
-    /// Only non-incognito assistant turns can be bookmarked; the server rejects incognito turns with `404`.
+    /// Whether this message is a synthetic failed-turn placeholder emitted for a failed run with no stored assistant rows.
+    public var isSyntheticFailedTurn: Bool {
+        role == .assistant && id.hasPrefix("failed:")
+    }
+
+    /// Whether this assistant message represents a failed run.
+    public var isFailedAssistantTurn: Bool {
+        role == .assistant && metadata?["runStatus"]?.stringValue == "failed"
+    }
+
+    /// Only non-incognito, persisted assistant turns can be bookmarked; synthetic failed turns and incognito turns are excluded.
     public func canBookmark(inIncognitoChat isIncognito: Bool) -> Bool {
-        !isIncognito && role == .assistant
+        !isIncognito && role == .assistant && !isSyntheticFailedTurn
     }
 
     /// Returns a copy of this message with an updated `bookmarkedAt` timestamp.

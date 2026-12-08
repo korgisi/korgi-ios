@@ -674,6 +674,7 @@ struct ChatScreenView: View {
                                 canInspectRun: viewModel.canInspectRun(for: message),
                                 isBranching: viewModel.isBranching,
                                 thoughtDurationSeconds: viewModel.thoughtDurationSeconds(for: message),
+                                failedTurnErrorText: viewModel.failedTurnErrorText(for: message),
                                 onCopyMessage: { msg in
                                     let text = msg.plainTextContent
                                     guard !text.isEmpty else { return }
@@ -850,7 +851,7 @@ struct ChatScreenView: View {
                         }
                     }
                 }
-                .onChange(of: viewModel.storedMessages.count) { _, _ in
+                .onChange(of: viewModel.visibleStoredMessages.count) { _, _ in
                     if viewModel.pendingScrollTarget != nil {
                         performPendingScrollIfReady(proxy: proxy)
                     } else if shouldAutoFollowStream && isContentOverflowing {
@@ -950,7 +951,7 @@ struct ChatScreenView: View {
 
         if initialScrolledChatId != viewModel.chatId,
            new.isOverflowing,
-           !viewModel.storedMessages.isEmpty
+           !viewModel.visibleStoredMessages.isEmpty
         {
             initialScrolledChatId = viewModel.chatId
             shouldAutoFollowStream = true
@@ -1011,7 +1012,7 @@ struct ChatScreenView: View {
             return
         }
 
-        if initialScrolledChatId != viewModel.chatId, !viewModel.storedMessages.isEmpty {
+        if initialScrolledChatId != viewModel.chatId, !viewModel.visibleStoredMessages.isEmpty {
             initialScrolledChatId = viewModel.chatId
             shouldAutoFollowStream = true
             scrollToBottom(proxy: proxy, animated: false)
