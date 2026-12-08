@@ -318,11 +318,6 @@ struct BotEditorSheet: View {
                     .accessibilityIdentifier("bots.editor.name_error")
                 }
             }
-
-            BotModelBadgeView(
-                modelId: draft.normalizedDefaultModelId,
-                availableModels: controller.models
-            )
         }
         .padding(16)
         .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
