@@ -109,6 +109,7 @@ final class AppSessionController {
     var lastRunStatusSignal: RealtimeRunStatusSignal?
     var lastGoalUpdatedSignal: RealtimeGoalUpdatedSignal?
     var lastRealtimeReconnectSignal: UUID?
+    var lastForegroundResumeSignal: UUID?
     var lastBookmarkChangedSignal: BookmarkChangedSignal?
     var liveRunStatusByChatId: [String: RealtimeRunStatusSignal] = [:]
     var liveGoalStatusByChatId: [String: RealtimeGoalUpdatedSignal] = [:]
@@ -370,11 +371,9 @@ final class AppSessionController {
             let returningFromBackground = wasBackgrounded || previousPhase == .background
             wasBackgrounded = false
 
-            if realtimeTask == nil {
-                startRealtimeEvents(for: session.serverURL)
-            }
-
             if returningFromBackground {
+                startRealtimeEvents(for: session.serverURL)
+                lastForegroundResumeSignal = UUID()
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     await self.refreshAuthenticatedSession(for: session.serverURL)
@@ -384,6 +383,8 @@ final class AppSessionController {
                         requestPermissionIfNeeded: false
                     )
                 }
+            } else if realtimeTask == nil {
+                startRealtimeEvents(for: session.serverURL)
             }
 
         case .inactive:
@@ -1405,8 +1406,12 @@ final class AppSessionController {
                         guard let self, self.authSessionGeneration == generation else { return }
                         switch state {
                         case .connected:
+                            let wasOffline = self.isOffline
                             self.isRealtimeConnected = true
                             self.isOffline = false
+                            if wasOffline {
+                                self.lastRealtimeReconnectSignal = UUID()
+                            }
                         case .disconnected(let offline):
                             self.isRealtimeConnected = false
                             if offline {
@@ -2208,6 +2213,7 @@ final class AppSessionController {
         lastRunStatusSignal = nil
         lastGoalUpdatedSignal = nil
         lastRealtimeReconnectSignal = nil
+        lastForegroundResumeSignal = nil
         pendingPushRoute = nil
         if clearServer {
             verifiedServer = nil

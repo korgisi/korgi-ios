@@ -451,16 +451,18 @@ final class ChatViewModel {
     /// Drops partial in-memory stream state and replays from start via `GET /api/v1/chats/{id}/stream`.
     func handleForegroundResume() async {
         guard isExistingChat || hasMessages else { return }
+        inlineError = nil
         disconnectStream()
         streamingTurn = nil
         syncGoalStatusFromController()
-        await reloadChatAndAttachIfActive()
+        await reloadChatAndAttachIfActive(retryTransientOfflineOnce: true)
     }
 
     /// Cancels only the local SSE task when leaving the screen or backgrounding. Never stops the server run.
     func disconnectStream() {
         streamTask?.cancel()
         streamTask = nil
+        streamAttachGeneration += 1
         isStreaming = false
     }
 
@@ -2203,13 +2205,75 @@ final class ChatViewModel {
 
     // MARK: - Reload & Attach
 
-    private func reloadChatAndAttachIfActive() async {
+    private func reloadChatAndAttachIfActive(retryTransientOfflineOnce: Bool = false) async {
         isLoadingChat = storedMessages.isEmpty
         defer { isLoadingChat = false }
 
-        await fetchStoredChat(keepStreamingErrorOnFailure: false)
-        guard !isOffline else { return }
-        await attachIfActiveRun()
+        let requestedChatId = chatId
+        let startChatGeneration = chatGeneration
+        streamTask?.cancel()
+        streamAttachGeneration += 1
+        let expectedStreamGeneration = streamAttachGeneration
+
+        var attachedConnection: RunStreamConnection?
+        for attempt in 0..<2 {
+            do {
+                attachedConnection = try await controller.streamClient.attachStream(
+                    chatId: requestedChatId,
+                    runId: nil
+                )
+                break
+            } catch let error {
+                if attempt == 0, retryTransientOfflineOnce, error.isOfflineError {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled,
+                          chatId == requestedChatId,
+                          chatGeneration == startChatGeneration,
+                          streamAttachGeneration == expectedStreamGeneration
+                    else {
+                        return
+                    }
+                    continue
+                }
+                break
+            }
+        }
+
+        guard !Task.isCancelled,
+              chatId == requestedChatId,
+              chatGeneration == startChatGeneration,
+              streamAttachGeneration == expectedStreamGeneration
+        else {
+            return
+        }
+
+        if let connection = attachedConnection,
+           let attachedRunId = connection.metadata.effectiveRunId
+        {
+            isOffline = false
+            activeRunId = attachedRunId
+            suppressedStoredRunId = attachedRunId
+            isStreaming = true
+            streamingTurnStartedAt = Date()
+            streamingTurn = StreamingTurnState(
+                runId: attachedRunId,
+                runStatus: .running
+            )
+            streamTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.consumeStream(connection, wasNewChat: false)
+            }
+            await fetchStoredChat(
+                keepStreamingErrorOnFailure: false,
+                retryTransientOfflineOnce: retryTransientOfflineOnce
+            )
+            return
+        }
+
+        await fetchStoredChat(
+            keepStreamingErrorOnFailure: false,
+            retryTransientOfflineOnce: retryTransientOfflineOnce
+        )
     }
 
     private func attachIfActiveRun(preferredRunId: String? = nil) async {
@@ -2243,7 +2307,11 @@ final class ChatViewModel {
         }
     }
 
-    private func fetchStoredChat(keepStreamingErrorOnFailure: Bool) async {
+    private func fetchStoredChat(
+        keepStreamingErrorOnFailure: Bool,
+        retryTransientOfflineOnce: Bool = false
+    ) async {
+        var hasRetriedOffline = false
         for attempt in 0..<2 {
             let requestedChatId = chatId
             let startChatGeneration = chatGeneration
@@ -2338,6 +2406,17 @@ final class ChatViewModel {
                 return
             } catch let error {
                 if error.isOfflineError {
+                    if retryTransientOfflineOnce && !hasRetriedOffline {
+                        hasRetriedOffline = true
+                        try? await Task.sleep(for: .milliseconds(350))
+                        guard !Task.isCancelled,
+                              chatId == requestedChatId,
+                              chatGeneration == startChatGeneration
+                        else {
+                            return
+                        }
+                        continue
+                    }
                     isOffline = true
                     await loadFromCacheIfAllowed()
                 }
