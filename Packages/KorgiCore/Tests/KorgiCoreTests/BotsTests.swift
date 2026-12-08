@@ -97,6 +97,78 @@ struct BotsTests {
         #expect(json["persona"] == nil)
     }
 
+    @Test("BotAvatarRecipe round-trips all combinations under 64 chars and handles unknown tokens defensively")
+    func botAvatarRecipeCodecAndResilience() {
+        for coat in BotAvatarRecipe.CoatPalette.allCases {
+            for headwear in BotAvatarRecipe.Headwear.allCases {
+                for eyewear in BotAvatarRecipe.Eyewear.allCases {
+                    for expression in BotAvatarRecipe.Expression.allCases {
+                        let recipe = BotAvatarRecipe(
+                            species: .corgi,
+                            coat: coat,
+                            headwear: headwear,
+                            eyewear: eyewear,
+                            expression: expression
+                        )
+                        let encoded = recipe.serialized
+                        #expect(encoded.count <= BotLimits.maxAvatarChars)
+                        #expect(BotAvatarRecipe.parse(encoded) == recipe)
+                        #expect(BotAvatarValue(rawValue: encoded) == .recipe(recipe))
+                    }
+                }
+            }
+        }
+
+        // Unknown future slots fall back gracefully per slot instead of failing.
+        let futureToken = "kc:2:fox:galactic:jetpack:laser:overjoyed:extra"
+        let parsedFuture = BotAvatarRecipe.parse(futureToken)
+        #expect(parsedFuture == BotAvatarRecipe.default)
+
+        // Partial known + unknown slots preserve valid slots and fall back unknown ones.
+        let partial = BotAvatarRecipe.parse("  KC:1:corgi:midnight:future_hat:monocle:starry  ")
+        #expect(
+            partial == BotAvatarRecipe(
+                species: .corgi,
+                coat: .midnight,
+                headwear: .none,
+                eyewear: .monocle,
+                expression: .starry
+            )
+        )
+
+        // Non-recipe values resolve deterministically to a valid pixel corgi without crashing.
+        #expect(BotAvatarRecipe.parse("🤖") == nil)
+        #expect(BotAvatarRecipe.resolve(from: nil) == .default)
+        #expect(BotAvatarRecipe.resolve(from: "   ") == .default)
+        let seededA = BotAvatarRecipe.resolve(from: "🤖")
+        let seededB = BotAvatarRecipe.resolve(from: "🤖")
+        #expect(seededA == seededB)
+        #expect(BotAvatarValue(rawValue: "🤖") == .defaultCorgi(seededA))
+
+        // New BotDraft starts with a valid pixel corgi recipe within avatar char limit.
+        let freshDraft = BotDraft(name: "Scout")
+        #expect(freshDraft.avatar == BotAvatarRecipe.default.serialized)
+        #expect(freshDraft.avatar.count <= BotLimits.maxAvatarChars)
+        #expect(freshDraft.validate(existingBots: []).isEmpty)
+
+        // Editing name/avatar without touching description preserves server description as .unchanged.
+        let existingBot = BotSummary(
+            id: "bot-9",
+            name: "Scout",
+            description: "Keeps existing summary",
+            avatar: BotAvatarRecipe.default.serialized,
+            persona: "Be helpful."
+        )
+        var edited = BotDraft(bot: existingBot)
+        edited.name = "Scout Prime"
+        edited.avatar = BotAvatarRecipe(coat: .matcha, headwear: .wizard, eyewear: .patch, expression: .blep).serialized
+        let update = edited.toUpdateRequest(from: existingBot)
+        #expect(update.name == .set("Scout Prime"))
+        #expect(update.description == .unchanged)
+        #expect(update.persona == .unchanged)
+        #expect(update.defaultModelId == .unchanged)
+    }
+
     @Test("Bot CRUD endpoints hit /api/v1/bots routes and surface 409 conflict on duplicate names and active runs")
     func botCrudEndpoints() async throws {
         let serverURL = try ServerURL(rawValue: "https://korgi.example.com")

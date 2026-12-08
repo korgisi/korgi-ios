@@ -1,35 +1,25 @@
 import KorgiCore
 import SwiftUI
 
-/// Circular avatar badge for a Korgi bot: renders its emoji/icon token or a warm sparkle glyph fallback.
+/// Compact circular pixel-puppet avatar badge for a Korgi bot.
 struct BotAvatarCircle: View {
     let avatar: String?
     var size: CGFloat = 44
 
-    private var trimmedAvatar: String? {
-        let trimmed = avatar?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? nil : trimmed
+    private var recipe: BotAvatarRecipe {
+        BotAvatarRecipe.resolve(from: avatar)
     }
 
     var body: some View {
-        Group {
-            if let emoji = trimmedAvatar {
-                Text(emoji)
-                    .font(.system(size: size * 0.52))
-                    .minimumScaleFactor(0.5)
-                    .lineLimit(1)
-            } else {
-                Image(systemName: "sparkles")
-                    .font(.system(size: size * 0.42, weight: .semibold))
-                    .foregroundStyle(KorgiTheme.primary)
-            }
-        }
-        .frame(width: size, height: size)
-        .background(KorgiTheme.primarySoft, in: Circle())
-        .overlay(
-            Circle().stroke(KorgiTheme.primary.opacity(0.22), lineWidth: 0.7)
-        )
-        .accessibilityHidden(true)
+        let coatColors = recipe.coat.colors
+        CorgiPuppetCanvasView(recipe: recipe, isCompact: true)
+            .frame(width: size, height: size)
+            .background(coatColors.badgeBackground, in: Circle())
+            .overlay(
+                Circle().stroke(coatColors.badgeBorder, lineWidth: 0.75)
+            )
+            .clipShape(Circle())
+            .accessibilityHidden(true)
     }
 }
 

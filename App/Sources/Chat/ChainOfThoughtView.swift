@@ -342,14 +342,7 @@ struct TurnActivitySheetView: View {
             ForEach(presentation.botCalls) { card in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        if let avatar = card.botAvatar, !avatar.isEmpty {
-                            Text(avatar)
-                                .font(.subheadline)
-                        } else {
-                            Image(systemName: "sparkles")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(KorgiTheme.primary)
-                        }
+                        BotAvatarCircle(avatar: card.botAvatar, size: 26)
 
                         VStack(alignment: .leading, spacing: 1) {
                             Text(

@@ -9,16 +9,6 @@ public enum BotLimits {
     public static let maxPersonaChars: Int = UserSettingsLimits.maxPersonaChars
 }
 
-/// Curated emoji presets for the Korgi bot avatar picker.
-public enum BotAvatarPresets {
-    public static let emojis: [String] = [
-        "🤖", "🐶", "🦊", "🦉", "🧠", "💻",
-        "🔬", "✍️", "🎨", "📊", "🛠️", "🧭",
-        "📚", "⚡", "🌱", "🎯", "🧪", "💼",
-        "🎵", "🍳", "🚀", "🛡️", "🌐", "💡",
-    ]
-}
-
 /// User-created Korgi bot returned by `/api/v1/bots`.
 public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let id: String
@@ -291,7 +281,7 @@ public struct BotDraft: Equatable, Hashable, Sendable {
     public init(
         name: String = "",
         description: String = "",
-        avatar: String = "",
+        avatar: String = BotAvatarRecipe.default.serialized,
         persona: String = "",
         defaultModelId: String? = nil
     ) {

@@ -32,6 +32,7 @@ struct BotEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var draft: BotDraft
+    @State private var selectedWardrobeCategory: WardrobeCategory = .coat
     @State private var personaTab: PersonaEditorTab = .write
     @State private var isSaving: Bool = false
     @State private var isResetting: Bool = false
@@ -40,6 +41,19 @@ struct BotEditorSheet: View {
     @State private var showDeleteConfirm: Bool = false
     @State private var serverNameConflict: String?
     @State private var errorMessage: String?
+
+    private enum WardrobeCategory: String, CaseIterable, Identifiable {
+        case coat
+        case headwear
+        case eyewear
+        case expression
+
+        var id: String { rawValue }
+
+        var localizedTitle: String {
+            NSLocalizedString("bots.avatar.category.\(rawValue)", comment: "")
+        }
+    }
 
     private enum PersonaEditorTab: Int, CaseIterable {
         case write
@@ -96,16 +110,19 @@ struct BotEditorSheet: View {
         return nil
     }
 
-    private var isDescriptionOverLimit: Bool {
-        (draft.normalizedDescription?.count ?? 0) > BotLimits.maxDescriptionChars
-    }
-
-    private var isAvatarOverLimit: Bool {
-        (draft.normalizedAvatar?.count ?? 0) > BotLimits.maxAvatarChars
-    }
-
     private var isPersonaOverLimit: Bool {
         draft.persona.count > BotLimits.maxPersonaChars
+    }
+
+    private var currentRecipe: BotAvatarRecipe {
+        BotAvatarRecipe.resolve(from: draft.avatar)
+    }
+
+    private func updateRecipe(_ mutate: (inout BotAvatarRecipe) -> Void) {
+        var next = currentRecipe
+        mutate(&next)
+        draft.avatar = next.serialized
+        triggerHaptic(.light)
     }
 
     private var hasUnsavedChanges: Bool {
@@ -147,9 +164,8 @@ struct BotEditorSheet: View {
                         SettingsStatusBanner(message: errorMessage, tone: .error)
                     }
 
-                    livePreviewHeader
-                    avatarSection
-                    identitySection
+                    heroEditorCard
+                    wardrobeSection
                     preferredModelSection
                     personaSection
 
@@ -248,149 +264,48 @@ struct BotEditorSheet: View {
         .presentationCornerRadius(32)
     }
 
-    // MARK: - Live Preview Header
+    // MARK: - Direct-Edit Hero Header
 
-    private var livePreviewHeader: some View {
-        HStack(spacing: 14) {
-            BotAvatarCircle(avatar: draft.normalizedAvatar, size: 54)
+    private var heroEditorCard: some View {
+        VStack(spacing: 14) {
+            InteractiveBotAvatarView(
+                recipe: currentRecipe,
+                size: 124
+            )
 
-            VStack(alignment: .leading, spacing: 5) {
-                Text(
-                    draft.trimmedName.isEmpty
-                        ? NSLocalizedString("bots.editor.preview_name_fallback", comment: "")
-                        : draft.trimmedName
-                )
-                .font(.headline)
-                .foregroundStyle(draft.trimmedName.isEmpty ? KorgiTheme.textMuted : KorgiTheme.textPrimary)
-                .lineLimit(1)
-
-                BotModelBadgeView(
-                    modelId: draft.normalizedDefaultModelId,
-                    availableModels: controller.models
-                )
-            }
-
-            Spacer()
-        }
-        .padding(16)
-        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(KorgiTheme.border.opacity(0.6), lineWidth: 0.6)
-        )
-    }
-
-    // MARK: - Avatar / Emoji Picker
-
-    private var avatarSection: some View {
-        SettingsSectionCard(
-            title: NSLocalizedString("bots.editor.section.avatar", comment: "")
-        ) {
-            VStack(alignment: .leading, spacing: 12) {
-                let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 6)
-                LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(BotAvatarPresets.emojis, id: \.self) { emoji in
-                        let isSelected = draft.normalizedAvatar == emoji
-                        Button {
-                            draft.avatar = isSelected ? "" : emoji
-                            triggerHaptic(.light)
-                        } label: {
-                            Text(emoji)
-                                .font(.title3)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 40)
-                                .background(
-                                    isSelected ? KorgiTheme.primarySoft : KorgiTheme.surfaceSubtle,
-                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .stroke(
-                                            isSelected ? KorgiTheme.primary : Color.clear,
-                                            lineWidth: 1.5
-                                        )
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(emoji)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    }
-                }
-
-                Divider()
-
-                HStack(spacing: 10) {
+            VStack(spacing: 6) {
+                HStack(spacing: 8) {
                     TextField(
                         "",
-                        text: $draft.avatar,
-                        prompt: Text(NSLocalizedString("bots.editor.avatar_custom_placeholder", comment: ""))
+                        text: $draft.name,
+                        prompt: Text(NSLocalizedString("bots.editor.name_placeholder", comment: ""))
                             .foregroundStyle(KorgiTheme.textMuted)
                     )
-                    .font(.subheadline)
+                    .font(.title3.weight(.semibold))
+                    .multilineTextAlignment(.leading)
                     .foregroundStyle(KorgiTheme.textPrimary)
+                    .textInputAutocapitalization(.words)
                     .disabled(isSaving || isDeleting)
-                    .accessibilityIdentifier("bots.editor.avatar_field")
-
-                    if !draft.avatar.isEmpty {
-                        Button {
-                            draft.avatar = ""
-                        } label: {
-                            Text(NSLocalizedString("bots.editor.avatar_clear", comment: ""))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(KorgiTheme.textSecondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    .accessibilityIdentifier("bots.editor.name_field")
                 }
-
-                if isAvatarOverLimit {
-                    Text(
-                        String(
-                            format: NSLocalizedString("bots.validation.avatar_too_long", comment: ""),
-                            BotLimits.maxAvatarChars
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(
+                            nameInlineError != nil ? Color.red.opacity(0.7) : KorgiTheme.border.opacity(0.6),
+                            lineWidth: 0.8
                         )
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                }
-            }
-            .padding(16)
-        }
-    }
-
-    // MARK: - Name & Specialty Description
-
-    private var identitySection: some View {
-        SettingsSectionCard(
-            title: NSLocalizedString("bots.editor.section.identity", comment: ""),
-            footer: NSLocalizedString("bots.editor.description_footer", comment: "")
-        ) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(NSLocalizedString("bots.editor.name_label", comment: ""))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.textMuted)
-                    Spacer()
-                    if draft.trimmedName.count > BotLimits.maxNameChars - 20 {
-                        Text("\(draft.trimmedName.count) / \(BotLimits.maxNameChars)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(
-                                draft.trimmedName.count > BotLimits.maxNameChars ? .red : KorgiTheme.textMuted
-                            )
-                    }
-                }
-
-                TextField(
-                    "",
-                    text: $draft.name,
-                    prompt: Text(NSLocalizedString("bots.editor.name_placeholder", comment: ""))
-                        .foregroundStyle(KorgiTheme.textMuted)
                 )
-                .font(.body)
-                .foregroundStyle(KorgiTheme.textPrimary)
-                .textInputAutocapitalization(.words)
-                .disabled(isSaving || isDeleting)
-                .accessibilityIdentifier("bots.editor.name_field")
+
+                if draft.trimmedName.count > BotLimits.maxNameChars - 20 {
+                    Text("\(draft.trimmedName.count) / \(BotLimits.maxNameChars)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(
+                            draft.trimmedName.count > BotLimits.maxNameChars ? .red : KorgiTheme.textMuted
+                        )
+                }
 
                 if let nameInlineError {
                     HStack(spacing: 5) {
@@ -400,42 +315,215 @@ struct BotEditorSheet: View {
                             .font(.caption)
                     }
                     .foregroundStyle(.red)
-                    .padding(.top, 2)
                     .accessibilityIdentifier("bots.editor.name_error")
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-
-            Divider().padding(.leading, 16)
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(NSLocalizedString("bots.editor.description_label", comment: ""))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.textMuted)
-                    Spacer()
-                    Text("\(draft.normalizedDescription?.count ?? 0) / \(BotLimits.maxDescriptionChars)")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(isDescriptionOverLimit ? .red : KorgiTheme.textMuted)
-                }
-
-                TextField(
-                    "",
-                    text: $draft.description,
-                    prompt: Text(NSLocalizedString("bots.editor.description_placeholder", comment: ""))
-                        .foregroundStyle(KorgiTheme.textMuted),
-                    axis: .vertical
-                )
-                .lineLimit(2...5)
-                .font(.subheadline)
-                .foregroundStyle(KorgiTheme.textPrimary)
-                .disabled(isSaving || isDeleting)
-                .accessibilityIdentifier("bots.editor.description_field")
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
         }
+        .padding(16)
+        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(KorgiTheme.border.opacity(0.6), lineWidth: 0.6)
+        )
+    }
+
+    // MARK: - Pixel Puppet Wardrobe
+
+    private var wardrobeSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(NSLocalizedString("bots.editor.section.avatar", comment: ""))
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(KorgiTheme.textMuted)
+                    .accessibilityAddTraits(.isHeader)
+
+                Spacer()
+
+                Button {
+                    var next = BotAvatarRecipe.random()
+                    if next == currentRecipe {
+                        next = BotAvatarRecipe.random()
+                    }
+                    draft.avatar = next.serialized
+                    triggerHaptic(.medium)
+                } label: {
+                    Label(
+                        NSLocalizedString("bots.avatar.surprise_me", comment: ""),
+                        systemImage: "dice"
+                    )
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(KorgiTheme.primary)
+                }
+                .buttonStyle(.plain)
+                .disabled(isSaving || isResetting || isDeleting)
+                .accessibilityIdentifier("bots.editor.randomize_avatar_button")
+            }
+            .padding(.horizontal, 8)
+
+            SettingsSectionCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 6) {
+                        ForEach(WardrobeCategory.allCases) { category in
+                            let isSelected = selectedWardrobeCategory == category
+                            Button {
+                                selectedWardrobeCategory = category
+                                triggerHaptic(.light)
+                            } label: {
+                                Text(category.localizedTitle)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(isSelected ? KorgiTheme.primary : KorgiTheme.textSecondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        isSelected ? KorgiTheme.primarySoft : KorgiTheme.surfaceSubtle,
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().stroke(
+                                            isSelected ? KorgiTheme.primary.opacity(0.45) : Color.clear,
+                                            lineWidth: 1
+                                        )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("bots.editor.wardrobe_tab.\(category.rawValue)")
+                        }
+                    }
+                    .padding(.horizontal, 14)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            wardrobeOptionsRow
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 4)
+                    }
+                }
+                .padding(.vertical, 14)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var wardrobeOptionsRow: some View {
+        switch selectedWardrobeCategory {
+        case .coat:
+            ForEach(BotAvatarRecipe.CoatPalette.allCases, id: \.self) { coat in
+                let preview = BotAvatarRecipe(
+                    species: currentRecipe.species,
+                    coat: coat,
+                    headwear: currentRecipe.headwear,
+                    eyewear: currentRecipe.eyewear,
+                    expression: currentRecipe.expression
+                )
+                wardrobeChip(
+                    title: coat.localizedTitle,
+                    previewRecipe: preview,
+                    isSelected: currentRecipe.coat == coat,
+                    accessibilityId: "bots.editor.wardrobe.coat.\(coat.rawValue)"
+                ) {
+                    updateRecipe { $0.coat = coat }
+                }
+            }
+        case .headwear:
+            ForEach(BotAvatarRecipe.Headwear.allCases, id: \.self) { headwear in
+                let preview = BotAvatarRecipe(
+                    species: currentRecipe.species,
+                    coat: currentRecipe.coat,
+                    headwear: headwear,
+                    eyewear: currentRecipe.eyewear,
+                    expression: currentRecipe.expression
+                )
+                wardrobeChip(
+                    title: headwear.localizedTitle,
+                    previewRecipe: preview,
+                    isSelected: currentRecipe.headwear == headwear,
+                    accessibilityId: "bots.editor.wardrobe.headwear.\(headwear.rawValue)"
+                ) {
+                    updateRecipe { $0.headwear = headwear }
+                }
+            }
+        case .eyewear:
+            ForEach(BotAvatarRecipe.Eyewear.allCases, id: \.self) { eyewear in
+                let preview = BotAvatarRecipe(
+                    species: currentRecipe.species,
+                    coat: currentRecipe.coat,
+                    headwear: currentRecipe.headwear,
+                    eyewear: eyewear,
+                    expression: currentRecipe.expression
+                )
+                wardrobeChip(
+                    title: eyewear.localizedTitle,
+                    previewRecipe: preview,
+                    isSelected: currentRecipe.eyewear == eyewear,
+                    accessibilityId: "bots.editor.wardrobe.eyewear.\(eyewear.rawValue)"
+                ) {
+                    updateRecipe { $0.eyewear = eyewear }
+                }
+            }
+        case .expression:
+            ForEach(BotAvatarRecipe.Expression.allCases, id: \.self) { expression in
+                let preview = BotAvatarRecipe(
+                    species: currentRecipe.species,
+                    coat: currentRecipe.coat,
+                    headwear: currentRecipe.headwear,
+                    eyewear: currentRecipe.eyewear,
+                    expression: expression
+                )
+                wardrobeChip(
+                    title: expression.localizedTitle,
+                    previewRecipe: preview,
+                    isSelected: currentRecipe.expression == expression,
+                    accessibilityId: "bots.editor.wardrobe.expression.\(expression.rawValue)"
+                ) {
+                    updateRecipe { $0.expression = expression }
+                }
+            }
+        }
+    }
+
+    private func wardrobeChip(
+        title: String,
+        previewRecipe: BotAvatarRecipe,
+        isSelected: Bool,
+        accessibilityId: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                CorgiPuppetCanvasView(recipe: previewRecipe, isCompact: true)
+                    .frame(width: 52, height: 52)
+                    .background(
+                        previewRecipe.coat.colors.badgeBackground,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(
+                                isSelected ? KorgiTheme.primary : previewRecipe.coat.colors.badgeBorder,
+                                lineWidth: isSelected ? 2 : 0.75
+                            )
+                    )
+                    .shadow(
+                        color: isSelected ? KorgiTheme.primary.opacity(0.22) : .clear,
+                        radius: 5,
+                        y: 1
+                    )
+
+                Text(title)
+                    .font(.caption2.weight(isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? KorgiTheme.primary : KorgiTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            .frame(width: 62)
+            .contentShape(Rectangle())
+            .animation(.easeInOut(duration: 0.16), value: isSelected)
+        }
+        .buttonStyle(.plain)
+        .disabled(isSaving || isResetting || isDeleting)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier(accessibilityId)
     }
 
     // MARK: - Preferred Model Picker
@@ -966,6 +1054,8 @@ private struct BotModelPickerView: View {
                             Text(NSLocalizedString("settings.models.badge_server_default", comment: ""))
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(KorgiTheme.primary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(KorgiTheme.primarySoft, in: Capsule())
