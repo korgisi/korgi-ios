@@ -2652,6 +2652,247 @@ struct KorgiAppTests {
         #expect(viewModel.shouldShowAssistantActions(for: completedAssistant) == true)
     }
 
+    @Test("ChatViewModel preserves user message and shows failed turn with retry when run fails mid-stream")
+    @MainActor
+    func failedRunMidStreamPreservesUserMessageAndShowsTurnError() async throws {
+        let recordedUserMessageId = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let urlSession = AppMockURLProtocol.makeSession { request in
+            if request.httpMethod == "POST", request.url?.path == "/api/v1/chats/chat-fail-stream/messages" {
+                let bodyData = Self.readRequestBody(request) ?? Data()
+                if let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
+                   let msg = json["message"] as? [String: Any],
+                   let msgId = msg["id"] as? String
+                {
+                    recordedUserMessageId.withLock { $0 = msgId }
+                }
+                let runId = recordedUserMessageId.withLock { $0 } ?? "u-fail-1"
+                let sse = [
+                    #"data: {"type":"start","messageId":"a-fail-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"\#(runId)","status":"running"}}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"\#(runId)","status":"failed","stopReason":"error"}}"#,
+                    #"data: {"type":"text-start","id":"t-err"}"#,
+                    #"data: {"type":"text-delta","id":"t-err","delta":"Provider timed out. Please retry."}"#,
+                    #"data: {"type":"text-end","id":"t-err"}"#,
+                    #"data: {"type":"finish","finishReason":"error"}"#,
+                    "data: [DONE]",
+                ].joined(separator: "\n\n") + "\n\n"
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: [
+                            "Content-Type": "text/event-stream",
+                            "x-stream-id": runId,
+                        ]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-fail-stream" {
+                let userId = recordedUserMessageId.withLock { $0 } ?? "u-fail-1"
+                let json = """
+                {
+                  "id": "chat-fail-stream",
+                  "title": "New Chat",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-08T15:00:00Z",
+                  "updatedAt": "2026-12-08T15:00:05Z",
+                  "messages": [
+                    {
+                      "id": "\(userId)",
+                      "role": "user",
+                      "parts": [{"type": "text", "text": "Summarize this report"}],
+                      "runId": "\(userId)",
+                      "isForked": false
+                    },
+                    {
+                      "id": "failed:\(userId)",
+                      "role": "assistant",
+                      "parts": [],
+                      "metadata": {
+                        "runStatus": "failed",
+                        "finishReason": "error",
+                        "stopReason": "error"
+                      },
+                      "runId": "\(userId)",
+                      "isForked": false
+                    }
+                  ]
+                }
+                """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(json.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: urlSession)
+        defer { cleanup() }
+
+        let vm = ChatViewModel(controller: controller, chatId: "chat-fail-stream")
+        defer { vm.resetForNewChat() }
+
+        await vm.sendPrompt("Summarize this report")
+        // User message is visible immediately optimistically before stream finishes
+        #expect(vm.visibleStoredMessages.map(\.role) == [.user])
+        #expect(vm.visibleStoredMessages.first?.plainTextContent == "Summarize this report")
+
+        await vm.waitForActiveStream()
+
+        // After stream fails and GET /chats/{id} reconciles, BOTH the user message and failed assistant turn remain visible
+        let visible = vm.visibleStoredMessages
+        try #require(visible.count == 2)
+        #expect(visible[0].role == .user)
+        #expect(visible[0].plainTextContent == "Summarize this report")
+        #expect(visible[1].role == .assistant)
+        #expect(visible[1].isFailedAssistantTurn)
+        #expect(visible[1].isSyntheticFailedTurn)
+        #expect(vm.pendingUserMessages.isEmpty)
+        #expect(vm.failedTurnErrorText(for: visible[1]) == "Provider timed out. Please retry.")
+        #expect(vm.canRetry(message: visible[1]) == true)
+        #expect(vm.canBranch(message: visible[1]) == false)
+        #expect(visible[1].canBookmark(inIncognitoChat: false) == false)
+        // Error is surfaced on the failed turn row, not duplicated in inlineError
+        #expect(vm.inlineError == nil)
+    }
+
+    @Test("ChatViewModel keeps optimistic user message on pre-stream POST failure and replaces cleanly on retry")
+    @MainActor
+    func postFailurePreservesPendingUserMessageAndRetriesCleanly() async throws {
+        let shouldFailPost = OSAllocatedUnfairLock<Bool>(initialState: true)
+        let postedIds = OSAllocatedUnfairLock<[String]>(initialState: [])
+
+        let urlSession = AppMockURLProtocol.makeSession { request in
+            if request.httpMethod == "POST", request.url?.path == "/api/v1/chats/chat-post-fail/messages" {
+                let bodyData = Self.readRequestBody(request) ?? Data()
+                let msgId: String = {
+                    if let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
+                       let msg = json["message"] as? [String: Any],
+                       let id = msg["id"] as? String
+                    {
+                        return id
+                    }
+                    return "unknown"
+                }()
+                postedIds.withLock { $0.append(msgId) }
+
+                if shouldFailPost.withLock({ $0 }) {
+                    return (
+                        HTTPURLResponse(
+                            url: request.url!,
+                            statusCode: 500,
+                            httpVersion: nil,
+                            headerFields: ["Content-Type": "application/json"]
+                        )!,
+                        Data(#"{"error":{"code":"internal_error","message":"Server unavailable"}}"#.utf8)
+                    )
+                }
+
+                let sse = [
+                    #"data: {"type":"start","messageId":"a-ok-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"\#(msgId)","status":"running"}}"#,
+                    #"data: {"type":"text-start","id":"t-1"}"#,
+                    #"data: {"type":"text-delta","id":"t-1","delta":"Recovered reply"}"#,
+                    #"data: {"type":"text-end","id":"t-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"\#(msgId)","status":"completed","stopReason":"end_turn"}}"#,
+                    #"data: {"type":"finish","finishReason":"stop"}"#,
+                    "data: [DONE]",
+                ].joined(separator: "\n\n") + "\n\n"
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: [
+                            "Content-Type": "text/event-stream",
+                            "x-stream-id": msgId,
+                        ]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-post-fail" {
+                let lastId = postedIds.withLock { $0.last } ?? "u-ok-1"
+                let messagesJSON: String
+                if shouldFailPost.withLock({ $0 }) {
+                    messagesJSON = "[]"
+                } else {
+                    messagesJSON = """
+                    [
+                      {"id":"\(lastId)","role":"user","parts":[{"type":"text","text":"Check server status"}],"runId":"\(lastId)","isForked":false},
+                      {"id":"a-ok-1","role":"assistant","parts":[{"type":"text","text":"Recovered reply"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"\(lastId)","isForked":false}
+                    ]
+                    """
+                }
+                let json = """
+                {
+                  "id": "chat-post-fail",
+                  "title": "Existing Chat",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-08T15:00:00Z",
+                  "updatedAt": "2026-12-08T15:00:05Z",
+                  "messages": \(messagesJSON)
+                }
+                """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(json.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: urlSession)
+        defer { cleanup() }
+
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-post-fail",
+                title: "Existing Chat",
+                modelId: "qwen/qwen4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: []
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        await vm.sendPrompt("Check server status")
+        await vm.waitForActiveStream()
+
+        // User message stays visible in pendingUserMessages even after POST 500
+        #expect(vm.inlineError == "Server unavailable")
+        #expect(vm.lastFailedPrompt == "Check server status")
+        #expect(vm.pendingUserMessages.count == 1)
+        #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Check server status"])
+
+        // Even if a background refresh loads stored state from server before retry, pending user message stays visible
+        await vm.handleForegroundResume()
+        await vm.waitForActiveStream()
+        #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Check server status"])
+
+        // Retrying replaces the unpersisted pending message with the fresh send cleanly (no duplicate user bubbles)
+        shouldFailPost.withLock { $0 = false }
+        await vm.retryLastPrompt()
+        await vm.waitForActiveStream()
+
+        #expect(vm.pendingUserMessages.isEmpty)
+        #expect(vm.inlineError == nil)
+        #expect(vm.visibleStoredMessages.map(\.role) == [.user, .assistant])
+        #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Check server status", "Recovered reply"])
+    }
+
     @Test("ChatStatusUpdateFormatter produces concise plain-text live updates without JSON")
     @MainActor
     func liveStatusUpdateFormatterPlainTextOnly() throws {

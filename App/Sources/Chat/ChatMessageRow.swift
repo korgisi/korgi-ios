@@ -18,6 +18,7 @@ struct StoredMessageRow: View {
     var canInspectRun: Bool = false
     var isBranching: Bool = false
     var thoughtDurationSeconds: Int? = nil
+    var failedTurnErrorText: String? = nil
     var onCopyMessage: ((ChatMessage) -> Void)? = nil
     var onRetryMessage: ((ChatMessage) -> Void)? = nil
     var onBranchMessage: ((ChatMessage) -> Void)? = nil
@@ -149,6 +150,14 @@ struct StoredMessageRow: View {
 
             if let stopReason = stopReasonFooterText {
                 StopReasonFooterView(reason: stopReason)
+            }
+
+            if message.isFailedAssistantTurn {
+                failedTurnErrorCard(
+                    text: failedTurnErrorText ?? NSLocalizedString("chat.error.generic", comment: ""),
+                    showRetry: canRetry && onRetryMessage != nil,
+                    showInspect: !showAssistantActions && canInspectRun && message.runId != nil && onInspectRun != nil
+                )
             }
 
             if copyAllowed || retryAllowed || branchAllowed || bookmarkAllowed || inspectAllowed || sourcesAllowed {
@@ -425,6 +434,52 @@ struct StoredMessageRow: View {
     private var stopReasonFooterText: String? {
         guard let reason = message.metadata?["stopReason"]?.stringValue else { return nil }
         return ChatStopReasonFormatter.localizedFooter(for: reason)
+    }
+
+    @ViewBuilder
+    private func failedTurnErrorCard(
+        text: String,
+        showRetry: Bool,
+        showInspect: Bool
+    ) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(text)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(KorgiTheme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if showRetry || showInspect {
+                    HStack(spacing: 8) {
+                        if showRetry {
+                            Button(NSLocalizedString("chat.error.retry", comment: "")) {
+                                onRetryMessage?(message)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(isOffline)
+                            .accessibilityIdentifier("chat.failed_turn.retry")
+                        }
+                        if showInspect, let runId = message.runId {
+                            Button(NSLocalizedString("chat.action.inspect_run", comment: "")) {
+                                onInspectRun?(runId)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(isOffline)
+                            .accessibilityIdentifier("chat.failed_turn.inspect")
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.failed_turn.card")
     }
 }
 

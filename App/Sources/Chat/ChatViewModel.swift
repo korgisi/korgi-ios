@@ -45,6 +45,8 @@ final class ChatViewModel {
     // MARK: - Messages & Live Stream State
 
     private(set) var storedMessages: [ChatMessage] = []
+    private(set) var pendingUserMessages: [ChatMessage] = []
+    private(set) var failedTurnErrorByRunId: [String: String] = [:]
     private(set) var streamingTurn: StreamingTurnState? {
         didSet {
             if streamingTurn == nil {
@@ -70,6 +72,7 @@ final class ChatViewModel {
     private(set) var lastFailedPrompt: String?
     private var lastFailedFileParts: [MessagePart] = []
     private var lastFailedGoalMode: Bool = false
+    private var lastFailedUserMessageId: String?
     private(set) var streamingTurnStartedAt: Date?
     private(set) var thoughtDurationByRunId: [String: Int] = [:]
     private(set) var thoughtDurationByMessageId: [String: Int] = [:]
@@ -107,7 +110,7 @@ final class ChatViewModel {
 
         let currentWaitingRunId = hasActivePendingRequests ? waitingInputRunId : nil
 
-        return storedMessages.filter { message in
+        var visible = storedMessages.filter { message in
             guard message.role == .assistant else { return true }
 
             if streamingTurn != nil {
@@ -128,6 +131,9 @@ final class ChatViewModel {
                 || !ChatFileAttachment.extract(from: message.parts).isEmpty
 
             if !hasVisibleContent {
+                if message.isFailedAssistantTurn {
+                    return true
+                }
                 if let currentWaitingRunId, message.runId == currentWaitingRunId {
                     return false
                 }
@@ -145,6 +151,15 @@ final class ChatViewModel {
 
             return true
         }
+
+        if !pendingUserMessages.isEmpty {
+            let storedIds = Set(storedMessages.map(\.id))
+            for pending in pendingUserMessages where !storedIds.contains(pending.id) {
+                visible.append(pending)
+            }
+        }
+
+        return visible
     }
 
     func shouldShowAssistantActions(for message: ChatMessage) -> Bool {
@@ -322,7 +337,15 @@ final class ChatViewModel {
     }
 
     func canBranch(message: ChatMessage) -> Bool {
-        !isIncognito && isExistingChat && message.role == .assistant
+        !isIncognito && isExistingChat && message.role == .assistant && !message.isSyntheticFailedTurn
+    }
+
+    func failedTurnErrorText(for message: ChatMessage) -> String? {
+        guard message.isFailedAssistantTurn else { return nil }
+        if let runId = message.runId, let text = failedTurnErrorByRunId[runId], !text.isEmpty {
+            return text
+        }
+        return NSLocalizedString("chat.error.generic", comment: "")
     }
 
     func canInspectRun(for message: ChatMessage) -> Bool {
@@ -488,6 +511,8 @@ final class ChatViewModel {
         highlightedRequestId = nil
         isGoalBannerHighlighted = false
         storedMessages = []
+        pendingUserMessages = []
+        failedTurnErrorByRunId = [:]
         hasLoadedChatFromServer = false
         hasResolvedInitialMessages = true
         streamingTurn = nil
@@ -503,6 +528,7 @@ final class ChatViewModel {
         lastFailedPrompt = nil
         lastFailedFileParts = []
         lastFailedGoalMode = false
+        lastFailedUserMessageId = nil
         isBranching = false
         streamingTurnStartedAt = nil
         thoughtDurationByRunId = [:]
@@ -660,6 +686,8 @@ final class ChatViewModel {
         highlightedRequestId = nil
         isGoalBannerHighlighted = false
         storedMessages = []
+        pendingUserMessages = []
+        failedTurnErrorByRunId = [:]
         hasLoadedChatFromServer = true
         hasResolvedInitialMessages = true
         streamingTurn = nil
@@ -674,6 +702,7 @@ final class ChatViewModel {
         lastFailedPrompt = nil
         lastFailedFileParts = []
         lastFailedGoalMode = false
+        lastFailedUserMessageId = nil
         isBranching = false
         streamingTurnStartedAt = nil
         thoughtDurationByRunId = [:]
@@ -1238,8 +1267,14 @@ final class ChatViewModel {
         let prompt = lastFailedPrompt ?? ""
         let files = lastFailedFileParts
         let retryAsGoal = lastFailedGoalMode
+        let replacingId = lastFailedUserMessageId
         // Retry always generates a fresh message.id
-        await sendPrompt(prompt, fileParts: files, startAsGoal: retryAsGoal)
+        await sendPrompt(
+            prompt,
+            fileParts: files,
+            startAsGoal: retryAsGoal,
+            replacingPendingUserMessageId: replacingId
+        )
     }
 
     /// Resends the user prompt preceding the last assistant turn with a fresh client message ID.
@@ -1413,7 +1448,8 @@ final class ChatViewModel {
         _ text: String,
         fileParts: [MessagePart] = [],
         mode: QueueMode? = nil,
-        startAsGoal: Bool? = nil
+        startAsGoal: Bool? = nil,
+        replacingPendingUserMessageId: String? = nil
     ) async {
         let trimmedObjective = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let isGoalEligible = !isStreaming
@@ -1429,10 +1465,15 @@ final class ChatViewModel {
             return
         }
 
+        if let replacingPendingUserMessageId {
+            pendingUserMessages.removeAll { $0.id == replacingPendingUserMessageId }
+        }
+
         inlineError = nil
         lastFailedPrompt = nil
         lastFailedFileParts = []
         lastFailedGoalMode = false
+        lastFailedUserMessageId = nil
 
         let resolvedMode = mode ?? queueMode
         let freshMessageId = ClientIDGenerator.makeID()
@@ -1518,7 +1559,7 @@ final class ChatViewModel {
             }
         }
 
-        // Optimistically render user message and prepare active streaming turn
+        // Optimistically render user message in pendingUserMessages (in-memory only until server confirms)
         let optimisticUser = ChatMessage(
             id: freshMessageId,
             role: .user,
@@ -1526,7 +1567,7 @@ final class ChatViewModel {
             runId: freshMessageId,
             createdAt: Date()
         )
-        storedMessages.append(optimisticUser)
+        pendingUserMessages.append(optimisticUser)
         activeRunId = previousWaitingRunId ?? freshMessageId
         suppressedStoredRunId = previousWaitingRunId
         streamingTurnStartedAt = Date()
@@ -1584,7 +1625,14 @@ final class ChatViewModel {
                         parts: parts
                     )
                 }
-                await self.consumeStream(connection, wasNewChat: wasNewChat)
+                await self.consumeStream(
+                    connection,
+                    wasNewChat: wasNewChat,
+                    sentPrompt: text,
+                    sentFileParts: fileParts,
+                    sentAsGoal: shouldStartGoal,
+                    sentUserMessageId: freshMessageId
+                )
             } catch let error as KorgiAPIError {
                 if insertedOptimisticChat && !serverAcceptedNewChat {
                     self.controller.removePendingChat(
@@ -1610,7 +1658,8 @@ final class ChatViewModel {
                     error,
                     failedPrompt: text,
                     failedFileParts: fileParts,
-                    failedGoalMode: shouldStartGoal
+                    failedGoalMode: shouldStartGoal,
+                    failedUserMessageId: freshMessageId
                 )
             } catch {
                 if insertedOptimisticChat && !serverAcceptedNewChat {
@@ -1637,7 +1686,12 @@ final class ChatViewModel {
                 self.lastFailedPrompt = text
                 self.lastFailedFileParts = fileParts
                 self.lastFailedGoalMode = shouldStartGoal
+                self.lastFailedUserMessageId = freshMessageId
                 self.isStreaming = false
+                self.streamTask = nil
+                if self.streamingTurn?.combinedText.isEmpty == true {
+                    self.streamingTurn = nil
+                }
             }
         }
     }
@@ -2086,7 +2140,14 @@ final class ChatViewModel {
 
     // MARK: - Stream Consumption (~30 fps Throttled Reducer)
 
-    private func consumeStream(_ connection: RunStreamConnection, wasNewChat: Bool) async {
+    private func consumeStream(
+        _ connection: RunStreamConnection,
+        wasNewChat: Bool,
+        sentPrompt: String? = nil,
+        sentFileParts: [MessagePart] = [],
+        sentAsGoal: Bool = false,
+        sentUserMessageId: String? = nil
+    ) async {
         let startGeneration = streamAttachGeneration
         defer {
             if streamAttachGeneration == startGeneration {
@@ -2097,6 +2158,11 @@ final class ChatViewModel {
         if Task.isCancelled { return }
 
         let streamErrorMessage = streamingTurn?.errorMessage
+        let streamExplanationText = streamingTurn?.combinedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let didRunFail = streamErrorMessage != nil
+            || streamingTurn?.runStatus == .failed
+            || streamingTurn?.finishReason == "error"
+            || inlineError != nil
         let finishedRunId = streamingTurn?.runId ?? activeRunId
         recordCompletedTurnDuration(runId: finishedRunId, messageId: streamingTurn?.messageId)
         isStreaming = false
@@ -2106,14 +2172,30 @@ final class ChatViewModel {
             locallyAnsweredRequests.removeAll { $0.runId == finishedRunId }
         }
 
-        if let errorText = streamErrorMessage {
-            inlineError = errorText
+        if didRunFail {
+            let resolvedErrorText = streamErrorMessage
+                ?? ((streamExplanationText?.isEmpty == false) ? streamExplanationText : nil)
+                ?? inlineError
+                ?? NSLocalizedString("chat.error.generic", comment: "")
+            if let finishedRunId, !finishedRunId.isEmpty {
+                failedTurnErrorByRunId[finishedRunId] = resolvedErrorText
+            }
+            inlineError = resolvedErrorText
+            if sentPrompt != nil || !sentFileParts.isEmpty {
+                lastFailedPrompt = sentPrompt
+                lastFailedFileParts = sentFileParts
+                lastFailedGoalMode = sentAsGoal
+                lastFailedUserMessageId = sentUserMessageId
+            }
         }
 
         // On [DONE], refetch GET /api/v1/chats/{id} to replace streamed turn with stored rows
         // carrying full metadata (toolCalls, usage, cost) and latest activeGoal counters.
         if receivedAnyChunk || isExistingChat {
-            await fetchStoredChat(keepStreamingErrorOnFailure: streamErrorMessage != nil)
+            await fetchStoredChat(
+                keepStreamingErrorOnFailure: false,
+                expectedFailedRunId: didRunFail ? finishedRunId : nil
+            )
         }
 
         if Task.isCancelled { return }
@@ -2243,7 +2325,10 @@ final class ChatViewModel {
         }
     }
 
-    private func fetchStoredChat(keepStreamingErrorOnFailure: Bool) async {
+    private func fetchStoredChat(
+        keepStreamingErrorOnFailure: Bool,
+        expectedFailedRunId: String? = nil
+    ) async {
         for attempt in 0..<2 {
             let requestedChatId = chatId
             let startChatGeneration = chatGeneration
@@ -2286,6 +2371,20 @@ final class ChatViewModel {
                     selectedModelId = detail.modelId
                 }
                 storedMessages = detail.messages
+                if !pendingUserMessages.isEmpty {
+                    let confirmedIds = Set(detail.messages.map(\.id))
+                    pendingUserMessages.removeAll { confirmedIds.contains($0.id) }
+                }
+                if let failedRunId = expectedFailedRunId,
+                   storedMessages.last?.runId == failedRunId,
+                   storedMessages.last?.isFailedAssistantTurn == true
+                {
+                    inlineError = nil
+                    lastFailedPrompt = nil
+                    lastFailedFileParts = []
+                    lastFailedGoalMode = false
+                    lastFailedUserMessageId = nil
+                }
                 queuedMessages = detail.queuedMessages
                 todos = detail.todos
                 if !requestSnapshotStale {
@@ -2339,7 +2438,9 @@ final class ChatViewModel {
             } catch let error {
                 if error.isOfflineError {
                     isOffline = true
-                    await loadFromCacheIfAllowed()
+                    if storedMessages.isEmpty {
+                        await loadFromCacheIfAllowed()
+                    }
                 }
                 return
             }
@@ -2451,7 +2552,8 @@ final class ChatViewModel {
         _ error: KorgiAPIError,
         failedPrompt: String?,
         failedFileParts: [MessagePart] = [],
-        failedGoalMode: Bool = false
+        failedGoalMode: Bool = false,
+        failedUserMessageId: String? = nil
     ) {
         isStreaming = false
         streamTask = nil
@@ -2462,6 +2564,7 @@ final class ChatViewModel {
         lastFailedPrompt = failedPrompt
         lastFailedFileParts = failedFileParts
         lastFailedGoalMode = failedGoalMode
+        lastFailedUserMessageId = failedUserMessageId
         if streamingTurn?.combinedText.isEmpty == true {
             streamingTurn = nil
         }
