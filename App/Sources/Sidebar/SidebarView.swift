@@ -953,7 +953,15 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
     private let actionButtonSize: CGFloat = 32
 
     private var currentOffset: CGFloat {
-        let raw = settledOffset + liveDragDelta
+        let unclamped = settledOffset + liveDragDelta
+        let raw: CGFloat
+        if settledOffset > 0 {
+            raw = max(0, unclamped)
+        } else if settledOffset < 0 {
+            raw = min(0, unclamped)
+        } else {
+            raw = unclamped
+        }
         if raw > leadingRevealWidth {
             let extra = raw - leadingRevealWidth
             return leadingRevealWidth + extra * 0.55
@@ -1082,7 +1090,7 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
                         let rawEnd = settledOffset + value.translation.width
                         let projected = rawEnd + value.predictedEndTranslation.width * 0.2
 
-                        if rawEnd > fullSwipePinThreshold {
+                        if settledOffset >= 0, rawEnd > fullSwipePinThreshold {
                             withAnimation(reduceMotion ? nil : .spring(duration: 0.24, bounce: 0.06)) {
                                 settledOffset = 0
                                 if openSwipedChatId == chat.id {
@@ -1095,7 +1103,21 @@ private struct SwipeableSidebarChatRow<Content: View>: View {
                         }
 
                         let target: CGFloat
-                        if rawEnd > leadingRevealWidth * 0.45 || projected > leadingRevealWidth * 0.65 {
+                        if settledOffset > 0 {
+                            // Leading menu is active: only stay open or close, never flip to trailing.
+                            if rawEnd > leadingRevealWidth * 0.45 || projected > leadingRevealWidth * 0.65 {
+                                target = leadingRevealWidth
+                            } else {
+                                target = 0
+                            }
+                        } else if settledOffset < 0 {
+                            // Trailing menu is active: only stay open or close, never flip to leading.
+                            if rawEnd < -trailingRevealWidth * 0.32 || projected < -trailingRevealWidth * 0.45 {
+                                target = -trailingRevealWidth
+                            } else {
+                                target = 0
+                            }
+                        } else if rawEnd > leadingRevealWidth * 0.45 || projected > leadingRevealWidth * 0.65 {
                             target = leadingRevealWidth
                         } else if rawEnd < -trailingRevealWidth * 0.32 || projected < -trailingRevealWidth * 0.45 {
                             target = -trailingRevealWidth

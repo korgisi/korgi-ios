@@ -504,7 +504,12 @@ struct StreamingAssistantRow: View {
                 CompactionDividerView()
             }
 
-            if liveStatus == nil, canOpenActivity, let onOpenActivity {
+            if let liveStatus {
+                LiveStatusTickerView(
+                    status: liveStatus,
+                    onTap: canOpenActivity ? onOpenActivity : nil
+                )
+            } else if canOpenActivity, let onOpenActivity {
                 TurnActivitySummaryLink(
                     presentation: presentation,
                     thoughtDurationSeconds: turn.isFinished ? elapsedSeconds : nil,
@@ -525,13 +530,6 @@ struct StreamingAssistantRow: View {
                     alignment: .leading,
                     transferManager: transferManager,
                     actions: attachmentActions
-                )
-            }
-
-            if let liveStatus {
-                LiveStatusTickerView(
-                    status: liveStatus,
-                    onTap: canOpenActivity ? onOpenActivity : nil
                 )
             }
 
