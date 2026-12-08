@@ -50,32 +50,35 @@ struct LiveStatusTickerView: View {
                 .tint(KorgiTheme.textMuted)
                 .accessibilityHidden(true)
 
-            ZStack(alignment: .leading) {
-                Text(status.text)
-                    .font(.subheadline)
-                    .foregroundStyle(KorgiTheme.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .id(status.id)
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .move(edge: .bottom).combined(with: .opacity),
-                                removal: .move(edge: .top).combined(with: .opacity)
-                            )
-                    )
-            }
-            .frame(maxWidth: .infinity, minHeight: lineHeight, maxHeight: lineHeight, alignment: .leading)
-            .clipped()
+            HStack(spacing: 5) {
+                ZStack(alignment: .leading) {
+                    Text(status.text)
+                        .font(.subheadline)
+                        .foregroundStyle(KorgiTheme.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .id(status.id)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .asymmetric(
+                                    insertion: .move(edge: .bottom).combined(with: .opacity),
+                                    removal: .move(edge: .top).combined(with: .opacity)
+                                )
+                        )
+                }
+                .frame(minHeight: lineHeight, maxHeight: lineHeight, alignment: .leading)
+                .clipped()
 
-            if showChevron {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(KorgiTheme.textMuted.opacity(0.75))
-                    .accessibilityHidden(true)
+                if showChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KorgiTheme.textMuted.opacity(0.75))
+                        .accessibilityHidden(true)
+                }
             }
+
+            Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
     }

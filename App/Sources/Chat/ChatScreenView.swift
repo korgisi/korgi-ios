@@ -66,7 +66,6 @@ struct ChatScreenView: View {
     @State private var initialScrolledChatId: String?
     @State private var fallbackViewportHeight: CGFloat = 0
     @State private var fallbackContentHeight: CGFloat = 0
-    @State private var didEnterBackground: Bool = false
     @State private var isPhotosPickerPresented = false
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     @State private var activeAttachmentSheet: ActiveAttachmentSheet?
@@ -356,22 +355,21 @@ struct ChatScreenView: View {
             guard signal != nil else { return }
             Task { await viewModel.handleForegroundResume() }
         }
+        .onChange(of: controller.lastForegroundResumeSignal) { _, signal in
+            guard signal != nil else { return }
+            Task { await viewModel.handleForegroundResume() }
+        }
+        .onChange(of: controller.isRealtimeConnected) { _, connected in
+            guard connected, viewModel.isOffline else { return }
+            Task { await viewModel.handleForegroundResume() }
+        }
         .onChange(of: controller.lastBookmarkChangedSignal) { _, signal in
             guard let signal else { return }
             viewModel.applyBookmarkChange(signal)
         }
         .onChange(of: scenePhase) { _, newPhase in
-            switch newPhase {
-            case .active:
-                if didEnterBackground {
-                    didEnterBackground = false
-                    Task { await viewModel.handleForegroundResume() }
-                }
-            case .background:
-                didEnterBackground = true
+            if newPhase == .background {
                 viewModel.disconnectStream()
-            default:
-                break
             }
         }
         .onDisappear {
