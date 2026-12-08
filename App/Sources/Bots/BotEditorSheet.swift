@@ -268,41 +268,10 @@ struct BotEditorSheet: View {
 
     private var heroEditorCard: some View {
         VStack(spacing: 14) {
-            ZStack(alignment: .topTrailing) {
-                HStack {
-                    Spacer()
-                    InteractiveBotAvatarView(
-                        recipe: currentRecipe,
-                        size: 124
-                    )
-                    Spacer()
-                }
-
-                Button {
-                    var next = BotAvatarRecipe.random()
-                    if next == currentRecipe {
-                        next = BotAvatarRecipe.random()
-                    }
-                    draft.avatar = next.serialized
-                    triggerHaptic(.medium)
-                } label: {
-                    Label(
-                        NSLocalizedString("bots.avatar.surprise_me", comment: ""),
-                        systemImage: "dice"
-                    )
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(KorgiTheme.primary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(KorgiTheme.primarySoft, in: Capsule())
-                    .overlay(
-                        Capsule().stroke(KorgiTheme.primary.opacity(0.25), lineWidth: 0.6)
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(isSaving || isResetting || isDeleting)
-                .accessibilityIdentifier("bots.editor.randomize_avatar_button")
-            }
+            InteractiveBotAvatarView(
+                recipe: currentRecipe,
+                size: 124
+            )
 
             VStack(spacing: 6) {
                 HStack(spacing: 8) {
@@ -366,48 +335,77 @@ struct BotEditorSheet: View {
     // MARK: - Pixel Puppet Wardrobe
 
     private var wardrobeSection: some View {
-        SettingsSectionCard(
-            title: NSLocalizedString("bots.editor.section.avatar", comment: "")
-        ) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 6) {
-                    ForEach(WardrobeCategory.allCases) { category in
-                        let isSelected = selectedWardrobeCategory == category
-                        Button {
-                            selectedWardrobeCategory = category
-                            triggerHaptic(.light)
-                        } label: {
-                            Text(category.localizedTitle)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(isSelected ? KorgiTheme.primary : KorgiTheme.textSecondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .background(
-                                    isSelected ? KorgiTheme.primarySoft : KorgiTheme.surfaceSubtle,
-                                    in: Capsule()
-                                )
-                                .overlay(
-                                    Capsule().stroke(
-                                        isSelected ? KorgiTheme.primary.opacity(0.45) : Color.clear,
-                                        lineWidth: 1
-                                    )
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("bots.editor.wardrobe_tab.\(category.rawValue)")
-                    }
-                }
-                .padding(.horizontal, 14)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(NSLocalizedString("bots.editor.section.avatar", comment: ""))
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(KorgiTheme.textMuted)
+                    .accessibilityAddTraits(.isHeader)
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        wardrobeOptionsRow
+                Spacer()
+
+                Button {
+                    var next = BotAvatarRecipe.random()
+                    if next == currentRecipe {
+                        next = BotAvatarRecipe.random()
+                    }
+                    draft.avatar = next.serialized
+                    triggerHaptic(.medium)
+                } label: {
+                    Label(
+                        NSLocalizedString("bots.avatar.surprise_me", comment: ""),
+                        systemImage: "dice"
+                    )
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(KorgiTheme.primary)
+                }
+                .buttonStyle(.plain)
+                .disabled(isSaving || isResetting || isDeleting)
+                .accessibilityIdentifier("bots.editor.randomize_avatar_button")
+            }
+            .padding(.horizontal, 8)
+
+            SettingsSectionCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 6) {
+                        ForEach(WardrobeCategory.allCases) { category in
+                            let isSelected = selectedWardrobeCategory == category
+                            Button {
+                                selectedWardrobeCategory = category
+                                triggerHaptic(.light)
+                            } label: {
+                                Text(category.localizedTitle)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(isSelected ? KorgiTheme.primary : KorgiTheme.textSecondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        isSelected ? KorgiTheme.primarySoft : KorgiTheme.surfaceSubtle,
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().stroke(
+                                            isSelected ? KorgiTheme.primary.opacity(0.45) : Color.clear,
+                                            lineWidth: 1
+                                        )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("bots.editor.wardrobe_tab.\(category.rawValue)")
+                        }
                     }
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 4)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            wardrobeOptionsRow
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 4)
+                    }
                 }
+                .padding(.vertical, 14)
             }
-            .padding(.vertical, 14)
         }
     }
 
