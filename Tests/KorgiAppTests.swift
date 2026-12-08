@@ -2893,6 +2893,351 @@ struct KorgiAppTests {
         #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Check server status", "Recovered reply"])
     }
 
+    @Test("ChatViewModel preserves failed pending user message before subsequent successful exchanges")
+    @MainActor
+    func retainedPendingUserMessagePreservesConversationOrder() async throws {
+        let shouldFailFirst = OSAllocatedUnfairLock<Bool>(initialState: true)
+        let firstFailedId = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let secondSucceededId = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+        let urlSession = AppMockURLProtocol.makeSession { request in
+            if request.httpMethod == "POST", request.url?.path == "/api/v1/chats/chat-order/messages" {
+                let bodyData = Self.readRequestBody(request) ?? Data()
+                let msgId: String = {
+                    if let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
+                       let msg = json["message"] as? [String: Any],
+                       let id = msg["id"] as? String
+                    {
+                        return id
+                    }
+                    return "unknown"
+                }()
+
+                if shouldFailFirst.withLock({ $0 }) {
+                    firstFailedId.withLock { $0 = msgId }
+                    return (
+                        HTTPURLResponse(
+                            url: request.url!,
+                            statusCode: 500,
+                            httpVersion: nil,
+                            headerFields: ["Content-Type": "application/json"]
+                        )!,
+                        Data(#"{"error":{"code":"internal_error","message":"Temporary failure"}}"#.utf8)
+                    )
+                }
+
+                secondSucceededId.withLock { $0 = msgId }
+                let sse = [
+                    #"data: {"type":"start","messageId":"a-order-2"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"\#(msgId)","status":"running"}}"#,
+                    #"data: {"type":"text-start","id":"t-order-2"}"#,
+                    #"data: {"type":"text-delta","id":"t-order-2","delta":"Second reply"}"#,
+                    #"data: {"type":"text-end","id":"t-order-2"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"\#(msgId)","status":"completed","stopReason":"end_turn"}}"#,
+                    #"data: {"type":"finish","finishReason":"stop"}"#,
+                    "data: [DONE]",
+                ].joined(separator: "\n\n") + "\n\n"
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: [
+                            "Content-Type": "text/event-stream",
+                            "x-stream-id": msgId,
+                        ]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-order" {
+                let secondId = secondSucceededId.withLock { $0 } ?? "u-order-2"
+                let json = """
+                {
+                  "id": "chat-order",
+                  "title": "Order Test",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-08T15:00:00Z",
+                  "updatedAt": "2026-12-08T15:00:05Z",
+                  "messages": [
+                    {"id":"prior-u","role":"user","parts":[{"type":"text","text":"Earlier prompt"}],"runId":"prior-run","isForked":false},
+                    {"id":"prior-a","role":"assistant","parts":[{"type":"text","text":"Earlier reply"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"prior-run","isForked":false},
+                    {"id":"\(secondId)","role":"user","parts":[{"type":"text","text":"Message B"}],"runId":"\(secondId)","isForked":false},
+                    {"id":"a-order-2","role":"assistant","parts":[{"type":"text","text":"Second reply"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"\(secondId)","isForked":false}
+                  ]
+                }
+                """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(json.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: urlSession)
+        defer { cleanup() }
+
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let priorUser = ChatMessage(id: "prior-u", role: .user, parts: [.text(.init(text: "Earlier prompt"))], runId: "prior-run", createdAt: now)
+        let priorAssistant = ChatMessage(
+            id: "prior-a",
+            role: .assistant,
+            parts: [.text(.init(text: "Earlier reply"))],
+            metadata: ["runStatus": .string("completed"), "stopReason": .string("end_turn")],
+            runId: "prior-run",
+            createdAt: now.addingTimeInterval(1)
+        )
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-order",
+                title: "Order Test",
+                modelId: "qwen/qwen4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [priorUser, priorAssistant]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        // Message A fails with HTTP 500
+        await vm.sendPrompt("Message A")
+        await vm.waitForActiveStream()
+        #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Earlier prompt", "Earlier reply", "Message A"])
+
+        // User sends Message B without retrying A; B succeeds and reconciles from server
+        shouldFailFirst.withLock { $0 = false }
+        await vm.sendPrompt("Message B")
+        await vm.waitForActiveStream()
+
+        let failedAId = try #require(firstFailedId.withLock { $0 })
+        #expect(vm.pendingUserMessages.map(\.id) == [failedAId])
+        #expect(
+            vm.visibleStoredMessages.map(\.plainTextContent)
+                == ["Earlier prompt", "Earlier reply", "Message A", "Message B", "Second reply"]
+        )
+    }
+
+    @Test("ChatViewModel failed enqueue onto active run does not mark completed active run as failed")
+    @MainActor
+    func failedEnqueueDoesNotMarkActiveRunAsFailed() async throws {
+        let activeStreamEntered = AsyncTestSignal()
+        let releaseActiveStream = DispatchSemaphore(value: 0)
+        let activeRunId = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+        let urlSession = AppMockURLProtocol.makeSession { request in
+            if request.httpMethod == "POST", request.url?.path == "/api/v1/chats/chat-enqueue-fail/messages" {
+                let bodyData = Self.readRequestBody(request) ?? Data()
+                let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]
+                let msg = json?["message"] as? [String: Any]
+                let msgId = msg?["id"] as? String ?? "u-main"
+                let parts = msg?["parts"] as? [[String: Any]]
+                let text = parts?.first?["text"] as? String ?? ""
+
+                if text == "Follow up" {
+                    return (
+                        HTTPURLResponse(
+                            url: request.url!,
+                            statusCode: 500,
+                            httpVersion: nil,
+                            headerFields: ["Content-Type": "application/json"]
+                        )!,
+                        Data(#"{"error":{"code":"internal_error","message":"Queue full"}}"#.utf8)
+                    )
+                }
+
+                activeRunId.withLock { $0 = msgId }
+                activeStreamEntered.signal()
+                if releaseActiveStream.wait(timeout: .now() + 2.0) == .timedOut {
+                    Issue.record("Timed out waiting to release active stream")
+                    throw URLError(.timedOut)
+                }
+                let sse = [
+                    #"data: {"type":"start","messageId":"a-main"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"\#(msgId)","status":"running"}}"#,
+                    #"data: {"type":"text-start","id":"t-main"}"#,
+                    #"data: {"type":"text-delta","id":"t-main","delta":"Primary answer"}"#,
+                    #"data: {"type":"text-end","id":"t-main"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"\#(msgId)","status":"completed","stopReason":"end_turn"}}"#,
+                    #"data: {"type":"finish","finishReason":"stop"}"#,
+                    "data: [DONE]",
+                ].joined(separator: "\n\n") + "\n\n"
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: [
+                            "Content-Type": "text/event-stream",
+                            "x-stream-id": msgId,
+                        ]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-enqueue-fail" {
+                let runId = activeRunId.withLock { $0 } ?? "u-main"
+                let json = """
+                {
+                  "id": "chat-enqueue-fail",
+                  "title": "Active Chat",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-08T15:00:00Z",
+                  "updatedAt": "2026-12-08T15:00:05Z",
+                  "messages": [
+                    {"id":"\(runId)","role":"user","parts":[{"type":"text","text":"Primary prompt"}],"runId":"\(runId)","isForked":false},
+                    {"id":"a-main","role":"assistant","parts":[{"type":"text","text":"Primary answer"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"\(runId)","isForked":false}
+                  ]
+                }
+                """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(json.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: urlSession)
+        defer {
+            releaseActiveStream.signal()
+            cleanup()
+        }
+
+        let vm = ChatViewModel(controller: controller, chatId: "chat-enqueue-fail")
+        defer { vm.resetForNewChat() }
+
+        await vm.sendPrompt("Primary prompt")
+        try await activeStreamEntered.wait(timeout: .seconds(2))
+        #expect(vm.isStreaming == true)
+
+        // Enqueuing a follow-up fails and sets inlineError
+        await vm.sendPrompt("Follow up")
+        #expect(vm.inlineError == "Queue full")
+        #expect(vm.composerText == "Follow up")
+
+        // Active run completes successfully; must NOT record Primary prompt as failed
+        releaseActiveStream.signal()
+        await vm.waitForActiveStream()
+
+        #expect(vm.lastFailedPrompt == nil)
+        #expect(vm.inlineError == "Queue full")
+        let runId = try #require(activeRunId.withLock { $0 })
+        #expect(vm.failedTurnErrorByRunId[runId] == nil)
+        #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Primary prompt", "Primary answer"])
+    }
+
+    @Test("ChatViewModel prioritizes stream transport error over partial response text and reconciles failed turn on later reload")
+    @MainActor
+    func transportErrorAfterPartialTextAndDeferredReconciliation() async throws {
+        let shouldFailGet = OSAllocatedUnfairLock<Bool>(initialState: true)
+        let recordedUserId = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+        let urlSession = AppMockURLProtocol.makeStreamSession { request in
+            if request.httpMethod == "POST", request.url?.path == "/api/v1/chats/chat-transport-fail/messages" {
+                let bodyData = Self.readRequestBody(request) ?? Data()
+                let msgId: String = {
+                    if let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
+                       let msg = json["message"] as? [String: Any],
+                       let id = msg["id"] as? String
+                    {
+                        return id
+                    }
+                    return "u-tx-1"
+                }()
+                recordedUserId.withLock { $0 = msgId }
+                let partialSse = [
+                    #"data: {"type":"start","messageId":"a-tx-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"\#(msgId)","status":"running"}}"#,
+                    #"data: {"type":"text-start","id":"t-tx"}"#,
+                    #"data: {"type":"text-delta","id":"t-tx","delta":"Partial assistant output before drop"}"#,
+                ].joined(separator: "\n\n") + "\n\n"
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: [
+                            "Content-Type": "text/event-stream",
+                            "x-stream-id": msgId,
+                        ]
+                    )!,
+                    Data(partialSse.utf8),
+                    URLError(.networkConnectionLost)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-transport-fail" {
+                if shouldFailGet.withLock({ $0 }) {
+                    return (
+                        HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                        Data(),
+                        URLError(.notConnectedToInternet)
+                    )
+                }
+                let userId = recordedUserId.withLock { $0 } ?? "u-tx-1"
+                let json = """
+                {
+                  "id": "chat-transport-fail",
+                  "title": "Transport Failure",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-08T15:00:00Z",
+                  "updatedAt": "2026-12-08T15:00:05Z",
+                  "messages": [
+                    {"id":"\(userId)","role":"user","parts":[{"type":"text","text":"Check network drop"}],"runId":"\(userId)","isForked":false},
+                    {"id":"failed:\(userId)","role":"assistant","parts":[],"metadata":{"runStatus":"failed","finishReason":"error","stopReason":"error"},"runId":"\(userId)","isForked":false}
+                  ]
+                }
+                """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(json.utf8),
+                    nil
+                )
+            }
+            let (resp, data) = Self.emptyOKResponse(for: request)
+            return (resp, data, nil)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: urlSession)
+        defer { cleanup() }
+
+        let vm = ChatViewModel(controller: controller, chatId: "chat-transport-fail")
+        defer { vm.resetForNewChat() }
+
+        await vm.sendPrompt("Check network drop")
+        await vm.waitForActiveStream()
+
+        let expectedTransportError = URLError(.networkConnectionLost).localizedDescription
+        let runId = try #require(recordedUserId.withLock { $0 })
+        // Transport error must take precedence over partial assistant text, and pending user message stays visible
+        #expect(vm.inlineError == expectedTransportError)
+        #expect(vm.failedTurnErrorByRunId[runId] == expectedTransportError)
+        #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Check network drop"])
+
+        // When network recovers and foreground resume reloads the stored failed turn, inlineError clears so only the failed-turn card displays
+        shouldFailGet.withLock { $0 = false }
+        await vm.handleForegroundResume()
+        await vm.waitForActiveStream()
+
+        #expect(vm.inlineError == nil)
+        #expect(vm.lastFailedPrompt == nil)
+        #expect(vm.pendingUserMessages.isEmpty)
+        let visible = vm.visibleStoredMessages
+        try #require(visible.count == 2)
+        #expect(visible[0].plainTextContent == "Check network drop")
+        #expect(visible[1].isFailedAssistantTurn)
+        #expect(vm.failedTurnErrorText(for: visible[1]) == expectedTransportError)
+    }
+
     @Test("ChatStatusUpdateFormatter produces concise plain-text live updates without JSON")
     @MainActor
     func liveStatusUpdateFormatterPlainTextOnly() throws {
@@ -4407,13 +4752,21 @@ private final class AsyncTestSignal: Sendable {
 
 private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
     typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
+    typealias StreamHandler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data, Error?)
 
     private static let sessionHeaderKey = "X-Korgi-AppMock-Session-ID"
-    private static let handlersLock = OSAllocatedUnfairLock<[String: Handler]>(initialState: [:])
+    private static let handlersLock = OSAllocatedUnfairLock<[String: StreamHandler]>(initialState: [:])
     private let deliveryQueue = DispatchQueue(label: "si.korgi.tests.app-mock-delivery")
     private var isStopped = false
 
     static func makeSession(handler: @escaping Handler) -> URLSession {
+        makeStreamSession { request in
+            let (response, data) = try handler(request)
+            return (response, data, nil)
+        }
+    }
+
+    static func makeStreamSession(handler: @escaping StreamHandler) -> URLSession {
         let id = UUID().uuidString
         handlersLock.withLock { $0[id] = handler }
         let config = URLSessionConfiguration.ephemeral
@@ -4433,7 +4786,7 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let handler: Handler? = if let id = request.value(forHTTPHeaderField: Self.sessionHeaderKey) {
+        let handler: StreamHandler? = if let id = request.value(forHTTPHeaderField: Self.sessionHeaderKey) {
             Self.handlersLock.withLock { $0[id] }
         } else {
             nil
@@ -4451,12 +4804,22 @@ private final class AppMockURLProtocol: URLProtocol, @unchecked Sendable {
             let alreadyStopped = self.deliveryQueue.sync { self.isStopped }
             guard !alreadyStopped else { return }
             do {
-                let (response, data) = try handler(capturedRequest)
+                let (response, data, trailingError) = try handler(capturedRequest)
                 self.deliveryQueue.sync {
                     guard !self.isStopped else { return }
+                    if let trailingError, data.isEmpty {
+                        self.client?.urlProtocol(self, didFailWithError: trailingError)
+                        return
+                    }
                     self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-                    self.client?.urlProtocol(self, didLoad: data)
-                    self.client?.urlProtocolDidFinishLoading(self)
+                    if !data.isEmpty {
+                        self.client?.urlProtocol(self, didLoad: data)
+                    }
+                    if let trailingError {
+                        self.client?.urlProtocol(self, didFailWithError: trailingError)
+                    } else {
+                        self.client?.urlProtocolDidFinishLoading(self)
+                    }
                 }
             } catch {
                 self.deliveryQueue.sync {

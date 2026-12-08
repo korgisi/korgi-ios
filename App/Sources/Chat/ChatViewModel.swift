@@ -44,8 +44,21 @@ final class ChatViewModel {
 
     // MARK: - Messages & Live Stream State
 
+    private struct PendingUserMessageEntry: Equatable {
+        let message: ChatMessage
+        let afterStoredMessageId: String?
+    }
+
+    private struct StreamConsumptionResult {
+        let receivedAnyChunk: Bool
+        let transportError: String?
+    }
+
     private(set) var storedMessages: [ChatMessage] = []
-    private(set) var pendingUserMessages: [ChatMessage] = []
+    private var pendingUserMessageEntries: [PendingUserMessageEntry] = []
+    var pendingUserMessages: [ChatMessage] {
+        pendingUserMessageEntries.map(\.message)
+    }
     private(set) var failedTurnErrorByRunId: [String: String] = [:]
     private(set) var streamingTurn: StreamingTurnState? {
         didSet {
@@ -73,6 +86,7 @@ final class ChatViewModel {
     private var lastFailedFileParts: [MessagePart] = []
     private var lastFailedGoalMode: Bool = false
     private var lastFailedUserMessageId: String?
+    private var pendingFailedRunReconciliationId: String?
     private(set) var streamingTurnStartedAt: Date?
     private(set) var thoughtDurationByRunId: [String: Int] = [:]
     private(set) var thoughtDurationByMessageId: [String: Int] = [:]
@@ -152,10 +166,38 @@ final class ChatViewModel {
             return true
         }
 
-        if !pendingUserMessages.isEmpty {
+        if !pendingUserMessageEntries.isEmpty {
             let storedIds = Set(storedMessages.map(\.id))
-            for pending in pendingUserMessages where !storedIds.contains(pending.id) {
-                visible.append(pending)
+            var insertedCountByAnchor: [String: Int] = [:]
+            for entry in pendingUserMessageEntries where !storedIds.contains(entry.message.id) {
+                let anchorKey = entry.afterStoredMessageId ?? ""
+                let offset = insertedCountByAnchor[anchorKey, default: 0]
+                let insertionIndex: Int
+                if let anchorId = entry.afterStoredMessageId {
+                    if let visibleIdx = visible.firstIndex(where: { $0.id == anchorId }) {
+                        insertionIndex = visibleIdx + 1 + offset
+                    } else if let storedIdx = storedMessages.firstIndex(where: { $0.id == anchorId }) {
+                        let visibleIdSet = Set(visible.map(\.id))
+                        var fallbackAnchorIdx: Int?
+                        for idx in stride(from: storedIdx - 1, through: 0, by: -1) {
+                            let candidateId = storedMessages[idx].id
+                            if visibleIdSet.contains(candidateId),
+                               let visIdx = visible.firstIndex(where: { $0.id == candidateId })
+                            {
+                                fallbackAnchorIdx = visIdx
+                                break
+                            }
+                        }
+                        insertionIndex = (fallbackAnchorIdx.map { $0 + 1 } ?? 0) + offset
+                    } else {
+                        insertionIndex = visible.endIndex
+                    }
+                } else {
+                    insertionIndex = offset
+                }
+                let clampedIndex = min(max(0, insertionIndex), visible.endIndex)
+                visible.insert(entry.message, at: clampedIndex)
+                insertedCountByAnchor[anchorKey] = offset + 1
             }
         }
 
@@ -511,7 +553,7 @@ final class ChatViewModel {
         highlightedRequestId = nil
         isGoalBannerHighlighted = false
         storedMessages = []
-        pendingUserMessages = []
+        pendingUserMessageEntries = []
         failedTurnErrorByRunId = [:]
         hasLoadedChatFromServer = false
         hasResolvedInitialMessages = true
@@ -529,6 +571,7 @@ final class ChatViewModel {
         lastFailedFileParts = []
         lastFailedGoalMode = false
         lastFailedUserMessageId = nil
+        pendingFailedRunReconciliationId = nil
         isBranching = false
         streamingTurnStartedAt = nil
         thoughtDurationByRunId = [:]
@@ -686,7 +729,7 @@ final class ChatViewModel {
         highlightedRequestId = nil
         isGoalBannerHighlighted = false
         storedMessages = []
-        pendingUserMessages = []
+        pendingUserMessageEntries = []
         failedTurnErrorByRunId = [:]
         hasLoadedChatFromServer = true
         hasResolvedInitialMessages = true
@@ -703,6 +746,7 @@ final class ChatViewModel {
         lastFailedFileParts = []
         lastFailedGoalMode = false
         lastFailedUserMessageId = nil
+        pendingFailedRunReconciliationId = nil
         isBranching = false
         streamingTurnStartedAt = nil
         thoughtDurationByRunId = [:]
@@ -1466,7 +1510,7 @@ final class ChatViewModel {
         }
 
         if let replacingPendingUserMessageId {
-            pendingUserMessages.removeAll { $0.id == replacingPendingUserMessageId }
+            pendingUserMessageEntries.removeAll { $0.message.id == replacingPendingUserMessageId }
         }
 
         inlineError = nil
@@ -1474,6 +1518,7 @@ final class ChatViewModel {
         lastFailedFileParts = []
         lastFailedGoalMode = false
         lastFailedUserMessageId = nil
+        pendingFailedRunReconciliationId = nil
 
         let resolvedMode = mode ?? queueMode
         let freshMessageId = ClientIDGenerator.makeID()
@@ -1559,7 +1604,7 @@ final class ChatViewModel {
             }
         }
 
-        // Optimistically render user message in pendingUserMessages (in-memory only until server confirms)
+        // Optimistically render user message in pendingUserMessageEntries (in-memory only until server confirms)
         let optimisticUser = ChatMessage(
             id: freshMessageId,
             role: .user,
@@ -1567,7 +1612,10 @@ final class ChatViewModel {
             runId: freshMessageId,
             createdAt: Date()
         )
-        pendingUserMessages.append(optimisticUser)
+        let anchorId = storedMessages.last?.id
+        pendingUserMessageEntries.append(
+            PendingUserMessageEntry(message: optimisticUser, afterStoredMessageId: anchorId)
+        )
         activeRunId = previousWaitingRunId ?? freshMessageId
         suppressedStoredRunId = previousWaitingRunId
         streamingTurnStartedAt = Date()
@@ -1863,10 +1911,11 @@ final class ChatViewModel {
                         self.streamTask = nil
                     }
                 }
-                let hadChunks = await self.consumeStreamCore(connection)
+                let streamResult = await self.consumeStreamCore(connection)
                 if Task.isCancelled { return }
 
-                if !hadChunks {
+                var transportError = streamResult.transportError
+                if !streamResult.receivedAnyChunk {
                     // Server accepted the final answer with an empty [DONE] stream; attach to
                     // GET /api/v1/chats/{id}/stream to receive the resumed run output.
                     do {
@@ -1880,7 +1929,10 @@ final class ChatViewModel {
                            attached.metadata.effectiveRunId != nil
                         {
                             self.activeRunId = attached.metadata.effectiveRunId ?? effectiveRunId
-                            _ = await self.consumeStreamCore(attached)
+                            let attachResult = await self.consumeStreamCore(attached)
+                            if let attachError = attachResult.transportError {
+                                transportError = attachError
+                            }
                         }
                     } catch {
                         // Fall through to stored chat refresh below so UI reconciles cleanly.
@@ -1897,10 +1949,10 @@ final class ChatViewModel {
                 if !self.pendingRequests.contains(where: { $0.runId == effectiveRunId && $0.status == .pending }) {
                     self.locallyAnsweredRequests.removeAll { $0.runId == effectiveRunId }
                 }
-                if let errorText = self.streamingTurn?.errorMessage {
+                if let errorText = self.streamingTurn?.errorMessage ?? transportError {
                     self.inlineError = errorText
                 }
-                await self.fetchStoredChat(keepStreamingErrorOnFailure: self.streamingTurn?.errorMessage != nil)
+                await self.fetchStoredChat(keepStreamingErrorOnFailure: (self.streamingTurn?.errorMessage ?? transportError) != nil)
                 if Task.isCancelled { return }
                 guard self.chatGeneration == startGeneration, self.chatId == targetChatId else { return }
                 if let serverURL = self.controller.activeSession?.serverURL {
@@ -2154,15 +2206,13 @@ final class ChatViewModel {
                 streamTask = nil
             }
         }
-        let receivedAnyChunk = await consumeStreamCore(connection)
+        let streamResult = await consumeStreamCore(connection)
         if Task.isCancelled { return }
 
         let streamErrorMessage = streamingTurn?.errorMessage
-        let streamExplanationText = streamingTurn?.combinedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let didRunFail = streamErrorMessage != nil
-            || streamingTurn?.runStatus == .failed
-            || streamingTurn?.finishReason == "error"
-            || inlineError != nil
+        let transportError = streamResult.transportError
+        let isServerFailedRun = streamingTurn?.runStatus == .failed || streamingTurn?.finishReason == "error"
+        let didRunFail = streamErrorMessage != nil || transportError != nil || isServerFailedRun
         let finishedRunId = streamingTurn?.runId ?? activeRunId
         recordCompletedTurnDuration(runId: finishedRunId, messageId: streamingTurn?.messageId)
         isStreaming = false
@@ -2173,13 +2223,17 @@ final class ChatViewModel {
         }
 
         if didRunFail {
+            let streamExplanationText = isServerFailedRun
+                ? streamingTurn?.combinedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                : nil
             let resolvedErrorText = streamErrorMessage
+                ?? transportError
                 ?? ((streamExplanationText?.isEmpty == false) ? streamExplanationText : nil)
-                ?? inlineError
                 ?? NSLocalizedString("chat.error.generic", comment: "")
             if let finishedRunId, !finishedRunId.isEmpty {
                 failedTurnErrorByRunId[finishedRunId] = resolvedErrorText
             }
+            pendingFailedRunReconciliationId = finishedRunId
             inlineError = resolvedErrorText
             if sentPrompt != nil || !sentFileParts.isEmpty {
                 lastFailedPrompt = sentPrompt
@@ -2191,7 +2245,7 @@ final class ChatViewModel {
 
         // On [DONE], refetch GET /api/v1/chats/{id} to replace streamed turn with stored rows
         // carrying full metadata (toolCalls, usage, cost) and latest activeGoal counters.
-        if receivedAnyChunk || isExistingChat {
+        if streamResult.receivedAnyChunk || isExistingChat {
             await fetchStoredChat(
                 keepStreamingErrorOnFailure: false,
                 expectedFailedRunId: didRunFail ? finishedRunId : nil
@@ -2216,7 +2270,7 @@ final class ChatViewModel {
         }
     }
 
-    private func consumeStreamCore(_ connection: RunStreamConnection) async -> Bool {
+    private func consumeStreamCore(_ connection: RunStreamConnection) async -> StreamConsumptionResult {
         var staging = streamingTurn ?? StreamingTurnState(
             runId: connection.metadata.effectiveRunId ?? activeRunId,
             runStatus: .running
@@ -2226,10 +2280,13 @@ final class ChatViewModel {
         var hasUncommittedDelta = false
         var hasPendingGoalUpdate = false
         var receivedAnyChunk = false
+        var transportError: String?
 
         do {
             for try await chunk in connection.chunks {
-                if Task.isCancelled { return receivedAnyChunk }
+                if Task.isCancelled {
+                    return StreamConsumptionResult(receivedAnyChunk: receivedAnyChunk, transportError: nil)
+                }
                 receivedAnyChunk = true
                 ChatStreamReducer.reduce(&staging, chunk: chunk)
                 hasUncommittedDelta = true
@@ -2261,11 +2318,11 @@ final class ChatViewModel {
             }
         } catch {
             if !Task.isCancelled {
-                inlineError = error.localizedDescription
+                transportError = error.localizedDescription
             }
         }
 
-        return receivedAnyChunk
+        return StreamConsumptionResult(receivedAnyChunk: receivedAnyChunk, transportError: transportError)
     }
 
     private func commitStagingState(_ staging: StreamingTurnState, applyGoalUpdate: Bool) {
@@ -2371,12 +2428,13 @@ final class ChatViewModel {
                     selectedModelId = detail.modelId
                 }
                 storedMessages = detail.messages
-                if !pendingUserMessages.isEmpty {
+                if !pendingUserMessageEntries.isEmpty {
                     let confirmedIds = Set(detail.messages.map(\.id))
-                    pendingUserMessages.removeAll { confirmedIds.contains($0.id) }
+                    pendingUserMessageEntries.removeAll { confirmedIds.contains($0.message.id) }
                 }
-                if let failedRunId = expectedFailedRunId,
-                   storedMessages.last?.runId == failedRunId,
+                let reconcileRunId = expectedFailedRunId ?? pendingFailedRunReconciliationId
+                if let reconcileRunId,
+                   storedMessages.last?.runId == reconcileRunId,
                    storedMessages.last?.isFailedAssistantTurn == true
                 {
                     inlineError = nil
@@ -2384,6 +2442,7 @@ final class ChatViewModel {
                     lastFailedFileParts = []
                     lastFailedGoalMode = false
                     lastFailedUserMessageId = nil
+                    pendingFailedRunReconciliationId = nil
                 }
                 queuedMessages = detail.queuedMessages
                 todos = detail.todos
