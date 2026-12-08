@@ -313,7 +313,7 @@ struct BotEditorSheet: View {
                             .foregroundStyle(KorgiTheme.textMuted)
                     )
                     .font(.title3.weight(.semibold))
-                    .multilineTextAlignment(.center)
+                    .multilineTextAlignment(.leading)
                     .foregroundStyle(KorgiTheme.textPrimary)
                     .textInputAutocapitalization(.words)
                     .disabled(isSaving || isDeleting)

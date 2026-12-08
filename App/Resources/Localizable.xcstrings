@@ -1438,13 +1438,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "e.g. Coder, Researcher, Chef"
+            "value" : "Bot name"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Например: Программист, Аналитик, Шеф"
+            "value" : "Имя бота"
           }
         }
       }
