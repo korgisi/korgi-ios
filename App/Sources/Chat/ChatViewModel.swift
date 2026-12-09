@@ -1762,19 +1762,28 @@ final class ChatViewModel {
                     sentUserMessageId: freshMessageId
                 )
             } catch let error as KorgiAPIError {
+                let wasAnsweringWaitingRun = !pendingQuestionsToAnswer.isEmpty && previousWaitingRunId != nil
                 if self.controller.currentAuthSessionGeneration == startSessionGeneration {
-                    if error.isOfflineError && (!insertedOptimisticChat || serverAcceptedNewChat) {
+                    if wasAnsweringWaitingRun {
+                        self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
+                    } else if error.isOfflineError && (!insertedOptimisticChat || serverAcceptedNewChat) {
                         self.controller.recordRunTransportDrop(
                             chatId: initiatingChatId,
-                            runId: previousWaitingRunId ?? freshMessageId
+                            runId: freshMessageId
                         )
                     } else {
                         self.controller.recordRunTerminal(
                             chatId: initiatingChatId,
-                            runId: previousWaitingRunId ?? freshMessageId,
+                            runId: freshMessageId,
                             status: .failed,
                             errorMessage: self.localizedError(for: error),
                             source: .streamError
+                        )
+                    }
+                    if (insertedOptimisticChat && !serverAcceptedNewChat) || !error.isOfflineError {
+                        self.controller.removePendingUserMessage(
+                            chatId: initiatingChatId,
+                            messageId: freshMessageId
                         )
                     }
                 }
@@ -1783,12 +1792,6 @@ final class ChatViewModel {
                         id: initiatingChatId,
                         expectedSessionGeneration: startSessionGeneration
                     )
-                    if self.controller.currentAuthSessionGeneration == startSessionGeneration {
-                        self.controller.removePendingUserMessage(
-                            chatId: initiatingChatId,
-                            messageId: freshMessageId
-                        )
-                    }
                 }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
@@ -1802,7 +1805,9 @@ final class ChatViewModel {
                     self.locallyAnsweredRequests = previousLocallyAnswered
                     self.requestSubmissionStates = previousSubmissionStates
                     self.questionDrafts = previousQuestionDrafts
-                    self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
+                    if !wasAnsweringWaitingRun {
+                        self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
+                    }
                 }
                 self.handleStreamError(
                     error,
@@ -1812,11 +1817,16 @@ final class ChatViewModel {
                     failedUserMessageId: freshMessageId
                 )
             } catch {
+                let wasAnsweringWaitingRun = !pendingQuestionsToAnswer.isEmpty && previousWaitingRunId != nil
                 if self.controller.currentAuthSessionGeneration == startSessionGeneration {
-                    self.controller.recordRunTransportDrop(
-                        chatId: initiatingChatId,
-                        runId: previousWaitingRunId ?? freshMessageId
-                    )
+                    if wasAnsweringWaitingRun {
+                        self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
+                    } else {
+                        self.controller.recordRunTransportDrop(
+                            chatId: initiatingChatId,
+                            runId: freshMessageId
+                        )
+                    }
                 }
                 if insertedOptimisticChat && !serverAcceptedNewChat {
                     self.controller.removePendingChat(
@@ -1842,7 +1852,9 @@ final class ChatViewModel {
                     self.locallyAnsweredRequests = previousLocallyAnswered
                     self.requestSubmissionStates = previousSubmissionStates
                     self.questionDrafts = previousQuestionDrafts
-                    self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
+                    if !wasAnsweringWaitingRun {
+                        self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
+                    }
                 }
                 self.inlineError = error.localizedDescription
                 self.lastFailedPrompt = text
@@ -2829,6 +2841,7 @@ final class ChatViewModel {
         var hasRetriedOffline = false
         for attempt in 0..<2 {
             let requestedChatId = chatId
+            let startSessionGeneration = controller.currentAuthSessionGeneration
             let startChatGeneration = chatGeneration
             let startBookmarkVersion = bookmarkMutationVersion
             let startRequestVersion = requestMutationVersion
@@ -2837,7 +2850,12 @@ final class ChatViewModel {
             let fetchVersion = controller.beginChatDetailFetch(for: requestedChatId)
             do {
                 let detail = try await controller.apiClient.getChat(id: requestedChatId)
-                guard chatId == requestedChatId, chatGeneration == startChatGeneration else { return false }
+                guard controller.currentAuthSessionGeneration == startSessionGeneration,
+                      chatId == requestedChatId,
+                      chatGeneration == startChatGeneration
+                else {
+                    return false
+                }
                 if bookmarkMutationVersion != startBookmarkVersion || !pendingBookmarkMessageIds.isEmpty {
                     // Discard stale fetch so an older snapshot cannot restore removed bookmarks
                     // or write stale bookmark state into offline cache.
@@ -2938,9 +2956,15 @@ final class ChatViewModel {
                 await controller.commitConfirmedChatDetail(
                     detailToCache,
                     fetchedAtVersion: fetchVersion,
+                    expectedSessionGeneration: startSessionGeneration,
                     persistToOfflineCache: !detail.isIncognito
                 )
-                guard chatId == requestedChatId, chatGeneration == startChatGeneration else { return false }
+                guard controller.currentAuthSessionGeneration == startSessionGeneration,
+                      chatId == requestedChatId,
+                      chatGeneration == startChatGeneration
+                else {
+                    return false
+                }
                 return true
             } catch let error {
                 if error.isOfflineError {
@@ -2948,12 +2972,19 @@ final class ChatViewModel {
                         hasRetriedOffline = true
                         try? await Task.sleep(for: .milliseconds(350))
                         guard !Task.isCancelled,
+                              controller.currentAuthSessionGeneration == startSessionGeneration,
                               chatId == requestedChatId,
                               chatGeneration == startChatGeneration
                         else {
                             return false
                         }
                         continue
+                    }
+                    guard controller.currentAuthSessionGeneration == startSessionGeneration,
+                          chatId == requestedChatId,
+                          chatGeneration == startChatGeneration
+                    else {
+                        return false
                     }
                     isOffline = true
                     if storedMessages.isEmpty {

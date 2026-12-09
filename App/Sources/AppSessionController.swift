@@ -2031,9 +2031,10 @@ final class AppSessionController {
     func commitConfirmedChatDetail(
         _ detail: ChatDetail,
         fetchedAtVersion: Int,
+        expectedSessionGeneration: Int,
         persistToOfflineCache: Bool = true
     ) async {
-        let generation = authSessionGeneration
+        guard authSessionGeneration == expectedSessionGeneration else { return }
         guard !pendingDeletedChatIds.contains(detail.id) else { return }
         if let botId = detail.botId,
            pendingDeletedBotIds.contains(botId) || confirmedDeletedBotIds.contains(botId)
@@ -2044,7 +2045,7 @@ final class AppSessionController {
         guard accepted else { return }
         if persistToOfflineCache, !detail.isIncognito, let serverURL = activeSession?.serverURL {
             _ = try? await offlineCache.saveChatDetail(detail, for: serverURL)
-            guard authSessionGeneration == generation else { return }
+            guard authSessionGeneration == expectedSessionGeneration else { return }
         }
     }
 
@@ -2216,6 +2217,7 @@ final class AppSessionController {
                     await self.commitConfirmedChatDetail(
                         detail,
                         fetchedAtVersion: fetchVersion,
+                        expectedSessionGeneration: generation,
                         persistToOfflineCache: !detail.isIncognito
                     )
                     latestDetail = self.chatTruthStore.confirmedDetail(for: chatId) ?? detail

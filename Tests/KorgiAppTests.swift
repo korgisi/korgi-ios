@@ -6488,4 +6488,286 @@ struct ChatTruthAndReconciliationTests {
         #expect(controller.isChatRunning("chat-attach-fail") == true)
         #expect(controller.chatTruthStore.terminalRunIdsByChatId["chat-attach-fail"] == nil)
     }
+
+    @Test("Rejected reply POST preserves waiting run and restores tracking when retried")
+    @MainActor
+    func rejectedReplyPostPreservesWaitingRunAndClearsPendingMessage() async throws {
+        let shouldRejectFirst = OSAllocatedUnfairLock<Bool>(initialState: true)
+        let retriedUserId = OSAllocatedUnfairLock<String>(initialState: "u-wait-retry")
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/chats/chat-reply-429/messages" {
+                if shouldRejectFirst.withLock({ $0 }) {
+                    return Self.jsonResponse(
+                        url: request.url!,
+                        statusCode: 429,
+                        json: #"{"error":{"code":"rate_limited","message":"Too many requests"}}"#
+                    )
+                }
+                let bodyData = Self.readBody(request)
+                if let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
+                   let msg = json["message"] as? [String: Any],
+                   let id = msg["id"] as? String
+                {
+                    retriedUserId.withLock { $0 = id }
+                }
+                let sse = [
+                    #"data: {"type":"start","messageId":"a-wait-resumed"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"run-wait-1","status":"running"}}"#,
+                    #"data: {"type":"text-start","id":"t-wait-1"}"#,
+                    #"data: {"type":"text-delta","id":"t-wait-1","delta":"Resumed after retry"}"#,
+                    #"data: {"type":"text-end","id":"t-wait-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"run-wait-1","status":"completed","stopReason":"end_turn"}}"#,
+                    #"data: {"type":"finish","finishReason":"stop"}"#,
+                    "data: [DONE]",
+                ].joined(separator: "\n\n") + "\n\n"
+                return Self.sseResponse(url: request.url!, headers: ["x-stream-id": "run-wait-1"], body: sse)
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-reply-429" {
+                let confirmedReplyId = retriedUserId.withLock { $0 }
+                let json = """
+                {
+                  "id": "chat-reply-429",
+                  "title": "Waiting Reply",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"run-wait-1","role":"user","parts":[{"type":"text","text":"Ask me"}],"runId":"run-wait-1","isForked":false},
+                    {"id":"\(confirmedReplyId)","role":"user","parts":[{"type":"text","text":"Production"}],"runId":"run-wait-1","isForked":false},
+                    {"id":"a-wait-resumed","role":"assistant","parts":[{"type":"text","text":"Resumed after retry"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"run-wait-1","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let pendingQuestion = PendingRunRequest(
+            id: "q-wait-1",
+            runId: "run-wait-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q-1",
+            toolName: "ask_user",
+            payload: ["questions": .array([.object(["id": .string("q1"), "prompt": .string("Which env?")])])],
+            createdAt: now
+        )
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-reply-429",
+                title: "Waiting Reply",
+                modelId: "qwen/qwen4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [
+                    ChatMessage(id: "run-wait-1", role: .user, parts: [.text(.init(text: "Ask me"))], runId: "run-wait-1", createdAt: now),
+                ],
+                pendingRequests: [pendingQuestion]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        controller.updateLocalChatWaitingState(chatId: "chat-reply-429", waitingRunId: "run-wait-1")
+
+        // Rejected reply POST must preserve waiting state and NOT blacklist run-wait-1
+        await vm.sendPrompt("Production")
+        await vm.waitForActiveStream()
+
+        #expect(controller.chatTruthStore.runStatesByChatId["chat-reply-429"]?.status == .waitingInput)
+        #expect(controller.chatTruthStore.runStatesByChatId["chat-reply-429"]?.runId == "run-wait-1")
+        #expect(controller.chatTruthStore.terminalRunIdsByChatId["chat-reply-429"] == nil)
+        #expect(controller.chatTruthStore.pendingUserMessages(for: "chat-reply-429").isEmpty)
+        #expect(vm.pendingRequests.count == 1)
+
+        // Retrying succeeds and resumes tracking the same runId cleanly through completion
+        shouldRejectFirst.withLock { $0 = false }
+        await vm.retryLastPrompt()
+        await vm.waitForActiveStream()
+
+        #expect(controller.isChatRunning("chat-reply-429") == false)
+        #expect(controller.chatTruthStore.runStatesByChatId["chat-reply-429"] == nil)
+        #expect(controller.liveRunStatusByChatId["chat-reply-429"] == nil)
+        #expect(controller.chatTruthStore.terminalRunIdsByChatId["chat-reply-429"]?.contains("run-wait-1") == true)
+        #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Ask me", "Production", "Resumed after retry"])
+    }
+
+    @Test("In-flight chat-detail fetch from previous auth session is rejected before RAM or disk commit")
+    @MainActor
+    func staleAuthSessionChatDetailFetchIsRejected() async throws {
+        let getEntered = AsyncTestSignal()
+        let releaseGet = DispatchSemaphore(value: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "GET", path == "/api/v1/chats/chat-cross-session" {
+                getEntered.signal()
+                if releaseGet.wait(timeout: .now() + 2.0) == .timedOut {
+                    Issue.record("Timed out waiting to release cross-session GET")
+                    throw URLError(.timedOut)
+                }
+                let json = """
+                {
+                  "id": "chat-cross-session",
+                  "title": "Previous User Secret",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"u-old","role":"user","parts":[{"type":"text","text":"Old session prompt"}],"runId":"u-old","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/chats/chat-cross-session/stream" {
+                return Self.sseResponse(url: request.url!, body: "data: [DONE]\n\n")
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let cacheBackend = InMemoryOfflineCacheBackend()
+        let offlineCache = OfflineCacheStore(backend: cacheBackend)
+        let (controller, serverURL, cleanup) = try Self.makeController(
+            urlSession: session,
+            offlineCache: offlineCache
+        )
+        defer {
+            releaseGet.signal()
+            cleanup()
+        }
+
+        let oldGeneration = controller.currentAuthSessionGeneration
+        let oldFetchVersion = controller.beginChatDetailFetch(for: "chat-cross-session")
+        let vm = ChatViewModel(controller: controller, chatId: "chat-cross-session")
+        defer { vm.resetForNewChat() }
+
+        let openTask = Task { @MainActor in
+            await vm.openChat()
+        }
+        try await getEntered.wait(timeout: .seconds(2))
+
+        // Sign out before the GET returns
+        await controller.signOut()
+        releaseGet.signal()
+        await openTask.value
+
+        #expect(controller.seedableChatDetail(for: "chat-cross-session") == nil)
+        #expect(controller.cachedChatDetail(for: "chat-cross-session") == nil)
+        #expect(try await offlineCache.loadChatDetail(id: "chat-cross-session", for: serverURL) == nil)
+
+        // Direct commit helper also rejects a stale session generation before touching RAM or disk
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let staleDetail = ChatDetail(
+            id: "chat-cross-session",
+            title: "Stale Direct",
+            modelId: "qwen/qwen4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: []
+        )
+        await controller.commitConfirmedChatDetail(
+            staleDetail,
+            fetchedAtVersion: oldFetchVersion,
+            expectedSessionGeneration: oldGeneration,
+            persistToOfflineCache: true
+        )
+        #expect(controller.seedableChatDetail(for: "chat-cross-session") == nil)
+        #expect(try await offlineCache.loadChatDetail(id: "chat-cross-session", for: serverURL) == nil)
+    }
+
+    @Test("Definitive send rejection clears shared pending message so reopening shows no ghost row")
+    @MainActor
+    func definitiveSendRejectionRemovesSharedPendingUserMessage() async throws {
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/chats/chat-reject-400/messages" {
+                return Self.jsonResponse(
+                    url: request.url!,
+                    statusCode: 400,
+                    json: #"{"error":{"code":"validation_error","message":"Prompt rejected"}}"#
+                )
+            }
+            if method == "GET", path == "/api/v1/chats/chat-reject-400" {
+                let json = """
+                {
+                  "id": "chat-reject-400",
+                  "title": "Rejected Existing Chat",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"u-1","role":"user","parts":[{"type":"text","text":"Confirmed prompt"}],"runId":"r-1","isForked":false},
+                    {"id":"a-1","role":"assistant","parts":[{"type":"text","text":"Confirmed answer"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"r-1","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/chats/chat-reject-400/stream" {
+                return Self.sseResponse(url: request.url!, body: "data: [DONE]\n\n")
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-reject-400",
+                title: "Rejected Existing Chat",
+                modelId: "qwen/qwen4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [
+                    ChatMessage(id: "u-1", role: .user, parts: [.text(.init(text: "Confirmed prompt"))], runId: "r-1", createdAt: now),
+                    ChatMessage(id: "a-1", role: .assistant, parts: [.text(.init(text: "Confirmed answer"))], runId: "r-1", createdAt: now.addingTimeInterval(1)),
+                ]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        await vm.sendPrompt("Will be rejected")
+        await vm.waitForActiveStream()
+
+        // Local error/retry stays in the active VM, while ChatTruthStore drops the rejected pending message
+        #expect(vm.inlineError == "Prompt rejected")
+        #expect(controller.chatTruthStore.pendingUserMessages(for: "chat-reject-400").isEmpty)
+
+        // Reopening in a new VM must not seed the rejected message
+        let reopenedVM = ChatViewModel(controller: controller, chatId: "chat-reject-400")
+        defer { reopenedVM.resetForNewChat() }
+        await reopenedVM.openChat()
+        #expect(reopenedVM.visibleStoredMessages.map(\.plainTextContent) == ["Confirmed prompt", "Confirmed answer"])
+    }
 }
