@@ -492,6 +492,7 @@ struct AuthenticatedHomeView: View {
         }
 
         activeChatViewModel.disconnectStream()
+        let seededDetail = controller.cachedChatDetail(for: botChatId)
         activeChatViewModel = ChatViewModel(
             controller: controller,
             chatId: botChatId,
@@ -500,6 +501,7 @@ struct AuthenticatedHomeView: View {
             isIncognito: false,
             botId: latest.id,
             bot: latest,
+            initialDetail: seededDetail,
             initialGoalDetail: controller.liveGoalStatusByChatId[botChatId]?.goal,
             initialGoalStatus: controller.effectiveGoalStatus(for: latest),
             initialScrollTarget: scrollTarget
@@ -539,6 +541,7 @@ struct AuthenticatedHomeView: View {
         }
         bookmarksViewModel.cancelPendingNavigation()
         activeChatViewModel.disconnectStream()
+        let seededDetail = chat.isIncognito ? nil : controller.cachedChatDetail(for: chat.id)
         activeChatViewModel = ChatViewModel(
             controller: controller,
             chatId: chat.id,
@@ -547,6 +550,7 @@ struct AuthenticatedHomeView: View {
             isIncognito: chat.isIncognito,
             botId: nil,
             bot: nil,
+            initialDetail: seededDetail,
             initialGoalDetail: controller.liveGoalStatusByChatId[chat.id]?.goal,
             initialGoalStatus: controller.effectiveGoalStatus(for: chat),
             initialScrollTarget: scrollTarget
@@ -596,6 +600,7 @@ struct AuthenticatedHomeView: View {
         activeChatViewModel.disconnectStream()
         let goalStatus: String? = if case .goalBanner(_, let status) = scrollTarget { status } else { nil }
         let goalId: String? = if case .goalBanner(let id, _) = scrollTarget { id } else { nil }
+        let seededDetail = controller.cachedChatDetail(for: chatId)
         activeChatViewModel = ChatViewModel(
             controller: controller,
             chatId: chatId,
@@ -603,6 +608,7 @@ struct AuthenticatedHomeView: View {
             initialModelId: nil,
             isIncognito: false,
             bot: nil,
+            initialDetail: seededDetail,
             initialGoalDetail: controller.liveGoalStatusByChatId[chatId]?.goal,
             initialGoalStatus: goalStatus,
             initialGoalId: goalId,

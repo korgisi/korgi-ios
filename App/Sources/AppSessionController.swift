@@ -22,7 +22,24 @@ struct RealtimeRunStatusSignal: Equatable {
     let chatId: String
     let status: RunStatus
     let stopReason: String?
+    let source: RunTruthSource
     let nonce: UUID
+
+    init(
+        runId: String,
+        chatId: String,
+        status: RunStatus,
+        stopReason: String? = nil,
+        source: RunTruthSource = .realtimeEvent,
+        nonce: UUID = UUID()
+    ) {
+        self.runId = runId
+        self.chatId = chatId
+        self.status = status
+        self.stopReason = stopReason
+        self.source = source
+        self.nonce = nonce
+    }
 }
 
 struct RealtimeGoalUpdatedSignal: Equatable {
@@ -97,7 +114,13 @@ final class AppSessionController {
     var isPushRegisteredOnServer: Bool = false
 
     // Realtime & Routing State
-    var activeChatId: String?
+    var activeChatId: String? {
+        didSet {
+            if let activeChatId {
+                chatTruthStore.touchConfirmedDetail(chatId: activeChatId)
+            }
+        }
+    }
     var isOffline: Bool = false
     var isRefreshing: Bool = false
     var isRealtimeConnected: Bool = false
@@ -113,6 +136,12 @@ final class AppSessionController {
     var lastBookmarkChangedSignal: BookmarkChangedSignal?
     var liveRunStatusByChatId: [String: RealtimeRunStatusSignal] = [:]
     var liveGoalStatusByChatId: [String: RealtimeGoalUpdatedSignal] = [:]
+    private(set) var chatTruthStore = ChatTruthStore()
+    var runWatchdogConfig: RunWatchdogConfig = RunWatchdogConfig()
+    var runWatchdogSleep: RunReconciliationWatchdog.SleepOperation = { seconds in
+        try await Task.sleep(for: .seconds(seconds))
+    }
+    var nowProvider: @Sendable () -> Date = { Date() }
 
     let sessionStore: UserDefaultsServerSessionStore
     let preferencesStore: any AppPreferencesStorage
@@ -131,8 +160,13 @@ final class AppSessionController {
     private var confirmedBots: [BotSummary] = []
     private var realtimeTask: Task<Void, Never>?
     private var backgroundChatReloadTask: Task<Void, Never>?
+    private var runWatchdogTask: Task<Void, Never>?
+    private var runWatchdogToken: UUID?
+    private var inFlightChatPrefetches: [String: Task<ChatDetail?, Never>] = [:]
+    private var inFlightChatPrefetchTokens: [String: UUID] = [:]
     private var bannerDismissTask: Task<Void, Never>?
     private var pushRegisterTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) private var memoryWarningObserver: (any NSObjectProtocol)?
     private let authGenerationLock = OSAllocatedUnfairLock<Int>(initialState: 0)
     private var authSessionGeneration: Int = 0 {
         didSet {
@@ -291,6 +325,7 @@ final class AppSessionController {
                     self.inFlightDeleteTokensByBotId.removeAll()
                     self.deleteAttemptEndSeqByBotId.removeAll()
                     self.stopRealtimeEvents()
+                    self.resetChatTruthAndWatchdog()
                     await self.quiescePushRegistration()
                     self.me = nil
                     self.cachedChatList = ChatList()
@@ -339,6 +374,22 @@ final class AppSessionController {
                 return false
             }
         )
+
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.handleMemoryWarning()
+            }
+        }
+    }
+
+    deinit {
+        if let memoryWarningObserver {
+            NotificationCenter.default.removeObserver(memoryWarningObserver)
+        }
     }
 
     func handleIncomingURL(_ url: URL) {
@@ -378,6 +429,7 @@ final class AppSessionController {
                     guard let self else { return }
                     await self.refreshAuthenticatedSession(for: session.serverURL)
                     _ = await self.refreshNotifications()
+                    await self.reconcileActiveRuns(onlyStale: false)
                     await self.ensurePushRegistered(
                         for: session.serverURL,
                         requestPermissionIfNeeded: false
@@ -386,6 +438,7 @@ final class AppSessionController {
             } else if realtimeTask == nil {
                 startRealtimeEvents(for: session.serverURL)
             }
+            ensureRunWatchdogIfNeeded()
 
         case .inactive:
             break
@@ -425,6 +478,7 @@ final class AppSessionController {
         self.inFlightDeleteTokensByBotId.removeAll()
         self.deleteAttemptEndSeqByBotId.removeAll()
         self.confirmedDeletedBotIds = []
+        self.resetChatTruthAndWatchdog()
         self.hasRequestedPushPermissionThisSession = false
         self.activeSession = sessionStore.load()
         self.preferredDefaultModelId = preferencesStore.preferredDefaultModelId(for: serverURL)
@@ -684,7 +738,7 @@ final class AppSessionController {
             }
         }
         if let resetChatId = reset.chatId {
-            liveRunStatusByChatId.removeValue(forKey: resetChatId)
+            clearChatTruth(chatId: resetChatId)
             liveGoalStatusByChatId.removeValue(forKey: resetChatId)
         }
         if let serverURL = activeSession?.serverURL {
@@ -801,7 +855,7 @@ final class AppSessionController {
         }
         updateConfirmedChatList { $0.removingChats(forBotId: id) }
         for chatId in affectedChatIds {
-            liveRunStatusByChatId.removeValue(forKey: chatId)
+            clearChatTruth(chatId: chatId)
             liveGoalStatusByChatId.removeValue(forKey: chatId)
         }
 
@@ -957,7 +1011,7 @@ final class AppSessionController {
             do {
                 try await offlineCache.deleteChat(id: chatId, for: serverURL)
                 guard authSessionGeneration == expectedSessionGeneration else { return false }
-                liveRunStatusByChatId.removeValue(forKey: chatId)
+                clearChatTruth(chatId: chatId)
                 liveGoalStatusByChatId.removeValue(forKey: chatId)
             } catch {
                 hadError = true
@@ -983,8 +1037,39 @@ final class AppSessionController {
         for (chatId, runSignal) in liveRunStatusByChatId where runSignal.status == .waitingInput {
             if let bot = botsByChatId[chatId], bot.waitingRunId == nil {
                 liveRunStatusByChatId.removeValue(forKey: chatId)
+                if chatTruthStore.runStatesByChatId[chatId]?.status == .waitingInput {
+                    chatTruthStore.recordRunTerminal(
+                        chatId: chatId,
+                        runId: runSignal.runId,
+                        status: .completed,
+                        source: .serverReconcile,
+                        now: nowProvider()
+                    )
+                }
             }
         }
+        for bot in bots {
+            if let chatId = bot.chatId,
+               let waitingRunId = bot.waitingRunId,
+               !waitingRunId.isEmpty,
+               chatTruthStore.isChatRunning(chatId)
+            {
+                chatTruthStore.recordRunWaitingInput(
+                    chatId: chatId,
+                    runId: waitingRunId,
+                    source: .serverReconcile,
+                    now: nowProvider()
+                )
+                liveRunStatusByChatId[chatId] = RealtimeRunStatusSignal(
+                    runId: waitingRunId,
+                    chatId: chatId,
+                    status: .waitingInput,
+                    stopReason: nil,
+                    source: .serverReconcile
+                )
+            }
+        }
+        stopRunWatchdogIfIdle()
     }
 
     // MARK: - Notifications
@@ -1409,6 +1494,7 @@ final class AppSessionController {
                             let wasOffline = self.isOffline
                             self.isRealtimeConnected = true
                             self.isOffline = false
+                            self.ensureRunWatchdogIfNeeded()
                             if wasOffline {
                                 self.lastRealtimeReconnectSignal = UUID()
                             }
@@ -1431,6 +1517,7 @@ final class AppSessionController {
         realtimeTask = nil
         backgroundChatReloadTask?.cancel()
         backgroundChatReloadTask = nil
+        stopRunWatchdog()
         isRealtimeConnected = false
     }
 
@@ -1444,6 +1531,7 @@ final class AppSessionController {
 
         await refreshAuthenticatedSession(for: serverURL)
         _ = await refreshNotifications()
+        await reconcileActiveRuns(onlyStale: false)
         guard authSessionGeneration == expectedGeneration else { return }
         lastRealtimeReconnectSignal = UUID()
     }
@@ -1462,6 +1550,10 @@ final class AppSessionController {
     private func handleRealtimeEvent(_ event: RealtimeEvent) async {
         switch event {
         case .chatUpdated(let chatId):
+            chatTruthStore.markDetailStale(chatId: chatId)
+            if chatId != activeChatId {
+                scheduleBackgroundChatPrefetch(chatId: chatId)
+            }
             if cachedBots.contains(where: { $0.chatId == chatId }) {
                 _ = await refreshBots()
             } else {
@@ -1543,11 +1635,20 @@ final class AppSessionController {
                 chatId: chatId,
                 status: status,
                 stopReason: stopReason,
+                source: .realtimeEvent,
                 nonce: UUID()
             )
             switch status {
             case .running:
+                let accepted = chatTruthStore.recordRunStarted(
+                    chatId: chatId,
+                    runId: runId,
+                    source: .realtimeEvent,
+                    now: nowProvider()
+                )
+                guard accepted else { return }
                 liveRunStatusByChatId[chatId] = signal
+                ensureRunWatchdogIfNeeded()
                 updateConfirmedChatList { list in
                     list.updatingItem(id: chatId) { item in
                         item.updating(waitingRunId: .some(nil))
@@ -1557,6 +1658,13 @@ final class AppSessionController {
                     bot.updating(waitingRunId: .some(nil))
                 }
             case .waitingInput:
+                chatTruthStore.recordRunWaitingInput(
+                    chatId: chatId,
+                    runId: runId,
+                    source: .realtimeEvent,
+                    now: nowProvider()
+                )
+                stopRunWatchdogIfIdle()
                 liveRunStatusByChatId[chatId] = signal
                 updateConfirmedChatList { list in
                     list.updatingItem(id: chatId) { item in
@@ -1567,7 +1675,13 @@ final class AppSessionController {
                     bot.updating(waitingRunId: .some(runId))
                 }
             case .completed, .aborted, .failed, .interrupted, .unknown:
-                liveRunStatusByChatId.removeValue(forKey: chatId)
+                recordRunTerminal(
+                    chatId: chatId,
+                    runId: runId,
+                    status: status,
+                    stopReason: stopReason,
+                    source: .realtimeEvent
+                )
                 updateConfirmedChatList { list in
                     list.updatingItem(id: chatId) { item in
                         item.updating(waitingRunId: .some(nil))
@@ -1575,6 +1689,14 @@ final class AppSessionController {
                 }
                 updateCachedBot(forChatId: chatId) { bot in
                     bot.updating(waitingRunId: .some(nil))
+                }
+            }
+            if chatId != activeChatId {
+                switch status {
+                case .waitingInput, .completed, .aborted, .failed, .interrupted:
+                    scheduleBackgroundChatPrefetch(chatId: chatId)
+                case .running, .unknown:
+                    break
                 }
             }
             lastRunStatusSignal = signal
@@ -1653,7 +1775,7 @@ final class AppSessionController {
     }
 
     func isChatRunning(_ chatId: String) -> Bool {
-        liveRunStatusByChatId[chatId]?.status == .running
+        chatTruthStore.isChatRunning(chatId)
     }
 
     func isChatWaitingInput(_ chat: ChatListItem) -> Bool {
@@ -1675,11 +1797,19 @@ final class AppSessionController {
     func updateLocalChatWaitingState(chatId: String, waitingRunId: String?) {
         let normalized = waitingRunId?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let normalized, !normalized.isEmpty {
+            chatTruthStore.recordRunWaitingInput(
+                chatId: chatId,
+                runId: normalized,
+                source: .localSend,
+                now: nowProvider()
+            )
+            stopRunWatchdogIfIdle()
             liveRunStatusByChatId[chatId] = RealtimeRunStatusSignal(
                 runId: normalized,
                 chatId: chatId,
                 status: .waitingInput,
                 stopReason: nil,
+                source: .localSend,
                 nonce: UUID()
             )
             updateConfirmedChatList { list in
@@ -1691,6 +1821,15 @@ final class AppSessionController {
                 bot.updating(waitingRunId: .some(normalized))
             }
         } else {
+            if chatTruthStore.runStatesByChatId[chatId]?.status == .waitingInput {
+                chatTruthStore.recordRunTerminal(
+                    chatId: chatId,
+                    runId: chatTruthStore.runStatesByChatId[chatId]?.runId,
+                    status: .completed,
+                    source: .serverReconcile,
+                    now: nowProvider()
+                )
+            }
             if liveRunStatusByChatId[chatId]?.status == .waitingInput {
                 liveRunStatusByChatId.removeValue(forKey: chatId)
             }
@@ -1717,8 +1856,465 @@ final class AppSessionController {
         for (chatId, runSignal) in liveRunStatusByChatId where runSignal.status == .waitingInput {
             if let item = itemsById[chatId], item.waitingRunId == nil {
                 liveRunStatusByChatId.removeValue(forKey: chatId)
+                if chatTruthStore.runStatesByChatId[chatId]?.status == .waitingInput {
+                    chatTruthStore.recordRunTerminal(
+                        chatId: chatId,
+                        runId: runSignal.runId,
+                        status: .completed,
+                        source: .serverReconcile,
+                        now: nowProvider()
+                    )
+                }
             }
         }
+        for item in list.allItems {
+            if let waitingRunId = item.waitingRunId,
+               !waitingRunId.isEmpty,
+               chatTruthStore.isChatRunning(item.id)
+            {
+                chatTruthStore.recordRunWaitingInput(
+                    chatId: item.id,
+                    runId: waitingRunId,
+                    source: .serverReconcile,
+                    now: nowProvider()
+                )
+                liveRunStatusByChatId[item.id] = RealtimeRunStatusSignal(
+                    runId: waitingRunId,
+                    chatId: item.id,
+                    status: .waitingInput,
+                    stopReason: nil,
+                    source: .serverReconcile
+                )
+            }
+        }
+        stopRunWatchdogIfIdle()
+    }
+
+    // MARK: - Chat Truth & Run Reconciliation Watchdog
+
+    func handleMemoryWarning() {
+        let retained: Set<String> = if let activeChatId { [activeChatId] } else { [] }
+        chatTruthStore.evictCachedDetails(keeping: retained)
+    }
+
+    func cachedChatDetail(for chatId: String) -> ChatDetail? {
+        chatTruthStore.confirmedDetail(for: chatId)
+    }
+
+    func hasFreshChatDetail(for chatId: String) -> Bool {
+        chatTruthStore.hasFreshDetail(for: chatId)
+    }
+
+    func isChatDetailStale(for chatId: String) -> Bool {
+        chatTruthStore.isDetailStale(for: chatId)
+    }
+
+    func pendingUserMessages(for chatId: String) -> [PendingUserMessageEntry] {
+        chatTruthStore.pendingUserMessages(for: chatId)
+    }
+
+    func recordPendingUserMessage(chatId: String, entry: PendingUserMessageEntry) {
+        chatTruthStore.recordPendingUserMessage(chatId: chatId, entry: entry)
+    }
+
+    func removePendingUserMessage(chatId: String, messageId: String) {
+        chatTruthStore.removePendingUserMessage(chatId: chatId, messageId: messageId)
+    }
+
+    func beginChatDetailFetch(for chatId: String) -> Int {
+        chatTruthStore.beginDetailFetch(chatId: chatId)
+    }
+
+    func commitConfirmedChatDetail(
+        _ detail: ChatDetail,
+        fetchedAtVersion: Int,
+        persistToOfflineCache: Bool = true
+    ) async {
+        let generation = authSessionGeneration
+        guard !pendingDeletedChatIds.contains(detail.id) else { return }
+        if let botId = detail.botId,
+           pendingDeletedBotIds.contains(botId) || confirmedDeletedBotIds.contains(botId)
+        {
+            return
+        }
+        chatTruthStore.commitConfirmedDetail(detail, fetchedAtVersion: fetchedAtVersion)
+        if persistToOfflineCache, !detail.isIncognito, let serverURL = activeSession?.serverURL {
+            _ = try? await offlineCache.saveChatDetail(detail, for: serverURL)
+            guard authSessionGeneration == generation else { return }
+        }
+    }
+
+    func clearChatTruth(chatId: String) {
+        inFlightChatPrefetches[chatId]?.cancel()
+        inFlightChatPrefetches.removeValue(forKey: chatId)
+        inFlightChatPrefetchTokens.removeValue(forKey: chatId)
+        chatTruthStore.clearChat(chatId: chatId)
+        liveRunStatusByChatId.removeValue(forKey: chatId)
+        stopRunWatchdogIfIdle()
+    }
+
+    func recordLocalRunStarted(chatId: String, runId: String, source: RunTruthSource) {
+        let accepted = chatTruthStore.recordRunStarted(
+            chatId: chatId,
+            runId: runId,
+            source: source,
+            now: nowProvider()
+        )
+        guard accepted else { return }
+        liveRunStatusByChatId[chatId] = RealtimeRunStatusSignal(
+            runId: runId,
+            chatId: chatId,
+            status: .running,
+            stopReason: nil,
+            source: source,
+            nonce: UUID()
+        )
+        ensureRunWatchdogIfNeeded()
+    }
+
+    func recordRunHeartbeat(chatId: String, runId: String?) {
+        chatTruthStore.recordRunHeartbeat(chatId: chatId, runId: runId, now: nowProvider())
+    }
+
+    func recordRunTerminal(
+        chatId: String,
+        runId: String?,
+        status: RunStatus,
+        stopReason: String? = nil,
+        errorMessage: String? = nil,
+        source: RunTruthSource
+    ) {
+        chatTruthStore.recordRunTerminal(
+            chatId: chatId,
+            runId: runId,
+            status: status,
+            stopReason: stopReason,
+            errorMessage: errorMessage,
+            source: source,
+            now: nowProvider()
+        )
+        if !chatTruthStore.isChatRunning(chatId) {
+            if let runId, !runId.isEmpty {
+                if liveRunStatusByChatId[chatId]?.runId == runId || liveRunStatusByChatId[chatId]?.status == .running {
+                    liveRunStatusByChatId.removeValue(forKey: chatId)
+                }
+            } else {
+                liveRunStatusByChatId.removeValue(forKey: chatId)
+            }
+        }
+        stopRunWatchdogIfIdle()
+    }
+
+    func recordNoActiveRunOnAttach(chatId: String) {
+        guard chatTruthStore.isChatRunning(chatId) else { return }
+        let runId = chatTruthStore.runningRunId(for: chatId)
+        recordRunTerminal(
+            chatId: chatId,
+            runId: runId,
+            status: .completed,
+            source: .serverReconcile
+        )
+    }
+
+    func scheduleBackgroundChatPrefetch(chatId: String) {
+        guard !chatId.isEmpty, activeSession?.serverURL != nil else { return }
+        _ = startOrJoinChatPrefetch(chatId: chatId, force: false)
+    }
+
+    func awaitInFlightPrefetchIfAny(for chatId: String) async -> ChatDetail? {
+        guard let existingTask = inFlightChatPrefetches[chatId] else {
+            return nil
+        }
+        return await existingTask.value
+    }
+
+    @discardableResult
+    func prefetchChatDetail(chatId: String, force: Bool = false) async -> ChatDetail? {
+        if !force && chatTruthStore.hasFreshDetail(for: chatId) {
+            return chatTruthStore.confirmedDetail(for: chatId)
+        }
+        if let existingTask = inFlightChatPrefetches[chatId] {
+            let result = await existingTask.value
+            if !force || chatTruthStore.hasFreshDetail(for: chatId) {
+                return result
+            }
+        }
+        return await startOrJoinChatPrefetch(chatId: chatId, force: force).value
+    }
+
+    @discardableResult
+    private func startOrJoinChatPrefetch(chatId: String, force: Bool) -> Task<ChatDetail?, Never> {
+        if !force, let existingTask = inFlightChatPrefetches[chatId] {
+            return existingTask
+        }
+        if force, let previous = inFlightChatPrefetches[chatId] {
+            previous.cancel()
+            inFlightChatPrefetches.removeValue(forKey: chatId)
+            inFlightChatPrefetchTokens.removeValue(forKey: chatId)
+        }
+        let generation = authSessionGeneration
+        let token = UUID()
+        inFlightChatPrefetchTokens[chatId] = token
+        let task = Task<ChatDetail?, Never> { @MainActor [weak self] in
+            guard let self else { return nil }
+            defer {
+                if self.authSessionGeneration == generation,
+                   self.inFlightChatPrefetchTokens[chatId] == token
+                {
+                    self.inFlightChatPrefetches.removeValue(forKey: chatId)
+                    self.inFlightChatPrefetchTokens.removeValue(forKey: chatId)
+                }
+            }
+            guard self.authSessionGeneration == generation,
+                  !Task.isCancelled,
+                  !self.pendingDeletedChatIds.contains(chatId)
+            else {
+                return nil
+            }
+            let fetchVersion = self.chatTruthStore.beginDetailFetch(chatId: chatId)
+            do {
+                let detail = try await self.apiClient.getChat(id: chatId)
+                guard self.authSessionGeneration == generation,
+                      !Task.isCancelled,
+                      !self.pendingDeletedChatIds.contains(chatId)
+                else {
+                    return nil
+                }
+                await self.commitConfirmedChatDetail(
+                    detail,
+                    fetchedAtVersion: fetchVersion,
+                    persistToOfflineCache: !detail.isIncognito
+                )
+                return detail
+            } catch let error as KorgiAPIError {
+                if self.authSessionGeneration == generation, error.isOfflineError {
+                    self.isOffline = true
+                }
+                return nil
+            } catch {
+                return nil
+            }
+        }
+        inFlightChatPrefetches[chatId] = task
+        return task
+    }
+
+    func ensureRunWatchdogIfNeeded() {
+        guard runWatchdogTask == nil,
+              chatTruthStore.hasRunningChats,
+              activeSession?.serverURL != nil,
+              !isSigningOut,
+              currentScenePhase != .background
+        else {
+            return
+        }
+        let generation = authSessionGeneration
+        let config = runWatchdogConfig
+        let sleepOp = runWatchdogSleep
+        let token = UUID()
+        runWatchdogToken = token
+        let watchdog = RunReconciliationWatchdog(config: config, sleep: sleepOp)
+        runWatchdogTask = Task { @MainActor [weak self] in
+            await watchdog.run { [weak self] in
+                await self?.handleWatchdogTick(expectedGeneration: generation) ?? false
+            }
+            if let self, self.runWatchdogToken == token {
+                self.runWatchdogTask = nil
+                self.runWatchdogToken = nil
+            }
+        }
+    }
+
+    private func handleWatchdogTick(expectedGeneration: Int) async -> Bool {
+        guard authSessionGeneration == expectedGeneration,
+              !isSigningOut,
+              currentScenePhase != .background
+        else {
+            return false
+        }
+        await reconcileActiveRuns(onlyStale: true)
+        return chatTruthStore.hasRunningChats
+            && authSessionGeneration == expectedGeneration
+            && !isSigningOut
+            && currentScenePhase != .background
+    }
+
+    private func stopRunWatchdogIfIdle() {
+        if !chatTruthStore.hasRunningChats {
+            stopRunWatchdog()
+        }
+    }
+
+    private func stopRunWatchdog() {
+        runWatchdogTask?.cancel()
+        runWatchdogTask = nil
+        runWatchdogToken = nil
+    }
+
+    func reconcileActiveRuns(onlyStale: Bool) async {
+        let generation = authSessionGeneration
+        guard activeSession?.serverURL != nil, !isSigningOut else { return }
+
+        let targets = onlyStale
+            ? chatTruthStore.staleRunningRuns(
+                now: nowProvider(),
+                staleThreshold: runWatchdogConfig.staleThresholdSeconds
+            )
+            : chatTruthStore.allRunsToReconcile()
+        guard !targets.isEmpty else { return }
+
+        for (chatId, runId) in targets {
+            guard authSessionGeneration == generation, !Task.isCancelled else { return }
+            do {
+                let run = try await apiClient.getRun(id: runId)
+                guard authSessionGeneration == generation, !Task.isCancelled else { return }
+                isOffline = false
+
+                if run.status == .running && run.active {
+                    chatTruthStore.recordRunHeartbeat(chatId: chatId, runId: runId, now: nowProvider())
+                } else if run.status == .waitingInput {
+                    chatTruthStore.recordRunWaitingInput(
+                        chatId: chatId,
+                        runId: runId,
+                        source: .serverReconcile,
+                        now: nowProvider()
+                    )
+                    stopRunWatchdogIfIdle()
+                    let signal = RealtimeRunStatusSignal(
+                        runId: runId,
+                        chatId: chatId,
+                        status: .waitingInput,
+                        stopReason: run.stopReason,
+                        source: .serverReconcile
+                    )
+                    liveRunStatusByChatId[chatId] = signal
+                    updateConfirmedChatList { list in
+                        list.updatingItem(id: chatId) { item in
+                            item.updating(waitingRunId: .some(runId))
+                        }
+                    }
+                    updateCachedBot(forChatId: chatId) { bot in
+                        bot.updating(waitingRunId: .some(runId))
+                    }
+                    lastRunStatusSignal = signal
+                    if cachedBots.contains(where: { $0.chatId == chatId }) {
+                        _ = await refreshBots()
+                    } else {
+                        await reloadFilteredChats()
+                    }
+                    await prefetchChatDetail(chatId: chatId, force: true)
+                } else {
+                    let resolvedStatus: RunStatus = (run.status == .running) ? .completed : run.status
+                    recordRunTerminal(
+                        chatId: chatId,
+                        runId: runId,
+                        status: resolvedStatus,
+                        stopReason: run.stopReason,
+                        errorMessage: run.error,
+                        source: .serverReconcile
+                    )
+                    updateConfirmedChatList { list in
+                        list.updatingItem(id: chatId) { item in
+                            item.updating(waitingRunId: .some(nil))
+                        }
+                    }
+                    updateCachedBot(forChatId: chatId) { bot in
+                        bot.updating(waitingRunId: .some(nil))
+                    }
+                    let signal = RealtimeRunStatusSignal(
+                        runId: runId,
+                        chatId: chatId,
+                        status: resolvedStatus,
+                        stopReason: run.stopReason,
+                        source: .serverReconcile
+                    )
+                    lastRunStatusSignal = signal
+                    if cachedBots.contains(where: { $0.chatId == chatId }) {
+                        _ = await refreshBots()
+                    } else {
+                        await reloadFilteredChats()
+                    }
+                    await prefetchChatDetail(chatId: chatId, force: true)
+                }
+            } catch let error {
+                guard authSessionGeneration == generation, !Task.isCancelled else { return }
+                if error.errorCode == .notFound {
+                    recordRunTerminal(
+                        chatId: chatId,
+                        runId: runId,
+                        status: .completed,
+                        source: .serverReconcile
+                    )
+                    updateConfirmedChatList { list in
+                        list.updatingItem(id: chatId) { item in
+                            item.updating(waitingRunId: .some(nil))
+                        }
+                    }
+                    updateCachedBot(forChatId: chatId) { bot in
+                        bot.updating(waitingRunId: .some(nil))
+                    }
+                    let signal = RealtimeRunStatusSignal(
+                        runId: runId,
+                        chatId: chatId,
+                        status: .completed,
+                        source: .serverReconcile
+                    )
+                    lastRunStatusSignal = signal
+                    if cachedBots.contains(where: { $0.chatId == chatId }) {
+                        _ = await refreshBots()
+                    } else {
+                        await reloadFilteredChats()
+                    }
+                    await prefetchChatDetail(chatId: chatId, force: true)
+                } else if isTransientRunProbeError(error) {
+                    if error.isOfflineError {
+                        isOffline = true
+                    }
+                    let cleared = chatTruthStore.recordRunProbeFailure(
+                        chatId: chatId,
+                        runId: runId,
+                        now: nowProvider(),
+                        maxUnreachableDuration: runWatchdogConfig.maxUnreachableSeconds
+                    )
+                    if cleared {
+                        liveRunStatusByChatId.removeValue(forKey: chatId)
+                        stopRunWatchdogIfIdle()
+                        lastRunStatusSignal = RealtimeRunStatusSignal(
+                            runId: runId,
+                            chatId: chatId,
+                            status: .interrupted,
+                            source: .serverReconcile
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func isTransientRunProbeError(_ error: KorgiAPIError) -> Bool {
+        if error.isOfflineError {
+            return true
+        }
+        switch error {
+        case .serverError(let statusCode, _), .unexpectedStatusCode(let statusCode, _):
+            return statusCode >= 500
+        case .rateLimited:
+            return true
+        case .transport:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func resetChatTruthAndWatchdog() {
+        stopRunWatchdog()
+        for task in inFlightChatPrefetches.values {
+            task.cancel()
+        }
+        inFlightChatPrefetches.removeAll()
+        inFlightChatPrefetchTokens.removeAll()
+        chatTruthStore.resetAll()
     }
 
     // MARK: - Confirmed Base & Pure Optimistic Projection
@@ -1942,7 +2538,7 @@ final class AppSessionController {
                 pendingPinStatesByChatId.removeValue(forKey: id)
                 chatMutationVersion += 1
                 chatListReloadSequence += 1
-                liveRunStatusByChatId.removeValue(forKey: id)
+                clearChatTruth(chatId: id)
                 liveGoalStatusByChatId.removeValue(forKey: id)
                 updateConfirmedChatList { $0.removingChat(id: id) }
                 if let serverURL = activeSession?.serverURL {
@@ -1965,7 +2561,7 @@ final class AppSessionController {
         pendingPinStatesByChatId.removeValue(forKey: id)
         chatMutationVersion += 1
         chatListReloadSequence += 1
-        liveRunStatusByChatId.removeValue(forKey: id)
+        clearChatTruth(chatId: id)
         liveGoalStatusByChatId.removeValue(forKey: id)
         updateConfirmedChatList { $0.removingChat(id: id) }
         if let serverURL = activeSession?.serverURL {
@@ -2088,6 +2684,7 @@ final class AppSessionController {
         chatListReloadSequence += 1
         notificationMutationVersion += 1
         stopRealtimeEvents()
+        resetChatTruthAndWatchdog()
         await quiescePushRegistration()
         dismissInAppNotificationBanner()
         await attachmentTransferManager.clearAll()
@@ -2112,6 +2709,7 @@ final class AppSessionController {
         chatListReloadSequence += 1
         notificationMutationVersion += 1
         stopRealtimeEvents()
+        resetChatTruthAndWatchdog()
         await quiescePushRegistration()
         dismissInAppNotificationBanner()
         await attachmentTransferManager.clearAll()
@@ -2204,6 +2802,7 @@ final class AppSessionController {
         isPushRegisteredOnServer = false
         liveRunStatusByChatId = [:]
         liveGoalStatusByChatId = [:]
+        resetChatTruthAndWatchdog()
         activeChatId = nil
         isOffline = false
         lastBookmarkChangedSignal = nil
