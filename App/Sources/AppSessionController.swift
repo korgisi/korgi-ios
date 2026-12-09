@@ -134,6 +134,7 @@ final class AppSessionController {
     var lastRealtimeReconnectSignal: UUID?
     var lastForegroundResumeSignal: UUID?
     var lastBookmarkChangedSignal: BookmarkChangedSignal?
+    var lastBookmarksInvalidatedSignal: UUID?
     var liveRunStatusByChatId: [String: RealtimeRunStatusSignal] = [:]
     var liveGoalStatusByChatId: [String: RealtimeGoalUpdatedSignal] = [:]
     private(set) var chatTruthStore = ChatTruthStore()
@@ -164,6 +165,10 @@ final class AppSessionController {
     private var runWatchdogToken: UUID?
     private var inFlightChatPrefetches: [String: Task<ChatDetail?, Never>] = [:]
     private var inFlightChatPrefetchTokens: [String: UUID] = [:]
+    private var backgroundBotsReloadTask: Task<Void, Never>?
+    private var backgroundNotificationsReloadTask: Task<Void, Never>?
+    private var backgroundModelsReloadTask: Task<Void, Never>?
+    private var backgroundSessionReloadTask: Task<Void, Never>?
     private var bannerDismissTask: Task<Void, Never>?
     private var pushRegisterTask: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var memoryWarningObserver: (any NSObjectProtocol)?
@@ -334,6 +339,8 @@ final class AppSessionController {
                     self.lastBotUpdatedSignal = nil
                     self.lastBotConversationResetSignal = nil
                     self.lastBookmarkChangedSignal = nil
+                    self.lastBookmarksInvalidatedSignal = nil
+                    self.cancelBackgroundInvalidationTasks()
                     self.isOffline = false
                     self.notifications = []
                     self.unreadNotificationCount = 0
@@ -548,6 +555,122 @@ final class AppSessionController {
         }
     }
 
+    func invalidate(
+        _ mutation: CacheMutation,
+        execution: CacheInvalidationExecution = .immediate
+    ) async {
+        let keys = CacheInvalidationRegistry.invalidatedQueries(for: mutation)
+        guard !keys.isEmpty else { return }
+        await invalidateQueries(keys, execution: execution)
+    }
+
+    func invalidateBackground(_ mutation: CacheMutation) {
+        let keys = CacheInvalidationRegistry.invalidatedQueries(for: mutation)
+        guard !keys.isEmpty else { return }
+        let generation = authSessionGeneration
+        if keys == [.chatList] {
+            scheduleBackgroundChatListReload()
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self, self.authSessionGeneration == generation else { return }
+            await self.invalidateQueries(keys, execution: .background)
+        }
+    }
+
+    private func invalidateQueries(
+        _ keys: Set<AppQueryKey>,
+        execution: CacheInvalidationExecution
+    ) async {
+        let generation = authSessionGeneration
+
+        if keys.contains(.session), let serverURL = activeSession?.serverURL {
+            switch execution {
+            case .background:
+                backgroundSessionReloadTask?.cancel()
+                backgroundSessionReloadTask = Task { @MainActor [weak self] in
+                    guard let self, !Task.isCancelled, self.authSessionGeneration == generation else { return }
+                    await self.refreshAuthenticatedSession(for: serverURL)
+                }
+            case .immediate:
+                await refreshAuthenticatedSession(for: serverURL)
+            }
+        } else {
+            if keys.contains(.bots) {
+                switch execution {
+                case .background:
+                    backgroundBotsReloadTask?.cancel()
+                    backgroundBotsReloadTask = Task { @MainActor [weak self] in
+                        guard let self, !Task.isCancelled, self.authSessionGeneration == generation else { return }
+                        _ = await self.refreshBots()
+                    }
+                case .immediate:
+                    _ = await refreshBots()
+                }
+            }
+
+            if keys.contains(.chatList) {
+                switch execution {
+                case .background:
+                    scheduleBackgroundChatListReload()
+                case .immediate:
+                    await reloadFilteredChats()
+                }
+            }
+
+            if keys.contains(.notifications) {
+                switch execution {
+                case .background:
+                    backgroundNotificationsReloadTask?.cancel()
+                    backgroundNotificationsReloadTask = Task { @MainActor [weak self] in
+                        guard let self, !Task.isCancelled, self.authSessionGeneration == generation else { return }
+                        _ = await self.refreshNotifications()
+                    }
+                case .immediate:
+                    _ = await refreshNotifications()
+                }
+            }
+
+            if keys.contains(.models) {
+                switch execution {
+                case .background:
+                    backgroundModelsReloadTask?.cancel()
+                    backgroundModelsReloadTask = Task { @MainActor [weak self] in
+                        guard let self, !Task.isCancelled, self.authSessionGeneration == generation else { return }
+                        _ = try? await self.refreshModels()
+                    }
+                case .immediate:
+                    _ = try? await refreshModels()
+                }
+            }
+        }
+
+        guard authSessionGeneration == generation else { return }
+
+        for key in keys {
+            if case .chatDetail(let chatId) = key {
+                lastChatUpdatedSignal = ChatUpdatedSignal(chatId: chatId, nonce: UUID())
+            }
+        }
+
+        if keys.contains(.bookmarks) {
+            lastBookmarksInvalidatedSignal = UUID()
+        }
+    }
+
+    private func cancelBackgroundInvalidationTasks() {
+        backgroundChatReloadTask?.cancel()
+        backgroundChatReloadTask = nil
+        backgroundBotsReloadTask?.cancel()
+        backgroundBotsReloadTask = nil
+        backgroundNotificationsReloadTask?.cancel()
+        backgroundNotificationsReloadTask = nil
+        backgroundModelsReloadTask?.cancel()
+        backgroundModelsReloadTask = nil
+        backgroundSessionReloadTask?.cancel()
+        backgroundSessionReloadTask = nil
+    }
+
     func scheduleBackgroundChatListReload() {
         let generation = authSessionGeneration
         backgroundChatReloadTask?.cancel()
@@ -716,7 +839,7 @@ final class AppSessionController {
                 try? await offlineCache.saveBots(confirmedBots, for: serverURL)
             }
             lastBotUpdatedSignal = UUID()
-            scheduleBackgroundChatListReload()
+            invalidateBackground(.botUpdated(botId: updated.id))
         }
         return updated
     }
@@ -752,11 +875,8 @@ final class AppSessionController {
         lastBotUpdatedSignal = UUID()
         if !wasDeleted {
             lastBotConversationResetSignal = BotConversationResetSignal(bot: reset, nonce: UUID())
-            if let resetChatId = reset.chatId {
-                lastChatUpdatedSignal = ChatUpdatedSignal(chatId: resetChatId, nonce: UUID())
-            }
         }
-        _ = await refreshNotifications()
+        await invalidate(.botConversationReset(botId: id, chatId: wasDeleted ? nil : reset.chatId))
         return reset
     }
 
@@ -833,7 +953,7 @@ final class AppSessionController {
                 serverURL: serverURL
             )
             guard authSessionGeneration == generation else { return }
-            await reloadFilteredChats()
+            await invalidate(.botDeleted(botId: id))
         }
     }
 
@@ -1158,7 +1278,8 @@ final class AppSessionController {
         do {
             _ = try await apiClient.markNotificationsRead(ids: [notification.id])
             guard authSessionGeneration == generation else { return }
-            await reloadFilteredChats()
+            let isBotChat = cachedBots.contains(where: { $0.chatId == notification.chatId })
+            await invalidate(.notificationRead(chatId: notification.chatId, isBotChat: isBotChat))
         } catch {
             // Re-sync from server on failure so local unread state stays truthful.
             if authSessionGeneration == generation {
@@ -1229,7 +1350,8 @@ final class AppSessionController {
             _ = await refreshNotifications()
             _ = await refreshBots()
         }
-        await reloadFilteredChats()
+        let isBotChat = cachedBots.contains(where: { $0.chatId == chatId })
+        await invalidate(.notificationRead(chatId: chatId, isBotChat: isBotChat))
     }
 
     func markAllNotificationsRead() async {
@@ -1263,7 +1385,7 @@ final class AppSessionController {
             _ = await refreshNotifications()
             _ = await refreshBots()
         }
-        await reloadFilteredChats()
+        await invalidate(.allNotificationsRead)
     }
 
     func dismissInAppNotificationBanner() {
@@ -1507,8 +1629,7 @@ final class AppSessionController {
     func stopRealtimeEvents() {
         realtimeTask?.cancel()
         realtimeTask = nil
-        backgroundChatReloadTask?.cancel()
-        backgroundChatReloadTask = nil
+        cancelBackgroundInvalidationTasks()
         stopRunWatchdog()
         isRealtimeConnected = false
     }
@@ -1546,16 +1667,11 @@ final class AppSessionController {
             if chatId != activeChatId {
                 scheduleBackgroundChatPrefetch(chatId: chatId)
             }
-            if cachedBots.contains(where: { $0.chatId == chatId }) {
-                _ = await refreshBots()
-            } else {
-                await reloadFilteredChats()
-            }
-            lastChatUpdatedSignal = ChatUpdatedSignal(chatId: chatId, nonce: UUID())
+            let isBotChat = cachedBots.contains(where: { $0.chatId == chatId })
+            await invalidate(.realtimeChatUpdated(chatId: chatId, isBotChat: isBotChat))
 
         case .botUpdated:
-            await refreshBots()
-            await reloadFilteredChats()
+            await invalidate(.realtimeBotUpdated)
 
         case .goalUpdated(let chatId, let goalId, let status, let goal):
             let resolvedChatId = goal?.chatId ?? chatId
@@ -1592,11 +1708,10 @@ final class AppSessionController {
                 }
                 lastGoalUpdatedSignal = signal
             }
-            if let resolvedChatId, cachedBots.contains(where: { $0.chatId == resolvedChatId }) {
-                _ = await refreshBots()
-            } else {
-                await reloadFilteredChats()
-            }
+            let isBotChat = resolvedChatId.map { id in
+                cachedBots.contains(where: { $0.chatId == id })
+            } ?? false
+            await invalidate(.realtimeGoalUpdated(chatId: resolvedChatId, isBotChat: isBotChat))
 
         case .notificationCreated(let notification):
             if let notification {
@@ -1611,14 +1726,17 @@ final class AppSessionController {
                         showInAppNotificationBanner(notification)
                     }
                 }
-            } else {
-                _ = await refreshNotifications()
             }
-            if let notification, cachedBots.contains(where: { $0.chatId == notification.chatId }) {
-                _ = await refreshBots()
-            } else {
-                await reloadFilteredChats()
-            }
+            let isBotChat = notification.map { notif in
+                cachedBots.contains(where: { $0.chatId == notif.chatId })
+            } ?? false
+            await invalidate(
+                .realtimeNotificationCreated(
+                    chatId: notification?.chatId,
+                    isBotChat: isBotChat,
+                    hasInlinePayload: notification != nil
+                )
+            )
 
         case .runStatus(let runId, let chatId, let status, let stopReason):
             chatListReloadSequence += 1
@@ -1692,11 +1810,8 @@ final class AppSessionController {
                 }
             }
             lastRunStatusSignal = signal
-            if cachedBots.contains(where: { $0.chatId == chatId }) {
-                _ = await refreshBots()
-            } else {
-                await reloadFilteredChats()
-            }
+            let isBotChat = cachedBots.contains(where: { $0.chatId == chatId })
+            await invalidate(.realtimeRunStatus(chatId: chatId, isBotChat: isBotChat))
 
         case .unknown:
             break
@@ -2454,6 +2569,24 @@ final class AppSessionController {
         republishProjectedChats()
     }
 
+    /// Updates a server-confirmed chat's model in the confirmed list and offline cache.
+    func updateConfirmedChatModel(
+        id: String,
+        modelId: String?,
+        expectedSessionGeneration: Int
+    ) async {
+        guard authSessionGeneration == expectedSessionGeneration else { return }
+        chatMutationVersion += 1
+        chatListReloadSequence += 1
+        updateConfirmedChatList { list in
+            list.updatingItem(id: id) { $0.updating(modelId: .some(modelId)) }
+        }
+        if let serverURL = activeSession?.serverURL {
+            try? await offlineCache.saveChatList(confirmedChatList, for: serverURL)
+            guard authSessionGeneration == expectedSessionGeneration else { return }
+        }
+    }
+
     func pinOrUnpinChat(_ chat: ChatListItem) async throws(KorgiAPIError) {
         guard !pendingPinChatIds.contains(chat.id) else { return }
         let startSessionGeneration = authSessionGeneration
@@ -2498,7 +2631,7 @@ final class AppSessionController {
                 try? await offlineCache.saveChatList(confirmedChatList, for: serverURL)
                 guard authSessionGeneration == startSessionGeneration else { return }
             }
-            await reloadFilteredChats()
+            await invalidate(.chatPinnedChanged(chatId: chat.id))
         } catch {
             if authSessionGeneration == startSessionGeneration,
                pendingPinStatesByChatId[chat.id]?.token == pinToken
@@ -2540,12 +2673,11 @@ final class AppSessionController {
             updateConfirmedChatList { list in
                 list.updatingItem(id: id) { $0.updating(title: acceptedTitle) }
             }
-            lastChatUpdatedSignal = ChatUpdatedSignal(chatId: id, nonce: UUID())
             if let serverURL = activeSession?.serverURL {
                 try? await offlineCache.saveChatList(confirmedChatList, for: serverURL)
                 guard authSessionGeneration == startSessionGeneration else { return }
             }
-            await reloadFilteredChats()
+            await invalidate(.chatRenamed(chatId: id))
         } catch {
             if authSessionGeneration == startSessionGeneration,
                pendingRenameTitlesByChatId[id]?.token == renameToken
@@ -2613,7 +2745,7 @@ final class AppSessionController {
             try? await offlineCache.saveChatList(confirmedChatList, for: serverURL)
             guard authSessionGeneration == startSessionGeneration else { return }
         }
-        await reloadFilteredChats()
+        await invalidate(.chatDeleted(chatId: id))
     }
 
     // MARK: - Bookmark Actions
@@ -2849,7 +2981,9 @@ final class AppSessionController {
         activeChatId = nil
         isOffline = false
         lastBookmarkChangedSignal = nil
+        lastBookmarksInvalidatedSignal = nil
         lastChatUpdatedSignal = nil
+        cancelBackgroundInvalidationTasks()
         lastBotUpdatedSignal = nil
         lastBotConversationResetSignal = nil
         lastRunStatusSignal = nil

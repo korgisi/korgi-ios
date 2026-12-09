@@ -1430,7 +1430,7 @@ final class ChatViewModel {
             }
             isOffline = false
             controller.insertConfirmedChat(branched, expectedSessionGeneration: startSessionGeneration)
-            controller.scheduleBackgroundChatListReload()
+            controller.invalidateBackground(.chatBranched(sourceChatId: sourceChatId, newChatId: branched.id))
             return branched
         } catch let error {
             guard chatGeneration == startGeneration else { return nil }
@@ -1714,6 +1714,15 @@ final class ChatViewModel {
                         runId: effectiveRunId,
                         source: .localSend
                     )
+                    if wasNewChat {
+                        self.controller.invalidateBackground(
+                            .firstMessageSent(
+                                chatId: initiatingChatId,
+                                isIncognito: self.isIncognito,
+                                botId: resolvedBotId
+                            )
+                        )
+                    }
                 }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
@@ -2328,6 +2337,7 @@ final class ChatViewModel {
 
     func selectModel(_ modelId: String) async {
         let previous = selectedModelId
+        let startSessionGeneration = controller.currentAuthSessionGeneration
         selectedModelId = modelId
         guard isExistingChat else { return }
 
@@ -2336,7 +2346,14 @@ final class ChatViewModel {
             let response = try await controller.apiClient.setChatModel(id: chatId, modelId: modelId)
             selectedModelId = response.modelId
             pendingModelOverride = nil
-            await controller.reloadFilteredChats()
+            if !isIncognito {
+                await controller.updateConfirmedChatModel(
+                    id: chatId,
+                    modelId: response.modelId,
+                    expectedSessionGeneration: startSessionGeneration
+                )
+            }
+            await controller.invalidate(.chatModelChanged(chatId: chatId))
         } catch {
             if pendingModelOverride == modelId {
                 selectedModelId = previous
@@ -2472,10 +2489,16 @@ final class ChatViewModel {
         }
 
         if Task.isCancelled { return }
-        if wasNewChat {
+        await controller.invalidate(
+            .turnCompleted(
+                chatId: chatId,
+                isNewChat: wasNewChat,
+                isIncognito: isIncognito,
+                botId: activeBotId
+            )
+        )
+        if wasNewChat && !isIncognito {
             scheduleTitleRefresh()
-        } else if let serverURL = controller.activeSession?.serverURL {
-            await controller.refreshAuthenticatedSession(for: serverURL)
         }
 
         // If a multi-segment goal is still active, probe /stream in case the next segment
@@ -3019,9 +3042,7 @@ final class ChatViewModel {
                 if Task.isCancelled { return }
                 if let detail = try? await self.controller.apiClient.getChat(id: self.chatId) {
                     self.title = detail.title
-                    if let serverURL = self.controller.activeSession?.serverURL {
-                        await self.controller.refreshAuthenticatedSession(for: serverURL)
-                    }
+                    await self.controller.invalidate(.chatTitleUpdated(chatId: self.chatId))
                     if detail.title != Self.newChatPlaceholderTitle {
                         return
                     }

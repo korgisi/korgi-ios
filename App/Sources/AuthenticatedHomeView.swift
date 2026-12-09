@@ -214,6 +214,10 @@ struct AuthenticatedHomeView: View {
                 guard let signal else { return }
                 Task { await bookmarksViewModel.applyBookmarkChange(signal) }
             }
+            .onChange(of: controller.lastBookmarksInvalidatedSignal) { _, signal in
+                guard signal != nil, bookmarksViewModel.hasLoadedOnce else { return }
+                Task { await bookmarksViewModel.refresh() }
+            }
             .onChange(of: activeDestination) { _, _ in
                 syncActiveChatId()
             }

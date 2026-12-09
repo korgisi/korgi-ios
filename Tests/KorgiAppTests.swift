@@ -5002,6 +5002,226 @@ struct KorgiAppTests {
         #expect(controller.lastForegroundResumeSignal != firstSignal)
     }
 
+    @Test("First message send in new chat invalidates chat list centrally and skips incognito")
+    @MainActor
+    func firstMessageSendInvalidatesDrawerChatListAndSkipsIncognito() async throws {
+        let now = Date()
+        let encoder = KorgiCoding.makeEncoder()
+        let chatsFetchCompleted = AsyncTestSignal()
+        let chatsRequestCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let activeNewChatId = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let serverTitle = "Server Canonical Title"
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+
+            if method == "POST", path.hasPrefix("/api/v1/chats/"), path.hasSuffix("/messages") {
+                let sse = """
+                data: {"type":"start","messageId":"asst-1"}
+
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"Hello!"}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats" {
+                chatsRequestCount.withLock { $0 += 1 }
+                let items: [ChatListItem] = if let createdId = activeNewChatId.withLock({ $0 }) {
+                    [
+                        ChatListItem(
+                            id: createdId,
+                            title: serverTitle,
+                            modelId: "openai/gpt-4o",
+                            isIncognito: false,
+                            pinnedAt: nil,
+                            createdAt: now,
+                            updatedAt: now,
+                            unreadNotificationCount: 0
+                        )
+                    ]
+                } else {
+                    []
+                }
+                let list = ChatList(today: items)
+                chatsFetchCompleted.signal()
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    try encoder.encode(list)
+                )
+            }
+
+            if method == "GET", path.hasPrefix("/api/v1/chats/") {
+                let requestedId = String(path.dropFirst("/api/v1/chats/".count))
+                let isIncognito = activeNewChatId.withLock { $0 != requestedId }
+                let detail = ChatDetail(
+                    id: requestedId,
+                    title: isIncognito ? "New Chat" : serverTitle,
+                    modelId: "openai/gpt-4o",
+                    isIncognito: isIncognito,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now,
+                    messages: [
+                        ChatMessage(
+                            id: "u1",
+                            role: .user,
+                            parts: [.text(.init(text: "Hi"))],
+                            runId: "u1",
+                            createdAt: now
+                        ),
+                        ChatMessage(
+                            id: "asst-1",
+                            role: .assistant,
+                            parts: [.text(.init(text: "Hello!"))],
+                            runId: "u1",
+                            createdAt: now
+                        ),
+                    ]
+                )
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    try encoder.encode(detail)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+        let serverURL = try #require(controller.activeSession?.serverURL)
+
+        // 1. Regular new chat first message appears immediately in cachedChatList and triggers
+        //    centralized .chatList invalidation + offline cache persistence.
+        let vm = ChatViewModel(controller: controller)
+        let newChatId = vm.chatId
+        activeNewChatId.withLock { $0 = newChatId }
+
+        await vm.sendPrompt("Hi")
+        #expect(controller.cachedChatList.allItems.contains(where: { $0.id == newChatId }))
+
+        try await chatsFetchCompleted.wait(timeout: .seconds(2))
+        await vm.waitForActiveStream()
+        vm.resetForNewChat()
+
+        #expect(chatsRequestCount.withLock { $0 } >= 1)
+        #expect(controller.cachedChatList.today.first?.id == newChatId)
+        #expect(controller.cachedChatList.today.first?.title == serverTitle)
+        let cachedOnDisk = try await controller.offlineCache.loadChatList(for: serverURL)
+        #expect(cachedOnDisk.today.first?.id == newChatId)
+
+        // 2. Incognito first message does not enter cachedChatList and triggers zero .chatList reloads.
+        let countBeforeIncognito = chatsRequestCount.withLock { $0 }
+        let incognitoVM = ChatViewModel(controller: controller, isIncognito: true)
+        let incognitoChatId = incognitoVM.chatId
+
+        await incognitoVM.sendPrompt("Secret")
+        await incognitoVM.waitForActiveStream()
+        incognitoVM.resetForNewChat()
+
+        #expect(!controller.cachedChatList.allItems.contains(where: { $0.id == incognitoChatId }))
+        #expect(chatsRequestCount.withLock { $0 } == countBeforeIncognito)
+    }
+
+    @Test("selectModel updates confirmed cache from accepted response and preserves model when chat list refresh fails")
+    @MainActor
+    func selectModelPreservesAcceptedModelWhenChatListRefreshFails() async throws {
+        let now = Date()
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+
+            if method == "PUT", path == "/api/v1/chats/chat-model-1/model" {
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(#"{"modelId":"model-b"}"#.utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats" {
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 500,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(#"{"error":{"code":"internal_error","message":"list unavailable"}}"#.utf8)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+        let serverURL = try #require(controller.activeSession?.serverURL)
+
+        let initialItem = ChatListItem(
+            id: "chat-model-1",
+            title: "Model Chat",
+            modelId: "model-a",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0
+        )
+        controller.cachedChatList = ChatList(today: [initialItem])
+
+        let vm = ChatViewModel(
+            controller: controller,
+            chatId: "chat-model-1",
+            initialTitle: "Model Chat",
+            initialModelId: "model-a",
+            isIncognito: false
+        )
+
+        await vm.selectModel("model-b")
+
+        #expect(vm.selectedModelId == "model-b")
+        #expect(controller.cachedChatList.today.first?.modelId == "model-b")
+
+        await vm.syncLiveMetadata()
+
+        #expect(vm.selectedModelId == "model-b")
+        let persisted = try await controller.offlineCache.loadChatList(for: serverURL)
+        #expect(persisted.today.first?.modelId == "model-b")
+    }
+
     // MARK: - Helpers
 
     private static func emptyOKResponse(for request: URLRequest) -> (HTTPURLResponse, Data) {
