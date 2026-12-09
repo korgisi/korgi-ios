@@ -74,6 +74,8 @@ public struct ChatTruthStore: Sendable {
     public private(set) var unreachableRunIdsByChatId: [String: String] = [:]
     public private(set) var detailStalenessVersionByChatId: [String: Int] = [:]
     public private(set) var freshDetailVersionByChatId: [String: Int] = [:]
+    public private(set) var committedDetailVersionByChatId: [String: Int] = [:]
+    public private(set) var runMutationVersionByChatId: [String: Int] = [:]
     private var detailAccessOrder: [String] = []
 
     public init(maxCachedDetails: Int = AppConstants.defaultMaxCachedChats) {
@@ -105,7 +107,14 @@ public struct ChatTruthStore: Sendable {
         detailStalenessVersionByChatId[chatId, default: 0]
     }
 
-    public mutating func commitConfirmedDetail(_ detail: ChatDetail, fetchedAtVersion: Int) {
+    @discardableResult
+    public mutating func commitConfirmedDetail(_ detail: ChatDetail, fetchedAtVersion: Int) -> Bool {
+        if let committedVersion = committedDetailVersionByChatId[detail.id],
+           fetchedAtVersion < committedVersion
+        {
+            return false
+        }
+
         let confirmedIds = Set(detail.messages.map(\.id))
         if var entries = pendingUserMessagesByChatId[detail.id] {
             entries.removeAll { confirmedIds.contains($0.message.id) }
@@ -116,11 +125,13 @@ public struct ChatTruthStore: Sendable {
             }
         }
 
+        committedDetailVersionByChatId[detail.id] = fetchedAtVersion
+
         if detail.isIncognito || maxCachedDetails == 0 {
             confirmedDetailsByChatId.removeValue(forKey: detail.id)
             detailAccessOrder.removeAll { $0 == detail.id }
             freshDetailVersionByChatId.removeValue(forKey: detail.id)
-            return
+            return true
         }
 
         confirmedDetailsByChatId[detail.id] = detail
@@ -136,6 +147,7 @@ public struct ChatTruthStore: Sendable {
             confirmedDetailsByChatId.removeValue(forKey: evictedId)
             freshDetailVersionByChatId.removeValue(forKey: evictedId)
         }
+        return true
     }
 
     public mutating func touchConfirmedDetail(chatId: String) {
@@ -197,6 +209,28 @@ public struct ChatTruthStore: Sendable {
         runStatesByChatId.values.contains { $0.status == .running }
     }
 
+    public func runMutationVersion(for chatId: String) -> Int {
+        runMutationVersionByChatId[chatId, default: 0]
+    }
+
+    public func needsRunHeartbeat(
+        chatId: String,
+        runId: String?,
+        now: Date = Date(),
+        minInterval: TimeInterval
+    ) -> Bool {
+        guard let current = runStatesByChatId[chatId], current.status == .running else {
+            return false
+        }
+        if let runId, !runId.isEmpty, current.runId != runId {
+            return false
+        }
+        if current.unreachableSince != nil {
+            return true
+        }
+        return now.timeIntervalSince(current.lastConfirmedAt) >= minInterval
+    }
+
     @discardableResult
     public mutating func recordRunStarted(
         chatId: String,
@@ -222,6 +256,7 @@ public struct ChatTruthStore: Sendable {
             unreachableSince: nil,
             source: source
         )
+        runMutationVersionByChatId[chatId, default: 0] += 1
         markDetailStale(chatId: chatId)
         return true
     }
@@ -268,6 +303,36 @@ public struct ChatTruthStore: Sendable {
             unreachableSince: nil,
             source: source
         )
+        runMutationVersionByChatId[chatId, default: 0] += 1
+        markDetailStale(chatId: chatId)
+    }
+
+    /// Clears a waiting-input state without marking the run ID as terminally completed so the
+    /// same run ID can resume immediately when the user answers the final pending request.
+    public mutating func clearWaitingInput(chatId: String, runId: String? = nil) {
+        guard let current = runStatesByChatId[chatId], current.status == .waitingInput else {
+            return
+        }
+        if let runId, !runId.isEmpty, current.runId != runId {
+            return
+        }
+        runStatesByChatId.removeValue(forKey: chatId)
+        runMutationVersionByChatId[chatId, default: 0] += 1
+    }
+
+    /// Records a client-side transport drop where the server run outcome is unknown: clears the
+    /// active spinner without blacklisting the run ID, and tracks it for reconnect reconciliation.
+    public mutating func recordRunTransportInterrupted(chatId: String, runId: String?) {
+        let resolvedRunId = (runId?.isEmpty == false ? runId : nil) ?? runStatesByChatId[chatId]?.runId
+        if let current = runStatesByChatId[chatId],
+           resolvedRunId == nil || current.runId == resolvedRunId || current.runId.isEmpty
+        {
+            runStatesByChatId.removeValue(forKey: chatId)
+        }
+        if let resolvedRunId, !resolvedRunId.isEmpty {
+            unreachableRunIdsByChatId[chatId] = resolvedRunId
+        }
+        runMutationVersionByChatId[chatId, default: 0] += 1
         markDetailStale(chatId: chatId)
     }
 
@@ -305,6 +370,7 @@ public struct ChatTruthStore: Sendable {
             runStatesByChatId.removeValue(forKey: chatId)
         }
 
+        runMutationVersionByChatId[chatId, default: 0] += 1
         markDetailStale(chatId: chatId)
     }
 
@@ -326,6 +392,7 @@ public struct ChatTruthStore: Sendable {
         if now.timeIntervalSince(unreachableSince) >= maxUnreachableDuration {
             runStatesByChatId.removeValue(forKey: chatId)
             unreachableRunIdsByChatId[chatId] = runId
+            runMutationVersionByChatId[chatId, default: 0] += 1
             markDetailStale(chatId: chatId)
             return true
         }
@@ -388,6 +455,8 @@ public struct ChatTruthStore: Sendable {
         unreachableRunIdsByChatId.removeValue(forKey: chatId)
         detailStalenessVersionByChatId.removeValue(forKey: chatId)
         freshDetailVersionByChatId.removeValue(forKey: chatId)
+        committedDetailVersionByChatId.removeValue(forKey: chatId)
+        runMutationVersionByChatId.removeValue(forKey: chatId)
     }
 
     public mutating func resetAll() {
@@ -399,5 +468,7 @@ public struct ChatTruthStore: Sendable {
         unreachableRunIdsByChatId.removeAll()
         detailStalenessVersionByChatId.removeAll()
         freshDetailVersionByChatId.removeAll()
+        committedDetailVersionByChatId.removeAll()
+        runMutationVersionByChatId.removeAll()
     }
 }

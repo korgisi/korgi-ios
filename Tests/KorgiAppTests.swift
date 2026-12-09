@@ -5397,6 +5397,8 @@ struct ChatTruthAndReconciliationTests {
     func reopenAfterCompletedRunRegularChat() async throws {
         let sentMsgId = OSAllocatedUnfairLock<String?>(initialState: nil)
         let emitCompletedEvent = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let postEntered = AsyncTestSignal()
+        let releasePost = DispatchSemaphore(value: 0)
         let eventDelivered = AsyncTestSignal()
         let eventStreamAttempt = OSAllocatedUnfairLock<Int>(initialState: 0)
 
@@ -5409,6 +5411,8 @@ struct ChatTruthAndReconciliationTests {
                 let msgId = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])
                     .flatMap { ($0["message"] as? [String: Any])?["id"] as? String } ?? "u-reg-1"
                 sentMsgId.withLock { $0 = msgId }
+                postEntered.signal()
+                _ = releasePost.wait(timeout: .now() + 2.0)
                 let sse = [
                     #"data: {"type":"start","messageId":"a-reg-1"}"#,
                     #"data: {"type":"data-run-status","data":{"runId":"\#(msgId)","status":"running"}}"#,
@@ -5437,6 +5441,10 @@ struct ChatTruthAndReconciliationTests {
 
             if method == "GET", path == "/api/v1/chats/chat-reopen-reg" {
                 let msgId = sentMsgId.withLock { $0 } ?? "u-reg-1"
+                let completed = emitCompletedEvent.withLock { $0 }
+                let assistantPart = completed
+                    ? #",{"id":"a-reg-1","role":"assistant","parts":[{"type":"text","text":"Final reply"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"\#(msgId)","isForked":false}"#
+                    : ""
                 let json = """
                 {
                   "id": "chat-reopen-reg",
@@ -5447,8 +5455,8 @@ struct ChatTruthAndReconciliationTests {
                   "createdAt": "2026-12-09T08:00:00Z",
                   "updatedAt": "2026-12-09T08:00:05Z",
                   "messages": [
-                    {"id":"\(msgId)","role":"user","parts":[{"type":"text","text":"Hello"}],"runId":"\(msgId)","isForked":false},
-                    {"id":"a-reg-1","role":"assistant","parts":[{"type":"text","text":"Final reply"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"\(msgId)","isForked":false}
+                    {"id":"\(msgId)","role":"user","parts":[{"type":"text","text":"Hello"}],"runId":"\(msgId)","isForked":false}
+                    \(assistantPart)
                   ]
                 }
                 """
@@ -5459,7 +5467,10 @@ struct ChatTruthAndReconciliationTests {
         }
 
         let (controller, serverURL, cleanup) = try Self.makeController(urlSession: session)
-        defer { cleanup() }
+        defer {
+            releasePost.signal()
+            cleanup()
+        }
 
         let now = Date(timeIntervalSince1970: 1_796_372_000)
         // Seed stale offline cache without the latest turn to prove no stale-cache flash occurs.
@@ -5477,12 +5488,18 @@ struct ChatTruthAndReconciliationTests {
 
         let vm1 = ChatViewModel(controller: controller, initialDetail: staleDetail)
         controller.activeChatId = "chat-reopen-reg"
-        await vm1.sendPrompt("Hello")
-        await vm1.waitForActiveStream()
+        let sendTask = Task { await vm1.sendPrompt("Hello") }
+        try await postEntered.wait(timeout: .seconds(2))
+        await sendTask.value
 
-        // User leaves the chat while run is running / before seeing final reply
+        let msgId = try #require(sentMsgId.withLock { $0 })
+        // User leaves the chat before the POST stream finishes
         vm1.disconnectStream()
+        releasePost.signal()
         controller.activeChatId = nil
+        controller.recordLocalRunStarted(chatId: "chat-reopen-reg", runId: msgId, source: .localSend)
+        #expect((controller.cachedChatDetail(for: "chat-reopen-reg")?.messages.count ?? 0) < 2)
+
         emitCompletedEvent.withLock { $0 = true }
         controller.startRealtimeEvents(for: serverURL)
         try await eventDelivered.wait(timeout: .seconds(2))
@@ -5503,7 +5520,7 @@ struct ChatTruthAndReconciliationTests {
         let vm2 = ChatViewModel(
             controller: controller,
             chatId: "chat-reopen-reg",
-            initialDetail: controller.cachedChatDetail(for: "chat-reopen-reg")
+            initialDetail: controller.seedableChatDetail(for: "chat-reopen-reg")
         )
         defer { vm2.resetForNewChat() }
         #expect(vm2.hasResolvedInitialMessages == true)
@@ -5732,8 +5749,12 @@ struct ChatTruthAndReconciliationTests {
     @Test("Reopening a chat mid-run after cold launch waits for user message fetch before displaying streaming indicator")
     @MainActor
     func reopenMidRunColdLaunchConcurrentFetchAndAttach() async throws {
+        let getChatCount = OSAllocatedUnfairLock<Int>(initialState: 0)
         let getChatReturned = OSAllocatedUnfairLock<Bool>(initialState: false)
         let streamFinished = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let attachCompleted = AsyncTestSignal()
+        let getChatEntered = AsyncTestSignal()
+        let releaseGetChat = DispatchSemaphore(value: 0)
 
         let session = AppMockURLProtocol.makeSession { request in
             let method = request.httpMethod ?? ""
@@ -5751,12 +5772,19 @@ struct ChatTruthAndReconciliationTests {
                     "data: [DONE]",
                 ].joined(separator: "\n\n") + "\n\n"
                 streamFinished.withLock { $0 = true }
+                attachCompleted.signal()
                 return Self.sseResponse(url: request.url!, headers: ["x-stream-id": "u-cold-2"], body: sse)
             }
 
             if method == "GET", path == "/api/v1/chats/chat-cold" {
-                // Delay slightly behind /stream so we verify openChat awaits GET before showing streamingTurn
-                Thread.sleep(forTimeInterval: 0.03)
+                let callNumber = getChatCount.withLock { value -> Int in
+                    value += 1
+                    return value
+                }
+                if callNumber == 1 {
+                    getChatEntered.signal()
+                    _ = releaseGetChat.wait(timeout: .now() + 2.0)
+                }
                 getChatReturned.withLock { $0 = true }
                 let finished = streamFinished.withLock { $0 }
                 let assistantPart = finished
@@ -5786,7 +5814,10 @@ struct ChatTruthAndReconciliationTests {
         }
 
         let (controller, serverURL, cleanup) = try Self.makeController(urlSession: session)
-        defer { cleanup() }
+        defer {
+            releaseGetChat.signal()
+            cleanup()
+        }
 
         let now = Date(timeIntervalSince1970: 1_796_372_000)
         // Stale offline cache only has turn 1
@@ -5808,7 +5839,16 @@ struct ChatTruthAndReconciliationTests {
         let vm = ChatViewModel(controller: controller, chatId: "chat-cold")
         defer { vm.resetForNewChat() }
 
-        await vm.openChat()
+        let openTask = Task { await vm.openChat() }
+        try await attachCompleted.wait(timeout: .seconds(2))
+        try await getChatEntered.wait(timeout: .seconds(2))
+
+        // Even though /stream already attached, processing indicator stays hidden until GET completes
+        #expect(vm.isStreaming == false)
+        #expect(vm.streamingTurn == nil)
+
+        releaseGetChat.signal()
+        await openTask.value
         #expect(getChatReturned.withLock { $0 } == true)
         #expect(vm.storedMessages.contains(where: { $0.id == "u-cold-2" }))
 
@@ -6046,5 +6086,186 @@ struct ChatTruthAndReconciliationTests {
         #expect(vm.inlineError == "Boom")
         #expect(vm.isStreaming == false)
         #expect(controller.isChatRunning("chat-fail-spin") == false)
+    }
+
+    @Test("Answering the final HITL request resumes the same runId in ChatTruthStore")
+    @MainActor
+    func hitlAnswerResumesSameRunInTruthStore() async throws {
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/runs/run-hitl-1/answers" {
+                let sse = [
+                    #"data: {"type":"start","messageId":"a-hitl-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"run-hitl-1","status":"running"}}"#,
+                    #"data: {"type":"text-start","id":"t-hitl-1"}"#,
+                    #"data: {"type":"text-delta","id":"t-hitl-1","delta":"Resumed answer"}"#,
+                    #"data: {"type":"text-end","id":"t-hitl-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"run-hitl-1","status":"completed","stopReason":"end_turn"}}"#,
+                    #"data: {"type":"finish","finishReason":"stop"}"#,
+                    "data: [DONE]",
+                ].joined(separator: "\n\n") + "\n\n"
+                return Self.sseResponse(url: request.url!, headers: ["x-stream-id": "run-hitl-1"], body: sse)
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-hitl" {
+                let json = """
+                {
+                  "id": "chat-hitl",
+                  "title": "HITL Chat",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"run-hitl-1","role":"user","parts":[{"type":"text","text":"Deploy?"}],"runId":"run-hitl-1","isForked":false},
+                    {"id":"a-hitl-1","role":"assistant","parts":[{"type":"text","text":"Resumed answer"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"run-hitl-1","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let pendingReq = PendingRunRequest(
+            id: "req-1",
+            runId: "run-hitl-1",
+            kind: .permission,
+            status: .pending,
+            toolCallId: "tc-1",
+            toolName: "shell",
+            payload: ["toolName": .string("shell")],
+            createdAt: now
+        )
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-hitl",
+                title: "HITL Chat",
+                modelId: "qwen/qwen4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [
+                    ChatMessage(id: "run-hitl-1", role: .user, parts: [.text(.init(text: "Deploy?"))], runId: "run-hitl-1", createdAt: now),
+                ],
+                pendingRequests: [pendingReq]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        controller.updateLocalChatWaitingState(chatId: "chat-hitl", waitingRunId: "run-hitl-1")
+        await vm.submitPermissionDecision(.allow, for: pendingReq)
+
+        // Immediately after POST /answers succeeds, the same runId must be tracked as running
+        #expect(controller.isChatRunning("chat-hitl") == true)
+
+        await vm.waitForActiveStream()
+        #expect(controller.isChatRunning("chat-hitl") == false)
+        #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Deploy?", "Resumed answer"])
+    }
+
+    @Test("Previously unreachable active run is restored to running on reconnect reconciliation")
+    @MainActor
+    func unreachableStillActiveRunRestoredOnReconnect() async throws {
+        let serverReachable = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            if !serverReachable.withLock({ $0 }) {
+                throw URLError(.cannotConnectToHost)
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/runs/run-long-outage" {
+                let json = """
+                {
+                  "id":"run-long-outage","chatId":"chat-outage","status":"running","stopReason":null,
+                  "trigger":"user","error":null,"model":"qwen/qwen4",
+                  "inputTokens":10,"outputTokens":5,"cacheReadTokens":0,"cacheWriteTokens":0,"totalTokens":15,
+                  "requests":1,"toolCalls":0,"costUsd":0.0,
+                  "startedAt":"2026-12-09T08:00:00Z","completedAt":null,"active":true
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let baseDate = Date(timeIntervalSince1970: 1_796_372_000)
+        let currentNow = OSAllocatedUnfairLock<Date>(initialState: baseDate)
+        controller.nowProvider = { currentNow.withLock { $0 } }
+        controller.runWatchdogConfig = RunWatchdogConfig(
+            probeIntervalSeconds: 15,
+            staleThresholdSeconds: 12,
+            maxUnreachableSeconds: 45
+        )
+
+        controller.recordLocalRunStarted(chatId: "chat-outage", runId: "run-long-outage", source: .localSend)
+        currentNow.withLock { $0 = baseDate.addingTimeInterval(15) }
+        await controller.reconcileActiveRuns(onlyStale: true)
+        currentNow.withLock { $0 = baseDate.addingTimeInterval(65) }
+        await controller.reconcileActiveRuns(onlyStale: true)
+        #expect(controller.isChatRunning("chat-outage") == false)
+
+        // Server returns with the same run still active
+        serverReachable.withLock { $0 = true }
+        await controller.reconcileActiveRuns(onlyStale: false)
+        #expect(controller.isChatRunning("chat-outage") == true)
+    }
+
+    @Test("Failed stream attach leaves an active run eligible for reconciliation")
+    @MainActor
+    func failedAttachDoesNotMarkActiveRunCompleted() async throws {
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "GET", path == "/api/v1/chats/chat-attach-fail/stream" {
+                return Self.jsonResponse(
+                    url: request.url!,
+                    statusCode: 500,
+                    json: #"{"error":{"code":"internal_error","message":"Stream unavailable"}}"#
+                )
+            }
+            if method == "GET", path == "/api/v1/chats/chat-attach-fail" {
+                let json = """
+                {
+                  "id": "chat-attach-fail",
+                  "title": "Attach Fail",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"run-af-1","role":"user","parts":[{"type":"text","text":"Working"}],"runId":"run-af-1","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        controller.recordLocalRunStarted(chatId: "chat-attach-fail", runId: "run-af-1", source: .localSend)
+        let vm = ChatViewModel(controller: controller, chatId: "chat-attach-fail")
+        defer { vm.resetForNewChat() }
+
+        await vm.openChat()
+        #expect(controller.isChatRunning("chat-attach-fail") == true)
+        #expect(controller.chatTruthStore.terminalRunIdsByChatId["chat-attach-fail"] == nil)
     }
 }

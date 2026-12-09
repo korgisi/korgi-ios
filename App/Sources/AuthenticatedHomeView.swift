@@ -492,7 +492,7 @@ struct AuthenticatedHomeView: View {
         }
 
         activeChatViewModel.disconnectStream()
-        let seededDetail = controller.cachedChatDetail(for: botChatId)
+        let seededDetail = controller.seedableChatDetail(for: botChatId)
         activeChatViewModel = ChatViewModel(
             controller: controller,
             chatId: botChatId,
@@ -541,7 +541,7 @@ struct AuthenticatedHomeView: View {
         }
         bookmarksViewModel.cancelPendingNavigation()
         activeChatViewModel.disconnectStream()
-        let seededDetail = chat.isIncognito ? nil : controller.cachedChatDetail(for: chat.id)
+        let seededDetail = chat.isIncognito ? nil : controller.seedableChatDetail(for: chat.id)
         activeChatViewModel = ChatViewModel(
             controller: controller,
             chatId: chat.id,
@@ -600,7 +600,7 @@ struct AuthenticatedHomeView: View {
         activeChatViewModel.disconnectStream()
         let goalStatus: String? = if case .goalBanner(_, let status) = scrollTarget { status } else { nil }
         let goalId: String? = if case .goalBanner(let id, _) = scrollTarget { id } else { nil }
-        let seededDetail = controller.cachedChatDetail(for: chatId)
+        let seededDetail = controller.seedableChatDetail(for: chatId)
         activeChatViewModel = ChatViewModel(
             controller: controller,
             chatId: chatId,

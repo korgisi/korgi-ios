@@ -225,4 +225,61 @@ struct ChatTruthStoreTests {
         #expect(store.pendingUserMessages(for: "c-3").count == 1)
         #expect(store.isChatRunning("c-3") == true)
     }
+
+    @Test("Superseded older fetch does not overwrite a newer committed transcript or remove its pending messages")
+    func supersededFetchRejected() {
+        var store = ChatTruthStore()
+        let v0 = store.beginDetailFetch(chatId: "chat-1")
+        store.markDetailStale(chatId: "chat-1")
+        let v1 = store.beginDetailFetch(chatId: "chat-1")
+
+        let newerUser = makeUserMessage(id: "u-new", text: "Newest")
+        let acceptedNewer = store.commitConfirmedDetail(
+            makeDetail(id: "chat-1", messages: [newerUser]),
+            fetchedAtVersion: v1
+        )
+        #expect(acceptedNewer == true)
+        #expect(store.hasFreshDetail(for: "chat-1") == true)
+
+        // Add a pending message after v1 committed; stale v0 arrival must be rejected completely
+        let pendingAfterV1 = makeUserMessage(id: "u-older", text: "Pending")
+        store.recordPendingUserMessage(
+            chatId: "chat-1",
+            entry: PendingUserMessageEntry(message: pendingAfterV1, runId: "u-older")
+        )
+
+        let acceptedOlder = store.commitConfirmedDetail(
+            makeDetail(id: "chat-1", messages: [pendingAfterV1]),
+            fetchedAtVersion: v0
+        )
+        #expect(acceptedOlder == false)
+        #expect(store.confirmedDetail(for: "chat-1")?.messages.map(\.id) == ["u-new"])
+        #expect(store.pendingUserMessages(for: "chat-1").map(\.message.id) == ["u-older"])
+    }
+
+    @Test("clearWaitingInput and transport interruption allow the same runId to resume or reconcile")
+    func waitingClearAndTransportDropKeepRunResumable() {
+        var store = ChatTruthStore()
+        let t0 = Date(timeIntervalSince1970: 1_000)
+
+        store.recordRunWaitingInput(chatId: "chat-1", runId: "run-hitl", source: .localSend, now: t0)
+        let vAfterWaiting = store.runMutationVersion(for: "chat-1")
+        store.clearWaitingInput(chatId: "chat-1", runId: "run-hitl")
+        #expect(store.runStatesByChatId["chat-1"] == nil)
+        #expect(store.runMutationVersion(for: "chat-1") > vAfterWaiting)
+
+        // Same runId resumes cleanly after final HITL answer
+        #expect(store.recordRunStarted(chatId: "chat-1", runId: "run-hitl", source: .localSend, now: t0) == true)
+        #expect(store.isChatRunning("chat-1") == true)
+
+        // Heartbeat throttling respects minInterval
+        #expect(store.needsRunHeartbeat(chatId: "chat-1", runId: "run-hitl", now: t0.addingTimeInterval(0.5), minInterval: 2.0) == false)
+        #expect(store.needsRunHeartbeat(chatId: "chat-1", runId: "run-hitl", now: t0.addingTimeInterval(2.1), minInterval: 2.0) == true)
+
+        // Transport drop clears spinner without blacklisting runId and keeps it queued for reconcile
+        store.recordRunTransportInterrupted(chatId: "chat-1", runId: "run-hitl")
+        #expect(store.isChatRunning("chat-1") == false)
+        #expect(store.allRunsToReconcile().map(\.runId) == ["run-hitl"])
+        #expect(store.recordRunStarted(chatId: "chat-1", runId: "run-hitl", source: .serverReconcile, now: t0.addingTimeInterval(5)) == true)
+    }
 }

@@ -1037,15 +1037,7 @@ final class AppSessionController {
         for (chatId, runSignal) in liveRunStatusByChatId where runSignal.status == .waitingInput {
             if let bot = botsByChatId[chatId], bot.waitingRunId == nil {
                 liveRunStatusByChatId.removeValue(forKey: chatId)
-                if chatTruthStore.runStatesByChatId[chatId]?.status == .waitingInput {
-                    chatTruthStore.recordRunTerminal(
-                        chatId: chatId,
-                        runId: runSignal.runId,
-                        status: .completed,
-                        source: .serverReconcile,
-                        now: nowProvider()
-                    )
-                }
+                chatTruthStore.clearWaitingInput(chatId: chatId, runId: runSignal.runId)
             }
         }
         for bot in bots {
@@ -1821,15 +1813,7 @@ final class AppSessionController {
                 bot.updating(waitingRunId: .some(normalized))
             }
         } else {
-            if chatTruthStore.runStatesByChatId[chatId]?.status == .waitingInput {
-                chatTruthStore.recordRunTerminal(
-                    chatId: chatId,
-                    runId: chatTruthStore.runStatesByChatId[chatId]?.runId,
-                    status: .completed,
-                    source: .serverReconcile,
-                    now: nowProvider()
-                )
-            }
+            chatTruthStore.clearWaitingInput(chatId: chatId)
             if liveRunStatusByChatId[chatId]?.status == .waitingInput {
                 liveRunStatusByChatId.removeValue(forKey: chatId)
             }
@@ -1856,15 +1840,7 @@ final class AppSessionController {
         for (chatId, runSignal) in liveRunStatusByChatId where runSignal.status == .waitingInput {
             if let item = itemsById[chatId], item.waitingRunId == nil {
                 liveRunStatusByChatId.removeValue(forKey: chatId)
-                if chatTruthStore.runStatesByChatId[chatId]?.status == .waitingInput {
-                    chatTruthStore.recordRunTerminal(
-                        chatId: chatId,
-                        runId: runSignal.runId,
-                        status: .completed,
-                        source: .serverReconcile,
-                        now: nowProvider()
-                    )
-                }
+                chatTruthStore.clearWaitingInput(chatId: chatId, runId: runSignal.runId)
             }
         }
         for item in list.allItems {
@@ -1899,6 +1875,18 @@ final class AppSessionController {
 
     func cachedChatDetail(for chatId: String) -> ChatDetail? {
         chatTruthStore.confirmedDetail(for: chatId)
+    }
+
+    /// Returns a RAM-cached transcript only when it is fresh, offline fallback is needed, or a run
+    /// is actively in flight (so multi-turn chats keep prior turns visible alongside the pending prompt).
+    func seedableChatDetail(for chatId: String) -> ChatDetail? {
+        guard let detail = chatTruthStore.confirmedDetail(for: chatId) else {
+            return nil
+        }
+        if chatTruthStore.hasFreshDetail(for: chatId) || isOffline || chatTruthStore.isChatRunning(chatId) {
+            return detail
+        }
+        return nil
     }
 
     func hasFreshChatDetail(for chatId: String) -> Bool {
@@ -1937,7 +1925,8 @@ final class AppSessionController {
         {
             return
         }
-        chatTruthStore.commitConfirmedDetail(detail, fetchedAtVersion: fetchedAtVersion)
+        let accepted = chatTruthStore.commitConfirmedDetail(detail, fetchedAtVersion: fetchedAtVersion)
+        guard accepted else { return }
         if persistToOfflineCache, !detail.isIncognito, let serverURL = activeSession?.serverURL {
             _ = try? await offlineCache.saveChatDetail(detail, for: serverURL)
             guard authSessionGeneration == generation else { return }
@@ -1973,7 +1962,28 @@ final class AppSessionController {
     }
 
     func recordRunHeartbeat(chatId: String, runId: String?) {
-        chatTruthStore.recordRunHeartbeat(chatId: chatId, runId: runId, now: nowProvider())
+        let now = nowProvider()
+        guard chatTruthStore.needsRunHeartbeat(
+            chatId: chatId,
+            runId: runId,
+            now: now,
+            minInterval: 2.0
+        ) else {
+            return
+        }
+        chatTruthStore.recordRunHeartbeat(chatId: chatId, runId: runId, now: now)
+    }
+
+    func recordRunTransportDrop(chatId: String, runId: String?) {
+        chatTruthStore.recordRunTransportInterrupted(chatId: chatId, runId: runId)
+        if let runId, !runId.isEmpty {
+            if liveRunStatusByChatId[chatId]?.runId == runId || liveRunStatusByChatId[chatId]?.status == .running {
+                liveRunStatusByChatId.removeValue(forKey: chatId)
+            }
+        } else {
+            liveRunStatusByChatId.removeValue(forKey: chatId)
+        }
+        stopRunWatchdogIfIdle()
     }
 
     func recordRunTerminal(
@@ -2071,29 +2081,42 @@ final class AppSessionController {
             else {
                 return nil
             }
-            let fetchVersion = self.chatTruthStore.beginDetailFetch(chatId: chatId)
-            do {
-                let detail = try await self.apiClient.getChat(id: chatId)
+            var latestDetail: ChatDetail?
+            for _ in 0..<3 {
                 guard self.authSessionGeneration == generation,
                       !Task.isCancelled,
                       !self.pendingDeletedChatIds.contains(chatId)
                 else {
-                    return nil
+                    return latestDetail
                 }
-                await self.commitConfirmedChatDetail(
-                    detail,
-                    fetchedAtVersion: fetchVersion,
-                    persistToOfflineCache: !detail.isIncognito
-                )
-                return detail
-            } catch let error as KorgiAPIError {
-                if self.authSessionGeneration == generation, error.isOfflineError {
-                    self.isOffline = true
+                let fetchVersion = self.chatTruthStore.beginDetailFetch(chatId: chatId)
+                do {
+                    let detail = try await self.apiClient.getChat(id: chatId)
+                    guard self.authSessionGeneration == generation,
+                          !Task.isCancelled,
+                          !self.pendingDeletedChatIds.contains(chatId)
+                    else {
+                        return latestDetail
+                    }
+                    await self.commitConfirmedChatDetail(
+                        detail,
+                        fetchedAtVersion: fetchVersion,
+                        persistToOfflineCache: !detail.isIncognito
+                    )
+                    latestDetail = self.chatTruthStore.confirmedDetail(for: chatId) ?? detail
+                    if !self.chatTruthStore.isDetailStale(for: chatId) {
+                        return latestDetail
+                    }
+                } catch let error as KorgiAPIError {
+                    if self.authSessionGeneration == generation, error.isOfflineError {
+                        self.isOffline = true
+                    }
+                    return latestDetail
+                } catch {
+                    return latestDetail
                 }
-                return nil
-            } catch {
-                return nil
             }
+            return latestDetail
         }
         inFlightChatPrefetches[chatId] = task
         return task
@@ -2165,13 +2188,25 @@ final class AppSessionController {
 
         for (chatId, runId) in targets {
             guard authSessionGeneration == generation, !Task.isCancelled else { return }
+            let startRunVersion = chatTruthStore.runMutationVersion(for: chatId)
             do {
                 let run = try await apiClient.getRun(id: runId)
                 guard authSessionGeneration == generation, !Task.isCancelled else { return }
+                guard chatTruthStore.runMutationVersion(for: chatId) == startRunVersion else { continue }
                 isOffline = false
 
                 if run.status == .running && run.active {
-                    chatTruthStore.recordRunHeartbeat(chatId: chatId, runId: runId, now: nowProvider())
+                    if chatTruthStore.isChatRunning(chatId) {
+                        chatTruthStore.recordRunHeartbeat(chatId: chatId, runId: runId, now: nowProvider())
+                    } else if chatTruthStore.unreachableRunIdsByChatId[chatId] == runId {
+                        recordLocalRunStarted(chatId: chatId, runId: runId, source: .serverReconcile)
+                        lastRunStatusSignal = RealtimeRunStatusSignal(
+                            runId: runId,
+                            chatId: chatId,
+                            status: .running,
+                            source: .serverReconcile
+                        )
+                    }
                 } else if run.status == .waitingInput {
                     chatTruthStore.recordRunWaitingInput(
                         chatId: chatId,
@@ -2238,7 +2273,8 @@ final class AppSessionController {
                 }
             } catch let error {
                 guard authSessionGeneration == generation, !Task.isCancelled else { return }
-                if error.errorCode == .notFound {
+                guard chatTruthStore.runMutationVersion(for: chatId) == startRunVersion else { continue }
+                if error.errorCode == .notFound || isBareNotFoundError(error) {
                     recordRunTerminal(
                         chatId: chatId,
                         runId: runId,
@@ -2289,6 +2325,13 @@ final class AppSessionController {
                 }
             }
         }
+    }
+
+    private func isBareNotFoundError(_ error: KorgiAPIError) -> Bool {
+        if case .unexpectedStatusCode(404, _) = error {
+            return true
+        }
+        return false
     }
 
     private func isTransientRunProbeError(_ error: KorgiAPIError) -> Bool {

@@ -451,7 +451,7 @@ final class ChatViewModel {
     ) {
         self.controller = controller
         let resolvedInitialDetail: ChatDetail? = initialDetail ?? (
-            (!isIncognito ? chatId.flatMap { controller.cachedChatDetail(for: $0) } : nil)
+            (!isIncognito ? chatId.flatMap { controller.seedableChatDetail(for: $0) } : nil)
         )
         if let resolvedInitialDetail {
             self.chatId = resolvedInitialDetail.id
@@ -517,14 +517,28 @@ final class ChatViewModel {
             hasResolvedInitialMessages = true
             return
         }
+        let openingChatId = chatId
+        let startGeneration = chatGeneration
         syncGoalStatusFromController()
         if storedMessages.isEmpty {
-            if controller.isChatDetailStale(for: chatId) && !controller.isOffline {
-                if let prefetched = await controller.awaitInFlightPrefetchIfAny(for: chatId) {
+            if controller.isChatDetailStale(for: openingChatId) && !controller.isOffline {
+                if let prefetched = await controller.awaitInFlightPrefetchIfAny(for: openingChatId) {
+                    guard !Task.isCancelled,
+                          chatId == openingChatId,
+                          chatGeneration == startGeneration
+                    else {
+                        return
+                    }
                     applyConfirmedDetailSnapshot(prefetched)
                 }
             } else {
                 await loadFromCacheIfAllowed()
+                guard !Task.isCancelled,
+                      chatId == openingChatId,
+                      chatGeneration == startGeneration
+                else {
+                    return
+                }
             }
         }
         if !storedMessages.isEmpty || !pendingUserMessageEntries.isEmpty {
@@ -1694,11 +1708,13 @@ final class ChatViewModel {
                     )
                 }
                 let effectiveRunId = connection.metadata.effectiveRunId ?? previousWaitingRunId ?? freshMessageId
-                self.controller.recordLocalRunStarted(
-                    chatId: initiatingChatId,
-                    runId: effectiveRunId,
-                    source: .localSend
-                )
+                if self.controller.currentAuthSessionGeneration == startSessionGeneration {
+                    self.controller.recordLocalRunStarted(
+                        chatId: initiatingChatId,
+                        runId: effectiveRunId,
+                        source: .localSend
+                    )
+                }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
                 }
@@ -1737,22 +1753,33 @@ final class ChatViewModel {
                     sentUserMessageId: freshMessageId
                 )
             } catch let error as KorgiAPIError {
-                self.controller.recordRunTerminal(
-                    chatId: initiatingChatId,
-                    runId: previousWaitingRunId ?? freshMessageId,
-                    status: .failed,
-                    errorMessage: self.localizedError(for: error),
-                    source: .streamError
-                )
+                if self.controller.currentAuthSessionGeneration == startSessionGeneration {
+                    if error.isOfflineError && (!insertedOptimisticChat || serverAcceptedNewChat) {
+                        self.controller.recordRunTransportDrop(
+                            chatId: initiatingChatId,
+                            runId: previousWaitingRunId ?? freshMessageId
+                        )
+                    } else {
+                        self.controller.recordRunTerminal(
+                            chatId: initiatingChatId,
+                            runId: previousWaitingRunId ?? freshMessageId,
+                            status: .failed,
+                            errorMessage: self.localizedError(for: error),
+                            source: .streamError
+                        )
+                    }
+                }
                 if insertedOptimisticChat && !serverAcceptedNewChat {
                     self.controller.removePendingChat(
                         id: initiatingChatId,
                         expectedSessionGeneration: startSessionGeneration
                     )
-                    self.controller.removePendingUserMessage(
-                        chatId: initiatingChatId,
-                        messageId: freshMessageId
-                    )
+                    if self.controller.currentAuthSessionGeneration == startSessionGeneration {
+                        self.controller.removePendingUserMessage(
+                            chatId: initiatingChatId,
+                            messageId: freshMessageId
+                        )
+                    }
                 }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
@@ -1776,22 +1803,23 @@ final class ChatViewModel {
                     failedUserMessageId: freshMessageId
                 )
             } catch {
-                self.controller.recordRunTerminal(
-                    chatId: initiatingChatId,
-                    runId: previousWaitingRunId ?? freshMessageId,
-                    status: .failed,
-                    errorMessage: error.localizedDescription,
-                    source: .streamError
-                )
+                if self.controller.currentAuthSessionGeneration == startSessionGeneration {
+                    self.controller.recordRunTransportDrop(
+                        chatId: initiatingChatId,
+                        runId: previousWaitingRunId ?? freshMessageId
+                    )
+                }
                 if insertedOptimisticChat && !serverAcceptedNewChat {
                     self.controller.removePendingChat(
                         id: initiatingChatId,
                         expectedSessionGeneration: startSessionGeneration
                     )
-                    self.controller.removePendingUserMessage(
-                        chatId: initiatingChatId,
-                        messageId: freshMessageId
-                    )
+                    if self.controller.currentAuthSessionGeneration == startSessionGeneration {
+                        self.controller.removePendingUserMessage(
+                            chatId: initiatingChatId,
+                            messageId: freshMessageId
+                        )
+                    }
                 }
                 guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
                     return
@@ -1822,12 +1850,22 @@ final class ChatViewModel {
     }
 
     private func enqueueOntoActiveRun(request: SendMessageRequest, text: String) async {
+        let initiatingChatId = chatId
+        let startChatGeneration = chatGeneration
+        let startSessionGeneration = controller.currentAuthSessionGeneration
         let parts = request.message.parts
         do {
             let connection = try await controller.streamClient.sendMessage(
-                chatId: chatId,
+                chatId: initiatingChatId,
                 request: request
             )
+            guard !Task.isCancelled,
+                  chatId == initiatingChatId,
+                  chatGeneration == startChatGeneration,
+                  controller.currentAuthSessionGeneration == startSessionGeneration
+            else {
+                return
+            }
             isOffline = false
             let queuedId = connection.metadata.queuedMessageId ?? request.message.id
             let mode = connection.metadata.queueMode ?? request.mode
@@ -1838,7 +1876,7 @@ final class ChatViewModel {
                 activeRunId = connection.metadata.effectiveRunId
                 if let effectiveRunId = connection.metadata.effectiveRunId {
                     controller.recordLocalRunStarted(
-                        chatId: chatId,
+                        chatId: initiatingChatId,
                         runId: effectiveRunId,
                         source: .streamAttach
                     )
@@ -1849,6 +1887,13 @@ final class ChatViewModel {
                 }
             }
         } catch let error {
+            guard !Task.isCancelled,
+                  chatId == initiatingChatId,
+                  chatGeneration == startChatGeneration,
+                  controller.currentAuthSessionGeneration == startSessionGeneration
+            else {
+                return
+            }
             if error.isOfflineError {
                 isOffline = true
             }
@@ -2041,14 +2086,24 @@ final class ChatViewModel {
                 }
                 if let errorText = self.streamingTurn?.errorMessage ?? transportError {
                     self.inlineError = errorText
-                    self.controller.recordRunTerminal(
-                        chatId: targetChatId,
-                        runId: effectiveRunId,
-                        status: .failed,
-                        stopReason: self.streamingTurn?.stopReason,
-                        errorMessage: errorText,
-                        source: .streamError
-                    )
+                    let isConfirmedServerFailure = self.streamingTurn?.errorMessage != nil
+                        || self.streamingTurn?.runStatus == .failed
+                        || self.streamingTurn?.finishReason == "error"
+                    if isConfirmedServerFailure {
+                        self.controller.recordRunTerminal(
+                            chatId: targetChatId,
+                            runId: effectiveRunId,
+                            status: .failed,
+                            stopReason: self.streamingTurn?.stopReason,
+                            errorMessage: errorText,
+                            source: .streamError
+                        )
+                    } else {
+                        self.controller.recordRunTransportDrop(
+                            chatId: targetChatId,
+                            runId: effectiveRunId
+                        )
+                    }
                 } else if self.streamingTurn?.runStatus == .waitingInput || hasPendingForRun {
                     self.controller.updateLocalChatWaitingState(chatId: targetChatId, waitingRunId: effectiveRunId)
                 } else {
@@ -2369,19 +2424,27 @@ final class ChatViewModel {
                 lastFailedGoalMode = sentAsGoal
                 lastFailedUserMessageId = sentUserMessageId
             }
-            let terminalFailureStatus: RunStatus = switch streamingTurn?.runStatus {
-            case .aborted: .aborted
-            case .interrupted: .interrupted
-            default: .failed
+            let isConfirmedServerFailure = streamErrorMessage != nil || isServerFailedRun
+            if isConfirmedServerFailure {
+                let terminalFailureStatus: RunStatus = switch streamingTurn?.runStatus {
+                case .aborted: .aborted
+                case .interrupted: .interrupted
+                default: .failed
+                }
+                controller.recordRunTerminal(
+                    chatId: chatId,
+                    runId: finishedRunId,
+                    status: terminalFailureStatus,
+                    stopReason: streamingTurn?.stopReason,
+                    errorMessage: resolvedErrorText,
+                    source: .streamError
+                )
+            } else {
+                controller.recordRunTransportDrop(
+                    chatId: chatId,
+                    runId: finishedRunId
+                )
             }
-            controller.recordRunTerminal(
-                chatId: chatId,
-                runId: finishedRunId,
-                status: terminalFailureStatus,
-                stopReason: streamingTurn?.stopReason,
-                errorMessage: resolvedErrorText,
-                source: .streamError
-            )
         } else if streamingTurn?.runStatus == .waitingInput
                     || (finishedRunId != nil && pendingRequests.contains(where: { $0.runId == finishedRunId && $0.status == .pending }))
         {
@@ -2499,19 +2562,51 @@ final class ChatViewModel {
 
     // MARK: - Reload & Attach
 
+    private enum StreamAttachProbeResult {
+        case active(RunStreamConnection, runId: String)
+        case noActiveRun
+        case failed
+        case cancelled
+    }
+
     private func probeAttachStream(
         chatId requestedChatId: String,
         startChatGeneration: Int,
         expectedStreamGeneration: Int,
         retryTransientOfflineOnce: Bool
-    ) async -> RunStreamConnection? {
+    ) async -> StreamAttachProbeResult {
         for attempt in 0..<2 {
+            if Task.isCancelled
+                || chatId != requestedChatId
+                || chatGeneration != startChatGeneration
+                || streamAttachGeneration != expectedStreamGeneration
+            {
+                return .cancelled
+            }
             do {
-                return try await controller.streamClient.attachStream(
+                let connection = try await controller.streamClient.attachStream(
                     chatId: requestedChatId,
                     runId: nil
                 )
+                if Task.isCancelled
+                    || chatId != requestedChatId
+                    || chatGeneration != startChatGeneration
+                    || streamAttachGeneration != expectedStreamGeneration
+                {
+                    return .cancelled
+                }
+                if let attachedRunId = connection.metadata.effectiveRunId {
+                    return .active(connection, runId: attachedRunId)
+                }
+                return .noActiveRun
             } catch let error {
+                if Task.isCancelled
+                    || chatId != requestedChatId
+                    || chatGeneration != startChatGeneration
+                    || streamAttachGeneration != expectedStreamGeneration
+                {
+                    return .cancelled
+                }
                 if attempt == 0, retryTransientOfflineOnce, error.isOfflineError {
                     try? await Task.sleep(for: .milliseconds(350))
                     guard !Task.isCancelled,
@@ -2519,14 +2614,14 @@ final class ChatViewModel {
                           chatGeneration == startChatGeneration,
                           streamAttachGeneration == expectedStreamGeneration
                     else {
-                        return nil
+                        return .cancelled
                     }
                     continue
                 }
-                return nil
+                return .failed
             }
         }
-        return nil
+        return .failed
     }
 
     private func reloadChatAndAttachIfActive(retryTransientOfflineOnce: Bool = false) async {
@@ -2545,14 +2640,14 @@ final class ChatViewModel {
             expectedStreamGeneration: expectedStreamGeneration,
             retryTransientOfflineOnce: retryTransientOfflineOnce
         )
-        async let fetchTask: Void = fetchStoredChat(
+        async let fetchTask = fetchStoredChat(
             keepStreamingErrorOnFailure: false,
             retryTransientOfflineOnce: retryTransientOfflineOnce,
             allowClearingStreamingTurn: false
         )
 
-        let attachedConnection = await attachTask
-        await fetchTask
+        let probeResult = await attachTask
+        let fetchedOK = await fetchTask
 
         guard !Task.isCancelled,
               chatId == requestedChatId,
@@ -2562,9 +2657,27 @@ final class ChatViewModel {
             return
         }
 
-        if let connection = attachedConnection,
-           let attachedRunId = connection.metadata.effectiveRunId
-        {
+        switch probeResult {
+        case .active(let connection, let attachedRunId):
+            let hasPromptForRun = storedMessages.contains(where: {
+                $0.runId == attachedRunId || $0.id == attachedRunId
+            }) || pendingUserMessageEntries.contains(where: {
+                $0.message.id == attachedRunId || $0.runId == attachedRunId
+            })
+            if !fetchedOK && !hasPromptForRun {
+                _ = await fetchStoredChat(
+                    keepStreamingErrorOnFailure: false,
+                    retryTransientOfflineOnce: false,
+                    allowClearingStreamingTurn: false
+                )
+                guard !Task.isCancelled,
+                      chatId == requestedChatId,
+                      chatGeneration == startChatGeneration,
+                      streamAttachGeneration == expectedStreamGeneration
+                else {
+                    return
+                }
+            }
             isOffline = false
             activeRunId = attachedRunId
             suppressedStoredRunId = attachedRunId
@@ -2583,28 +2696,46 @@ final class ChatViewModel {
                 guard let self else { return }
                 await self.consumeStream(connection, wasNewChat: false)
             }
+
+        case .noActiveRun:
+            controller.recordNoActiveRunOnAttach(chatId: requestedChatId)
+            isStreaming = false
+            streamingTurn = nil
+
+        case .failed:
+            // Attach failed transiently; leave run state eligible for watchdog/reconnect reconciliation.
+            isStreaming = false
+            streamingTurn = nil
+
+        case .cancelled:
             return
         }
-
-        controller.recordNoActiveRunOnAttach(chatId: requestedChatId)
-        isStreaming = false
-        streamingTurn = nil
     }
 
     private func attachIfActiveRun(preferredRunId: String? = nil) async {
         // Probe GET /api/v1/chats/{id}/stream to attach if a run is active on the server
+        let initiatingChatId = chatId
+        let startChatGeneration = chatGeneration
         streamTask?.cancel()
         streamAttachGeneration += 1
+        let expectedStreamGeneration = streamAttachGeneration
         streamTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let connection = try await self.controller.streamClient.attachStream(
-                    chatId: self.chatId,
+                    chatId: initiatingChatId,
                     runId: preferredRunId
                 )
-                guard !Task.isCancelled, let attachedRunId = connection.metadata.effectiveRunId else {
-                    // Empty [DONE] stream: no active run
-                    self.controller.recordNoActiveRunOnAttach(chatId: self.chatId)
+                guard !Task.isCancelled,
+                      self.chatId == initiatingChatId,
+                      self.chatGeneration == startChatGeneration,
+                      self.streamAttachGeneration == expectedStreamGeneration
+                else {
+                    return
+                }
+                guard let attachedRunId = connection.metadata.effectiveRunId else {
+                    // Empty [DONE] stream: confirmed no active run
+                    self.controller.recordNoActiveRunOnAttach(chatId: initiatingChatId)
                     return
                 }
                 self.activeRunId = attachedRunId
@@ -2616,13 +2747,13 @@ final class ChatViewModel {
                     runStatus: .running
                 )
                 self.controller.recordLocalRunStarted(
-                    chatId: self.chatId,
+                    chatId: initiatingChatId,
                     runId: attachedRunId,
                     source: .streamAttach
                 )
                 await self.consumeStream(connection, wasNewChat: false)
             } catch {
-                // Attach failure does not wipe stored messages
+                // Attach failure does not wipe stored messages or mark server run ended
                 self.isStreaming = false
             }
         }
@@ -2665,12 +2796,13 @@ final class ChatViewModel {
         }
     }
 
+    @discardableResult
     private func fetchStoredChat(
         keepStreamingErrorOnFailure: Bool,
         expectedFailedRunId: String? = nil,
         retryTransientOfflineOnce: Bool = false,
         allowClearingStreamingTurn: Bool = true
-    ) async {
+    ) async -> Bool {
         var hasRetriedOffline = false
         for attempt in 0..<2 {
             let requestedChatId = chatId
@@ -2682,14 +2814,14 @@ final class ChatViewModel {
             let fetchVersion = controller.beginChatDetailFetch(for: requestedChatId)
             do {
                 let detail = try await controller.apiClient.getChat(id: requestedChatId)
-                guard chatId == requestedChatId, chatGeneration == startChatGeneration else { return }
+                guard chatId == requestedChatId, chatGeneration == startChatGeneration else { return false }
                 if bookmarkMutationVersion != startBookmarkVersion || !pendingBookmarkMessageIds.isEmpty {
                     // Discard stale fetch so an older snapshot cannot restore removed bookmarks
                     // or write stale bookmark state into offline cache.
                     if streamingTurn != nil && attempt == 0 && pendingBookmarkMessageIds.isEmpty {
                         continue
                     }
-                    return
+                    return false
                 }
 
                 let hasInFlightRequestSubmission = requestSubmissionStates.values.contains { $0.isSubmitting }
@@ -2757,7 +2889,7 @@ final class ChatViewModel {
                     }
                     controller.clearChatTruth(chatId: detail.id)
                     resetForNewChat()
-                    return
+                    return false
                 }
                 let detailToCache: ChatDetail
                 if goalSnapshotStale {
@@ -2785,8 +2917,8 @@ final class ChatViewModel {
                     fetchedAtVersion: fetchVersion,
                     persistToOfflineCache: !detail.isIncognito
                 )
-                guard chatId == requestedChatId, chatGeneration == startChatGeneration else { return }
-                return
+                guard chatId == requestedChatId, chatGeneration == startChatGeneration else { return false }
+                return true
             } catch let error {
                 if error.isOfflineError {
                     if retryTransientOfflineOnce && !hasRetriedOffline {
@@ -2796,7 +2928,7 @@ final class ChatViewModel {
                               chatId == requestedChatId,
                               chatGeneration == startChatGeneration
                         else {
-                            return
+                            return false
                         }
                         continue
                     }
@@ -2805,9 +2937,10 @@ final class ChatViewModel {
                         await loadFromCacheIfAllowed()
                     }
                 }
-                return
+                return false
             }
         }
+        return false
     }
 
     private func reconcileGoal(with serverGoal: GoalDetail?) {
