@@ -2,9 +2,14 @@ import KorgiCore
 import SwiftUI
 
 /// Marketplace screen for discovering remote `streamable_http` MCP servers backed by
-/// `GET /api/v1/mcp-catalog`, with Featured, Categories, Search, brand icons,
-/// one-tap pre-filled setup, and an always-accessible Custom Server entry point.
+/// `GET /api/v1/mcp-catalog`, with Featured + per-category preview sections ("View More"
+/// into a paginated category screen), instant paginated Search, brand icons, and
+/// one-tap pre-filled setup.
 struct McpDiscoverView: View {
+    private static let featuredPreviewLimit = 6
+    private static let categoryPreviewLimit = 5
+    private static let pageSize = 30
+
     @Bindable var viewModel: McpServersViewModel
     let onServerCreated: (String) -> Void
 
@@ -12,6 +17,7 @@ struct McpDiscoverView: View {
 
     @State private var searchText: String = ""
     @State private var selectedCategoryId: String?
+    @State private var visibleFilteredCount: Int = McpDiscoverView.pageSize
     @State private var selectedCatalogServer: McpCatalogServer?
     @State private var isShowingCustomSheet: Bool = false
 
@@ -42,13 +48,13 @@ struct McpDiscoverView: View {
         viewModel.catalogServers.filter(\.featured)
     }
 
-    private var nonFeaturedServers: [McpCatalogServer] {
-        viewModel.catalogServers.filter { !$0.featured }
+    private var serversByCategoryId: [String: [McpCatalogServer]] {
+        Dictionary(grouping: viewModel.catalogServers, by: \.category)
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 if viewModel.isCatalogDisabled {
                     SettingsStatusBanner(
                         message: NSLocalizedString("settings.mcp.discover.catalog_disabled", comment: ""),
@@ -71,27 +77,9 @@ struct McpDiscoverView: View {
                     }
 
                     if isFiltering {
-                        if filteredServers.isEmpty {
-                            emptySearchCard
-                        } else {
-                            catalogSection(
-                                title: selectedCategoryLabel ?? NSLocalizedString("settings.mcp.discover.results", comment: ""),
-                                servers: filteredServers
-                            )
-                        }
+                        paginatedFilteredContent
                     } else {
-                        if !featuredServers.isEmpty {
-                            catalogSection(
-                                title: NSLocalizedString("settings.mcp.discover.featured", comment: ""),
-                                servers: featuredServers
-                            )
-                        }
-                        if !nonFeaturedServers.isEmpty {
-                            catalogSection(
-                                title: NSLocalizedString("settings.mcp.discover.all_servers", comment: ""),
-                                servers: nonFeaturedServers
-                            )
-                        }
+                        overviewSectionsContent
                     }
                 }
             }
@@ -131,6 +119,12 @@ struct McpDiscoverView: View {
                 self.selectedCategoryId = nil
             }
         }
+        .onChange(of: searchText) { _, _ in
+            visibleFilteredCount = Self.pageSize
+        }
+        .onChange(of: selectedCategoryId) { _, _ in
+            visibleFilteredCount = Self.pageSize
+        }
         .sheet(item: $selectedCatalogServer) { server in
             McpServerEditorSheet(
                 mode: .createFromCatalog(server),
@@ -164,6 +158,164 @@ struct McpDiscoverView: View {
     private var selectedCategoryLabel: String? {
         guard let selectedCategoryId else { return nil }
         return viewModel.catalogCategories.first { $0.id == selectedCategoryId }?.label
+    }
+
+    // MARK: - Overview Sections (Featured + Per-Category Previews)
+
+    @ViewBuilder
+    private var overviewSectionsContent: some View {
+        let featured = featuredServers
+        if !featured.isEmpty {
+            previewSection(
+                title: NSLocalizedString("settings.mcp.discover.featured", comment: ""),
+                allServers: featured,
+                previewLimit: Self.featuredPreviewLimit,
+                destinationScope: .featured
+            )
+        }
+
+        let grouped = serversByCategoryId
+        ForEach(viewModel.catalogCategories) { category in
+            if let categoryServers = grouped[category.id], !categoryServers.isEmpty {
+                previewSection(
+                    title: category.label,
+                    allServers: categoryServers,
+                    previewLimit: Self.categoryPreviewLimit,
+                    destinationScope: .category(id: category.id, label: category.label)
+                )
+            }
+        }
+    }
+
+    private func previewSection(
+        title: String,
+        allServers: [McpCatalogServer],
+        previewLimit: Int,
+        destinationScope: McpCatalogCategoryScope
+    ) -> some View {
+        let preview = Array(allServers.prefix(previewLimit))
+        let hasMore = allServers.count > previewLimit
+
+        return SettingsSectionCard(title: title) {
+            ForEach(Array(preview.enumerated()), id: \.element.id) { index, server in
+                Button {
+                    selectedCatalogServer = server
+                } label: {
+                    McpCatalogServerRow(
+                        server: server,
+                        isConfigured: viewModel.isCatalogServerConfigured(server)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                if index < preview.count - 1 || hasMore {
+                    Divider().padding(.leading, 64)
+                }
+            }
+
+            if hasMore {
+                NavigationLink {
+                    McpCategoryCatalogView(
+                        viewModel: viewModel,
+                        scope: destinationScope,
+                        onServerCreated: { createdId in
+                            dismiss()
+                            onServerCreated(createdId)
+                        }
+                    )
+                } label: {
+                    HStack {
+                        Text(
+                            String(
+                                format: NSLocalizedString("settings.mcp.discover.view_more", comment: ""),
+                                allServers.count
+                            )
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.primary)
+
+                        Spacer()
+
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.primary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Paginated Filtered / Search Content
+
+    @ViewBuilder
+    private var paginatedFilteredContent: some View {
+        let matches = filteredServers
+        if matches.isEmpty {
+            emptySearchCard
+        } else {
+            let visible = Array(matches.prefix(visibleFilteredCount))
+            let hasMore = visible.count < matches.count
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(selectedCategoryLabel ?? NSLocalizedString("settings.mcp.discover.results", comment: ""))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.textMuted)
+                        .textCase(.uppercase)
+
+                    Spacer()
+
+                    Text(
+                        String(
+                            format: NSLocalizedString("settings.mcp.discover.showing_count", comment: ""),
+                            visible.count,
+                            matches.count
+                        )
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(KorgiTheme.textMuted)
+                }
+                .padding(.horizontal, 4)
+
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(visible.enumerated()), id: \.element.id) { index, server in
+                        Button {
+                            selectedCatalogServer = server
+                        } label: {
+                            McpCatalogServerRow(
+                                server: server,
+                                isConfigured: viewModel.isCatalogServerConfigured(server)
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        if index < visible.count - 1 {
+                            Divider().padding(.leading, 64)
+                        }
+                    }
+
+                    if hasMore {
+                        Divider().padding(.leading, 16)
+                        loadMoreFooterButton {
+                            visibleFilteredCount = min(matches.count, visibleFilteredCount + Self.pageSize)
+                        }
+                        .onAppear {
+                            visibleFilteredCount = min(matches.count, visibleFilteredCount + Self.pageSize)
+                        }
+                    }
+                }
+                .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(KorgiTheme.border.opacity(0.6), lineWidth: 0.6)
+                )
+            }
+        }
     }
 
     // MARK: - Category Chips
@@ -210,28 +362,198 @@ struct McpDiscoverView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - Server Sections
+    // MARK: - Empty Search
 
-    private func catalogSection(title: String, servers: [McpCatalogServer]) -> some View {
-        SettingsSectionCard(title: title) {
-            ForEach(Array(servers.enumerated()), id: \.element.id) { index, server in
-                Button {
-                    selectedCatalogServer = server
-                } label: {
-                    catalogServerRow(server)
-                }
-                .buttonStyle(.plain)
-
-                if index < servers.count - 1 {
-                    Divider().padding(.leading, 64)
-                }
+    private var emptySearchCard: some View {
+        SettingsSectionCard {
+            VStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.title3)
+                    .foregroundStyle(KorgiTheme.textMuted)
+                Text(NSLocalizedString("settings.mcp.discover.no_results", comment: ""))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(KorgiTheme.textPrimary)
+                Text(NSLocalizedString("settings.mcp.discover.no_results_hint", comment: ""))
+                    .font(.caption)
+                    .foregroundStyle(KorgiTheme.textMuted)
+                    .multilineTextAlignment(.center)
             }
+            .frame(maxWidth: .infinity)
+            .padding(20)
+        }
+    }
+}
+
+// MARK: - Paginated Category Drill-Down View
+
+enum McpCatalogCategoryScope: Hashable {
+    case featured
+    case category(id: String, label: String)
+
+    var title: String {
+        switch self {
+        case .featured:
+            NSLocalizedString("settings.mcp.discover.featured", comment: "")
+        case .category(_, let label):
+            label
+        }
+    }
+}
+
+struct McpCategoryCatalogView: View {
+    private static let pageSize = 30
+
+    @Bindable var viewModel: McpServersViewModel
+    let scope: McpCatalogCategoryScope
+    let onServerCreated: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var searchText: String = ""
+    @State private var visibleCount: Int = McpCategoryCatalogView.pageSize
+    @State private var selectedCatalogServer: McpCatalogServer?
+
+    private var scopedServers: [McpCatalogServer] {
+        let base: [McpCatalogServer]
+        switch scope {
+        case .featured:
+            base = viewModel.catalogServers.filter(\.featured)
+        case .category(let id, _):
+            base = viewModel.catalogServers.filter { $0.category == id }
+        }
+
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return base }
+        return base.filter { server in
+            server.name.lowercased().contains(query)
+                || server.description.lowercased().contains(query)
+                || server.publisher.lowercased().contains(query)
+                || server.url.lowercased().contains(query)
         }
     }
 
-    private func catalogServerRow(_ server: McpCatalogServer) -> some View {
-        let isConfigured = viewModel.isCatalogServerConfigured(server)
-        return HStack(alignment: .top, spacing: 12) {
+    var body: some View {
+        let matches = scopedServers
+        let visible = Array(matches.prefix(visibleCount))
+        let hasMore = visible.count < matches.count
+
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if matches.isEmpty {
+                    SettingsSectionCard {
+                        VStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.title3)
+                                .foregroundStyle(KorgiTheme.textMuted)
+                            Text(NSLocalizedString("settings.mcp.discover.no_results", comment: ""))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(KorgiTheme.textPrimary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(20)
+                    }
+                } else {
+                    Text(
+                        String(
+                            format: NSLocalizedString("settings.mcp.discover.showing_count", comment: ""),
+                            visible.count,
+                            matches.count
+                        )
+                    )
+                    .font(.caption2)
+                    .foregroundStyle(KorgiTheme.textMuted)
+                    .padding(.horizontal, 4)
+
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, server in
+                            Button {
+                                selectedCatalogServer = server
+                            } label: {
+                                McpCatalogServerRow(
+                                    server: server,
+                                    isConfigured: viewModel.isCatalogServerConfigured(server)
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            if index < visible.count - 1 {
+                                Divider().padding(.leading, 64)
+                            }
+                        }
+
+                        if hasMore {
+                            Divider().padding(.leading, 16)
+                            loadMoreFooterButton {
+                                visibleCount = min(matches.count, visibleCount + Self.pageSize)
+                            }
+                            .onAppear {
+                                visibleCount = min(matches.count, visibleCount + Self.pageSize)
+                            }
+                        }
+                    }
+                    .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .stroke(KorgiTheme.border.opacity(0.6), lineWidth: 0.6)
+                    )
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .padding(.bottom, 28)
+        }
+        .background(KorgiSunbeamBackground())
+        .navigationTitle(scope.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(
+            text: $searchText,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: Text(NSLocalizedString("settings.mcp.discover.search_placeholder", comment: ""))
+        )
+        .onChange(of: searchText) { _, _ in
+            visibleCount = Self.pageSize
+        }
+        .sheet(item: $selectedCatalogServer) { server in
+            McpServerEditorSheet(
+                mode: .createFromCatalog(server),
+                onCreate: { request in
+                    let created = try await viewModel.createServer(request)
+                    dismiss()
+                    onServerCreated(created.id)
+                },
+                onUpdate: { _, _ in },
+                onProbe: { url in
+                    try await viewModel.probeServer(url: url)
+                }
+            )
+        }
+    }
+}
+
+// MARK: - Shared Catalog Row, Load More, Icon & Auth Badge
+
+@MainActor
+private func loadMoreFooterButton(action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+        HStack(spacing: 6) {
+            Spacer()
+            Text(NSLocalizedString("settings.mcp.discover.load_more", comment: ""))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(KorgiTheme.primary)
+            Spacer()
+        }
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+}
+
+private struct McpCatalogServerRow: View {
+    let server: McpCatalogServer
+    let isConfigured: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
             McpCatalogIconView(
                 name: server.name,
                 category: server.category,
@@ -303,27 +625,6 @@ struct McpDiscoverView: View {
         .contentShape(Rectangle())
     }
 
-    // MARK: - Empty Search
-
-    private var emptySearchCard: some View {
-        SettingsSectionCard {
-            VStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .font(.title3)
-                    .foregroundStyle(KorgiTheme.textMuted)
-                Text(NSLocalizedString("settings.mcp.discover.no_results", comment: ""))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(KorgiTheme.textPrimary)
-                Text(NSLocalizedString("settings.mcp.discover.no_results_hint", comment: ""))
-                    .font(.caption)
-                    .foregroundStyle(KorgiTheme.textMuted)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(20)
-        }
-    }
-
     private static func formattedStarCount(_ stars: Int) -> String {
         if stars >= 1000 {
             let value = Double(stars) / 1000.0
@@ -332,8 +633,6 @@ struct McpDiscoverView: View {
         return "\(stars)"
     }
 }
-
-// MARK: - Catalog Icon & Auth Badge
 
 private struct McpCatalogIconView: View {
     let name: String

@@ -9783,6 +9783,23 @@
         }
       }
     },
+    "settings.mcp.discover.load_more": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load More"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузить ещё"
+          }
+        }
+      }
+    },
     "settings.mcp.discover.no_results": {
       "extractionState": "manual",
       "localizations": {
@@ -9868,6 +9885,23 @@
         }
       }
     },
+    "settings.mcp.discover.showing_count": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Showing %d of %d"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показано %d из %d"
+          }
+        }
+      }
+    },
     "settings.mcp.discover.title": {
       "extractionState": "manual",
       "localizations": {
@@ -9898,6 +9932,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Проверенный издатель"
+          }
+        }
+      }
+    },
+    "settings.mcp.discover.view_more": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View More (%d)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать ещё (%d)"
           }
         }
       }
