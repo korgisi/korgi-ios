@@ -93,8 +93,6 @@ struct McpDiscoverView: View {
                             )
                         }
                     }
-
-                    customServerCard
                 }
             }
             .padding(.horizontal, 16)
@@ -305,7 +303,7 @@ struct McpDiscoverView: View {
         .contentShape(Rectangle())
     }
 
-    // MARK: - Empty Search & Custom Server Card
+    // MARK: - Empty Search
 
     private var emptySearchCard: some View {
         SettingsSectionCard {
@@ -323,42 +321,6 @@ struct McpDiscoverView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(20)
-        }
-    }
-
-    private var customServerCard: some View {
-        SettingsSectionCard {
-            Button {
-                isShowingCustomSheet = true
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "server.rack")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.primary)
-                        .frame(width: 38, height: 38)
-                        .background(KorgiTheme.primarySoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(NSLocalizedString("settings.mcp.discover.add_custom", comment: ""))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(KorgiTheme.textPrimary)
-                        Text(NSLocalizedString("settings.mcp.discover.add_custom_subtitle", comment: ""))
-                            .font(.caption)
-                            .foregroundStyle(KorgiTheme.textMuted)
-                            .lineLimit(2)
-                    }
-
-                    Spacer()
-
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.textMuted)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
         }
     }
 
