@@ -35,6 +35,7 @@
 		640D4F1916531C5CB90BAC5A /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B617F81851BCD289FCFD8334 /* NotificationService.swift */; };
 		64D7CA977C2921B3434BDE89 /* GoalLimitsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8FF1F39D09878AFBB7E1C66 /* GoalLimitsSettingsView.swift */; };
 		6597F7F3CEAE5074A4E3E24C /* BotEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D6A92941A1F03EFBCD5BB5D /* BotEditorSheet.swift */; };
+		71F3746D61EA897E1698170C /* McpDiscoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C7C3912DFD4D3CC63439A51 /* McpDiscoverView.swift */; };
 		727694DC33B53C77F22335B8 /* BotsDirectoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24B3B2312D03A8CAA967331A /* BotsDirectoryView.swift */; };
 		84A1AEA8CDF1D04DF1338BFE /* AuthenticatedHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 462545F8D6F9DA6B85E60245 /* AuthenticatedHomeView.swift */; };
 		85600376891B7BC859294766 /* McpOAuthSessionAuthenticator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0857CA1AAAF2E49DD4598B63 /* McpOAuthSessionAuthenticator.swift */; };
@@ -152,6 +153,7 @@
 		5883E06F69B12B5BE26522CF /* AttachmentTransferManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentTransferManager.swift; sourceTree = "<group>"; };
 		63BFA886980AE24079CAF301 /* DefaultModelSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DefaultModelSettingsView.swift; sourceTree = "<group>"; };
 		64BB3AEAA67451E2D32FA389 /* AvatarEyewear.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarEyewear.swift; sourceTree = "<group>"; };
+		6C7C3912DFD4D3CC63439A51 /* McpDiscoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpDiscoverView.swift; sourceTree = "<group>"; };
 		6CA1B448A3E73C588EEA28D4 /* KorgiLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KorgiLocalization.swift; sourceTree = "<group>"; };
 		6D6A92941A1F03EFBCD5BB5D /* BotEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotEditorSheet.swift; sourceTree = "<group>"; };
 		73452AD077C6AD5FCBC287A9 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
@@ -297,6 +299,7 @@
 		25B502B45653145186CB2C2B /* MCP */ = {
 			isa = PBXGroup;
 			children = (
+				6C7C3912DFD4D3CC63439A51 /* McpDiscoverView.swift */,
 				0857CA1AAAF2E49DD4598B63 /* McpOAuthSessionAuthenticator.swift */,
 				9F781178AE58F8D37A14F740 /* McpServerDetailView.swift */,
 				EBACD4CF671E8294AAD0DD3A /* McpServerEditorSheet.swift */,
@@ -672,6 +675,7 @@
 				BCA6D1FA31CEF3F631E82C7A /* KorgiToastBanner.swift in Sources */,
 				EE4E223B2C5BB68CF9D87766 /* LoginView.swift in Sources */,
 				FC4E40F4156191DA281BCEEE /* MarkdownMessageView.swift in Sources */,
+				71F3746D61EA897E1698170C /* McpDiscoverView.swift in Sources */,
 				85600376891B7BC859294766 /* McpOAuthSessionAuthenticator.swift in Sources */,
 				42B7BA72322F56A75849911D /* McpServerDetailView.swift in Sources */,
 				515D2607B5B452707869AFE3 /* McpServerEditorSheet.swift in Sources */,

@@ -1,50 +1,66 @@
 import KorgiCore
 import SwiftUI
 
-/// Sheet to add a new remote MCP server (with built-in client presets) or edit an existing one.
+/// Sheet to add a new remote MCP server (from the catalog or a custom URL) or edit an existing one.
 /// Secret header values use write-only secure text entry; existing server headers display masked previews.
 struct McpServerEditorSheet: View {
     enum Mode {
         case create(initialPreset: McpServerPreset?)
+        case createFromCatalog(McpCatalogServer)
         case edit(McpServerResponse)
 
         var isEditing: Bool {
             if case .edit = self { return true }
             return false
         }
+
+        var catalogServer: McpCatalogServer? {
+            if case .createFromCatalog(let server) = self { return server }
+            return nil
+        }
     }
 
     let mode: Mode
     let onCreate: (CreateMcpServerRequest) async throws -> Void
     let onUpdate: (String, UpdateMcpServerRequest) async throws -> Void
+    let onProbe: ((String) async throws -> McpProbeResponse)?
 
     private let originalUnknownAuthType: McpAuthType?
+    private let urlTemplate: String?
+    private let urlVariableNames: [String]
+    private let urlVariableSpecs: [String: McpCatalogUrlVariable]
 
     @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedPresetId: String?
     @State private var name: String = ""
     @State private var url: String = ""
+    @State private var urlVariableValues: [String: String] = [:]
     @State private var authType: McpAuthType = .none
     @State private var enabled: Bool = true
     @State private var headerRows: [McpHeaderDraftRow] = []
     @State private var isSaving: Bool = false
+    @State private var isProbing: Bool = false
+    @State private var probeBanner: McpBannerMessage?
     @State private var errorMessage: String?
 
     init(
         mode: Mode,
         onCreate: @escaping (CreateMcpServerRequest) async throws -> Void,
-        onUpdate: @escaping (String, UpdateMcpServerRequest) async throws -> Void
+        onUpdate: @escaping (String, UpdateMcpServerRequest) async throws -> Void,
+        onProbe: ((String) async throws -> McpProbeResponse)? = nil
     ) {
         self.mode = mode
         self.onCreate = onCreate
         self.onUpdate = onUpdate
+        self.onProbe = onProbe
 
         switch mode {
         case .create(let preset):
             self.originalUnknownAuthType = nil
+            self.urlTemplate = nil
+            self.urlVariableNames = []
+            self.urlVariableSpecs = [:]
             if let preset {
-                self._selectedPresetId = State(initialValue: preset.id)
                 self._name = State(initialValue: preset.name)
                 self._url = State(initialValue: preset.url)
                 self._authType = State(initialValue: preset.authType)
@@ -52,20 +68,48 @@ struct McpServerEditorSheet: View {
                 let rows = preset.headerTemplates.map(McpHeaderDraftRow.fromTemplate)
                 self._headerRows = State(initialValue: rows.isEmpty && preset.authType == .headers ? [McpHeaderDraftRow()] : rows)
             } else {
-                self._selectedPresetId = State(initialValue: nil)
                 self._name = State(initialValue: "")
                 self._url = State(initialValue: "")
                 self._authType = State(initialValue: .none)
                 self._enabled = State(initialValue: true)
                 self._headerRows = State(initialValue: [])
             }
+        case .createFromCatalog(let catalogServer):
+            self.originalUnknownAuthType = nil
+            let varNames = McpCatalogUrlTemplate.extractVariableNames(from: catalogServer.url)
+            self.urlTemplate = varNames.isEmpty ? nil : catalogServer.url
+            self.urlVariableNames = varNames
+            self.urlVariableSpecs = catalogServer.urlVariables
+            var initialValues: [String: String] = [:]
+            for varName in varNames {
+                if let defaultValue = catalogServer.urlVariables[varName]?.defaultValue {
+                    initialValues[varName] = defaultValue
+                } else if let firstChoice = catalogServer.urlVariables[varName]?.choices.first {
+                    initialValues[varName] = firstChoice
+                } else {
+                    initialValues[varName] = ""
+                }
+            }
+            self._urlVariableValues = State(initialValue: initialValues)
+            self._name = State(initialValue: catalogServer.name)
+            self._url = State(
+                initialValue: varNames.isEmpty
+                    ? catalogServer.url
+                    : McpCatalogUrlTemplate.resolve(template: catalogServer.url, values: initialValues)
+            )
+            self._authType = State(initialValue: catalogServer.authType)
+            self._enabled = State(initialValue: true)
+            let rows = catalogServer.headers.map(McpHeaderDraftRow.fromCatalogTemplate)
+            self._headerRows = State(initialValue: rows.isEmpty && catalogServer.authType == .headers ? [McpHeaderDraftRow()] : rows)
         case .edit(let server):
             if case .unknown = server.authType {
                 self.originalUnknownAuthType = server.authType
             } else {
                 self.originalUnknownAuthType = nil
             }
-            self._selectedPresetId = State(initialValue: nil)
+            self.urlTemplate = nil
+            self.urlVariableNames = []
+            self.urlVariableSpecs = [:]
             self._name = State(initialValue: server.name)
             self._url = State(initialValue: server.url)
             self._authType = State(initialValue: server.authType)
@@ -86,12 +130,27 @@ struct McpServerEditorSheet: View {
     private var inlineURLWarning: String? {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        if !McpCatalogUrlTemplate.extractVariableNames(from: trimmed).isEmpty {
+            return NSLocalizedString("settings.mcp.editor.url_variables_pending", comment: "")
+        }
         switch McpServerValidator.validateRemoteURL(trimmed) {
         case .success:
             return nil
         case .failure(let error):
             return Self.validationMessage(for: error)
         }
+    }
+
+    private var canProbeURL: Bool {
+        guard onProbe != nil, !isProbing, !isSaving else { return false }
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              McpCatalogUrlTemplate.extractVariableNames(from: trimmed).isEmpty
+        else { return false }
+        if case .success = McpServerValidator.validateRemoteURL(trimmed) {
+            return true
+        }
+        return false
     }
 
     private var canSubmit: Bool {
@@ -108,11 +167,23 @@ struct McpServerEditorSheet: View {
                         SettingsStatusBanner(message: errorMessage, tone: .error)
                     }
 
-                    if !mode.isEditing {
-                        presetPickerSection
+                    if let catalogServer = mode.catalogServer, !catalogServer.description.isEmpty {
+                        SettingsStatusBanner(message: catalogServer.description, tone: .info)
+                    }
+
+                    if !urlVariableNames.isEmpty {
+                        urlVariablesSection
                     }
 
                     connectionFieldsSection
+
+                    if let probeBanner {
+                        SettingsStatusBanner(
+                            message: probeBanner.text,
+                            tone: probeBanner.tone == .error ? .error : (probeBanner.tone == .success ? .success : .info)
+                        )
+                    }
+
                     authenticationSection
 
                     if authType == .headers {
@@ -167,99 +238,67 @@ struct McpServerEditorSheet: View {
         }
     }
 
-    // MARK: - Preset Picker
+    // MARK: - URL Template Variables
 
-    private var presetPickerSection: some View {
+    private var urlVariablesSection: some View {
         SettingsSectionCard(
-            title: NSLocalizedString("settings.mcp.presets.title", comment: ""),
-            footer: NSLocalizedString("settings.mcp.presets.footer", comment: "")
+            title: NSLocalizedString("settings.mcp.editor.url_variables_title", comment: ""),
+            footer: NSLocalizedString("settings.mcp.editor.url_variables_footer", comment: "")
         ) {
-            VStack(alignment: .leading, spacing: 14) {
-                presetGroup(
-                    title: NSLocalizedString("settings.mcp.presets.category.web_search", comment: ""),
-                    presets: McpServerPreset.presets(in: .webSearch)
-                )
+            ForEach(Array(urlVariableNames.enumerated()), id: \.element) { index, varName in
+                let spec = urlVariableSpecs[varName]
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(varName)
+                        .font(.caption.monospaced().weight(.semibold))
+                        .foregroundStyle(KorgiTheme.textMuted)
 
-                Divider()
-
-                presetGroup(
-                    title: NSLocalizedString("settings.mcp.presets.category.integrations", comment: ""),
-                    presets: McpServerPreset.presets(in: .integrations) + McpServerPreset.presets(in: .custom)
-                )
-            }
-            .padding(14)
-        }
-    }
-
-    private func presetGroup(title: String, presets: [McpServerPreset]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(KorgiTheme.textMuted)
-
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 112), spacing: 8)],
-                alignment: .leading,
-                spacing: 8
-            ) {
-                ForEach(presets) { preset in
-                    let isSelected = selectedPresetId == preset.id
-                    Button {
-                        applyPreset(preset)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: preset.systemImage)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(isSelected ? KorgiTheme.primary : KorgiTheme.textSecondary)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(
-                                    preset.category == .custom
-                                        ? NSLocalizedString("settings.mcp.preset.custom.name", comment: "")
-                                        : preset.name
-                                )
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(KorgiTheme.textPrimary)
-                                .lineLimit(1)
-
-                                Text(authLabel(for: preset.authType))
-                                    .font(.caption2)
-                                    .foregroundStyle(KorgiTheme.textMuted)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(
-                            isSelected ? KorgiTheme.primarySoft : KorgiTheme.surfaceSubtle,
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(
-                                    isSelected ? KorgiTheme.primary.opacity(0.6) : KorgiTheme.border.opacity(0.6),
-                                    lineWidth: isSelected ? 1.2 : 0.7
-                                )
-                        )
+                    if let desc = spec?.description, !desc.isEmpty {
+                        Text(desc)
+                            .font(.caption2)
+                            .foregroundStyle(KorgiTheme.textSecondary)
                     }
-                    .buttonStyle(.plain)
+
+                    if let choices = spec?.choices, !choices.isEmpty {
+                        Picker(varName, selection: bindingForUrlVariable(varName)) {
+                            ForEach(choices, id: \.self) { choice in
+                                Text(choice).tag(choice)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.top, 2)
+                    } else {
+                        TextField(
+                            "",
+                            text: bindingForUrlVariable(varName),
+                            prompt: Text(spec?.defaultValue ?? varName)
+                                .foregroundStyle(KorgiTheme.textMuted)
+                        )
+                        .font(.subheadline.monospaced())
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+                if index < urlVariableNames.count - 1 {
+                    Divider().padding(.leading, 16)
                 }
             }
         }
     }
 
-    private func applyPreset(_ preset: McpServerPreset) {
-        selectedPresetId = preset.id
-        errorMessage = nil
-        name = preset.name
-        url = preset.url
-        authType = preset.authType
-        if preset.authType == .headers {
-            let templateRows = preset.headerTemplates.map(McpHeaderDraftRow.fromTemplate)
-            headerRows = templateRows.isEmpty ? [McpHeaderDraftRow()] : templateRows
-        } else {
-            headerRows = []
-        }
+    private func bindingForUrlVariable(_ varName: String) -> Binding<String> {
+        Binding(
+            get: { urlVariableValues[varName] ?? "" },
+            set: { newValue in
+                urlVariableValues[varName] = newValue
+                if let urlTemplate {
+                    url = McpCatalogUrlTemplate.resolve(template: urlTemplate, values: urlVariableValues)
+                }
+            }
+        )
     }
 
     // MARK: - Connection Section
@@ -289,9 +328,32 @@ struct McpServerEditorSheet: View {
             Divider().padding(.leading, 16)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(NSLocalizedString("settings.mcp.editor.url_label", comment: ""))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(KorgiTheme.textMuted)
+                HStack {
+                    Text(NSLocalizedString("settings.mcp.editor.url_label", comment: ""))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(KorgiTheme.textMuted)
+                    Spacer()
+                    if onProbe != nil {
+                        Button {
+                            Task { await runProbe() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if isProbing {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                } else {
+                                    Image(systemName: "wand.and.stars")
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                Text(NSLocalizedString("settings.mcp.probe.action", comment: ""))
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(canProbeURL ? KorgiTheme.primary : KorgiTheme.textMuted)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!canProbeURL)
+                    }
+                }
                 TextField(
                     "",
                     text: $url,
@@ -462,16 +524,26 @@ struct McpServerEditorSheet: View {
             }
 
             if !current.isMarkedForRemoval {
-                SecureField(
-                    "",
-                    text: row.value,
-                    prompt: Text(
-                        current.isExisting
-                            ? NSLocalizedString("settings.mcp.headers.replace_placeholder", comment: "")
-                            : (current.valuePlaceholder ?? NSLocalizedString("settings.mcp.headers.value_placeholder", comment: ""))
-                    )
-                    .foregroundStyle(KorgiTheme.textMuted)
+                if let desc = current.fieldDescription, !desc.isEmpty {
+                    Text(desc)
+                        .font(.caption2)
+                        .foregroundStyle(KorgiTheme.textMuted)
+                }
+
+                let promptText = Text(
+                    current.isExisting
+                        ? NSLocalizedString("settings.mcp.headers.replace_placeholder", comment: "")
+                        : (current.valuePlaceholder ?? NSLocalizedString("settings.mcp.headers.value_placeholder", comment: ""))
                 )
+                .foregroundStyle(KorgiTheme.textMuted)
+
+                Group {
+                    if current.isSecret || current.isExisting {
+                        SecureField("", text: row.value, prompt: promptText)
+                    } else {
+                        TextField("", text: row.value, prompt: promptText)
+                    }
+                }
                 .font(.subheadline.monospaced())
                 .foregroundStyle(KorgiTheme.textPrimary)
                 .textInputAutocapitalization(.never)
@@ -485,11 +557,75 @@ struct McpServerEditorSheet: View {
         .padding(.vertical, 12)
     }
 
+    // MARK: - Auth Probe
+
+    private func runProbe() async {
+        guard let onProbe, canProbeURL else { return }
+        let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        isProbing = true
+        probeBanner = nil
+        errorMessage = nil
+        defer { isProbing = false }
+
+        do {
+            let result = try await onProbe(trimmedURL)
+            if !result.reachable {
+                probeBanner = McpBannerMessage(
+                    text: result.error ?? NSLocalizedString("settings.mcp.probe.unreachable", comment: ""),
+                    tone: .error
+                )
+                return
+            }
+            if let detected = result.detectedAuthType {
+                authType = detected
+                switch detected {
+                case .oauth:
+                    probeBanner = McpBannerMessage(
+                        text: NSLocalizedString("settings.mcp.probe.detected_oauth", comment: ""),
+                        tone: .success
+                    )
+                case .headers:
+                    if headerRows.isEmpty {
+                        headerRows = [McpHeaderDraftRow(key: "Authorization", valuePlaceholder: "Bearer ...")]
+                    }
+                    probeBanner = McpBannerMessage(
+                        text: NSLocalizedString("settings.mcp.probe.detected_headers", comment: ""),
+                        tone: .info
+                    )
+                case .none:
+                    probeBanner = McpBannerMessage(
+                        text: NSLocalizedString("settings.mcp.probe.detected_open", comment: ""),
+                        tone: .success
+                    )
+                case .unknown:
+                    probeBanner = nil
+                }
+            }
+        } catch {
+            probeBanner = McpBannerMessage(text: error.localizedDescription, tone: .error)
+        }
+    }
+
     // MARK: - Submission
 
     private func submit() async {
         guard !isSaving else { return }
         errorMessage = nil
+
+        if let urlTemplate {
+            let missing = McpCatalogUrlTemplate.missingRequiredVariables(
+                template: urlTemplate,
+                specs: urlVariableSpecs,
+                values: urlVariableValues
+            )
+            if let firstMissing = missing.first {
+                errorMessage = String(
+                    format: NSLocalizedString("settings.mcp.validation.missing_url_variable", comment: ""),
+                    firstMissing
+                )
+                return
+            }
+        }
 
         let validatedName: String
         switch McpServerValidator.validateName(name) {
@@ -512,7 +648,7 @@ struct McpServerEditorSheet: View {
 
         do {
             switch mode {
-            case .create:
+            case .create, .createFromCatalog:
                 let headers: [String: String]?
                 if authType == .headers {
                     switch McpServerValidator.buildCreateHeaders(from: headerRows) {
