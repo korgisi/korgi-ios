@@ -2435,6 +2435,23 @@
         }
       }
     },
+    "chat.action.select_text" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select Text"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выбрать текст"
+          }
+        }
+      }
+    },
     "chat.activity.action.view_details" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6171,6 +6188,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "К последнему сообщению"
+          }
+        }
+      }
+    },
+    "chat.select_text.copy_all" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy All"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Копировать всё"
+          }
+        }
+      }
+    },
+    "chat.select_text.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select Text"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выбор текста"
           }
         }
       }

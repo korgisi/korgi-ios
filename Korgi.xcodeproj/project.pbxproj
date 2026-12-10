@@ -58,6 +58,7 @@
 		BB212902951E7FBD199CCA73 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 27FE8901773C4C5C67A724C8 /* Localizable.xcstrings */; };
 		BC9BF6BC57A9F67612D46754 /* MemoriesSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C39A702B7A3D7BE5F0C564D /* MemoriesSettingsView.swift */; };
 		BCA6D1FA31CEF3F631E82C7A /* KorgiToastBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC93E5C7773FE7EED8C04A16 /* KorgiToastBanner.swift */; };
+		C030E13A1661C8C7762FDB94 /* SelectMessageTextSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B25695EF3A36B13EB658CB6 /* SelectMessageTextSheetView.swift */; };
 		C0E47D59A190B2ED5E40D898 /* AttachmentPickers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B3BCD1E916FC6679BFF0651 /* AttachmentPickers.swift */; };
 		C88BC1D19DBA1E183AB8731C /* AvatarPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = C98CC57BEBF19862B1DD55B6 /* AvatarPalette.swift */; };
 		CB5243C388B530ABEEF2566C /* PendingRequestCardsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB9503AEE1A85A3047182990 /* PendingRequestCardsView.swift */; };
@@ -164,6 +165,7 @@
 		99DC601C53B62A99FCC58F63 /* ChatMessageRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessageRow.swift; sourceTree = "<group>"; };
 		9A27DEF6FFFCA62EE6D97CF0 /* UsageSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageSettingsView.swift; sourceTree = "<group>"; };
 		9AC5D114C03B0EC80DEF0415 /* NotificationSettingsSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationSettingsSheetView.swift; sourceTree = "<group>"; };
+		9B25695EF3A36B13EB658CB6 /* SelectMessageTextSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectMessageTextSheetView.swift; sourceTree = "<group>"; };
 		9B3BCD1E916FC6679BFF0651 /* AttachmentPickers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentPickers.swift; sourceTree = "<group>"; };
 		9BAA9FDD8D7246E171BE0ED1 /* ChatComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatComposerView.swift; sourceTree = "<group>"; };
 		9F781178AE58F8D37A14F740 /* McpServerDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpServerDetailView.swift; sourceTree = "<group>"; };
@@ -281,6 +283,7 @@
 				BB9503AEE1A85A3047182990 /* PendingRequestCardsView.swift */,
 				79B375DDBBD5ED6C3B8421A2 /* RichToolCardsView.swift */,
 				DACFA95008642AB859718B3D /* RunInspectorSheetView.swift */,
+				9B25695EF3A36B13EB658CB6 /* SelectMessageTextSheetView.swift */,
 			);
 			path = Chat;
 			sourceTree = "<group>";
@@ -690,6 +693,7 @@
 				D44CDD51F11AAB2F771D91D4 /* RichToolCardsView.swift in Sources */,
 				D9FB6AF0A60BD92567F4D418 /* RootView.swift in Sources */,
 				A283145C4B013B9948312C3A /* RunInspectorSheetView.swift in Sources */,
+				C030E13A1661C8C7762FDB94 /* SelectMessageTextSheetView.swift in Sources */,
 				856ECAD8D7B536ABDE3731AF /* ServerOnboardingView.swift in Sources */,
 				5D21FABE67685BA860BC3375 /* SettingsComponents.swift in Sources */,
 				15C0F9D83062E7E1E0A251EC /* SettingsEntryViews.swift in Sources */,
