@@ -5002,6 +5002,226 @@ struct KorgiAppTests {
         #expect(controller.lastForegroundResumeSignal != firstSignal)
     }
 
+    @Test("First message send in new chat invalidates chat list centrally and skips incognito")
+    @MainActor
+    func firstMessageSendInvalidatesDrawerChatListAndSkipsIncognito() async throws {
+        let now = Date()
+        let encoder = KorgiCoding.makeEncoder()
+        let chatsFetchCompleted = AsyncTestSignal()
+        let chatsRequestCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let activeNewChatId = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let serverTitle = "Server Canonical Title"
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+
+            if method == "POST", path.hasPrefix("/api/v1/chats/"), path.hasSuffix("/messages") {
+                let sse = """
+                data: {"type":"start","messageId":"asst-1"}
+
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"Hello!"}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats" {
+                chatsRequestCount.withLock { $0 += 1 }
+                let items: [ChatListItem] = if let createdId = activeNewChatId.withLock({ $0 }) {
+                    [
+                        ChatListItem(
+                            id: createdId,
+                            title: serverTitle,
+                            modelId: "openai/gpt-4o",
+                            isIncognito: false,
+                            pinnedAt: nil,
+                            createdAt: now,
+                            updatedAt: now,
+                            unreadNotificationCount: 0
+                        )
+                    ]
+                } else {
+                    []
+                }
+                let list = ChatList(today: items)
+                chatsFetchCompleted.signal()
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    try encoder.encode(list)
+                )
+            }
+
+            if method == "GET", path.hasPrefix("/api/v1/chats/") {
+                let requestedId = String(path.dropFirst("/api/v1/chats/".count))
+                let isIncognito = activeNewChatId.withLock { $0 != requestedId }
+                let detail = ChatDetail(
+                    id: requestedId,
+                    title: isIncognito ? "New Chat" : serverTitle,
+                    modelId: "openai/gpt-4o",
+                    isIncognito: isIncognito,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now,
+                    messages: [
+                        ChatMessage(
+                            id: "u1",
+                            role: .user,
+                            parts: [.text(.init(text: "Hi"))],
+                            runId: "u1",
+                            createdAt: now
+                        ),
+                        ChatMessage(
+                            id: "asst-1",
+                            role: .assistant,
+                            parts: [.text(.init(text: "Hello!"))],
+                            runId: "u1",
+                            createdAt: now
+                        ),
+                    ]
+                )
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    try encoder.encode(detail)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+        let serverURL = try #require(controller.activeSession?.serverURL)
+
+        // 1. Regular new chat first message appears immediately in cachedChatList and triggers
+        //    centralized .chatList invalidation + offline cache persistence.
+        let vm = ChatViewModel(controller: controller)
+        let newChatId = vm.chatId
+        activeNewChatId.withLock { $0 = newChatId }
+
+        await vm.sendPrompt("Hi")
+        #expect(controller.cachedChatList.allItems.contains(where: { $0.id == newChatId }))
+
+        try await chatsFetchCompleted.wait(timeout: .seconds(2))
+        await vm.waitForActiveStream()
+        vm.resetForNewChat()
+
+        #expect(chatsRequestCount.withLock { $0 } >= 1)
+        #expect(controller.cachedChatList.today.first?.id == newChatId)
+        #expect(controller.cachedChatList.today.first?.title == serverTitle)
+        let cachedOnDisk = try await controller.offlineCache.loadChatList(for: serverURL)
+        #expect(cachedOnDisk.today.first?.id == newChatId)
+
+        // 2. Incognito first message does not enter cachedChatList and triggers zero .chatList reloads.
+        let countBeforeIncognito = chatsRequestCount.withLock { $0 }
+        let incognitoVM = ChatViewModel(controller: controller, isIncognito: true)
+        let incognitoChatId = incognitoVM.chatId
+
+        await incognitoVM.sendPrompt("Secret")
+        await incognitoVM.waitForActiveStream()
+        incognitoVM.resetForNewChat()
+
+        #expect(!controller.cachedChatList.allItems.contains(where: { $0.id == incognitoChatId }))
+        #expect(chatsRequestCount.withLock { $0 } == countBeforeIncognito)
+    }
+
+    @Test("selectModel updates confirmed cache from accepted response and preserves model when chat list refresh fails")
+    @MainActor
+    func selectModelPreservesAcceptedModelWhenChatListRefreshFails() async throws {
+        let now = Date()
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? "GET"
+
+            if method == "PUT", path == "/api/v1/chats/chat-model-1/model" {
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(#"{"modelId":"model-b"}"#.utf8)
+                )
+            }
+
+            if method == "GET", path == "/api/v1/chats" {
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 500,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(#"{"error":{"code":"internal_error","message":"list unavailable"}}"#.utf8)
+                )
+            }
+
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try Self.makeMockController(urlSession: session)
+        defer { cleanup() }
+        let serverURL = try #require(controller.activeSession?.serverURL)
+
+        let initialItem = ChatListItem(
+            id: "chat-model-1",
+            title: "Model Chat",
+            modelId: "model-a",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            unreadNotificationCount: 0
+        )
+        controller.cachedChatList = ChatList(today: [initialItem])
+
+        let vm = ChatViewModel(
+            controller: controller,
+            chatId: "chat-model-1",
+            initialTitle: "Model Chat",
+            initialModelId: "model-a",
+            isIncognito: false
+        )
+
+        await vm.selectModel("model-b")
+
+        #expect(vm.selectedModelId == "model-b")
+        #expect(controller.cachedChatList.today.first?.modelId == "model-b")
+
+        await vm.syncLiveMetadata()
+
+        #expect(vm.selectedModelId == "model-b")
+        let persisted = try await controller.offlineCache.loadChatList(for: serverURL)
+        #expect(persisted.today.first?.modelId == "model-b")
+    }
+
     // MARK: - Helpers
 
     private static func emptyOKResponse(for request: URLRequest) -> (HTTPURLResponse, Data) {
@@ -5293,5 +5513,1261 @@ struct PixelPuppetAvatarTests {
         for layer in CorgiBaseSprites.baseLayers {
             #expect(!layer.sprite.cells.isEmpty)
         }
+    }
+}
+
+@Suite("Chat Truth & Run Reconciliation Tests")
+struct ChatTruthAndReconciliationTests {
+    @MainActor
+    private static func makeController(
+        urlSession: URLSession,
+        offlineCache: OfflineCacheStore? = nil
+    ) throws -> (AppSessionController, ServerURL, () -> Void) {
+        let suiteName = "si.korgi.apptests.truth.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
+        let sessionStore = UserDefaultsServerSessionStore(userDefaults: defaults)
+        try sessionStore.save(ActiveServerSession(serverURL: serverURL))
+        let credentialStore = CredentialStore(keychain: InMemoryKeychainStore())
+        try credentialStore.saveSessionToken("tok-truth-test", for: serverURL)
+        let prefsStore = UserDefaultsAppPreferencesStore(
+            userDefaults: defaults,
+            fallbackLanguageProvider: { .english }
+        )
+        let controller = AppSessionController(
+            sessionStore: sessionStore,
+            preferencesStore: prefsStore,
+            credentialStore: credentialStore,
+            offlineCache: offlineCache ?? OfflineCacheStore(backend: InMemoryOfflineCacheBackend()),
+            urlSession: urlSession,
+            streamURLSession: urlSession
+        )
+        return (controller, serverURL, {
+            controller.stopRealtimeEvents()
+            urlSession.finishTasksAndInvalidate()
+            AppMockURLProtocol.removeHandler(for: urlSession)
+            defaults.removePersistentDomain(forName: suiteName)
+        })
+    }
+
+    private static func jsonResponse(url: URL, statusCode: Int = 200, json: String) -> (HTTPURLResponse, Data) {
+        (
+            HTTPURLResponse(
+                url: url,
+                statusCode: statusCode,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            )!,
+            Data(json.utf8)
+        )
+    }
+
+    private static func sseResponse(url: URL, headers: [String: String] = [:], body: String) -> (HTTPURLResponse, Data) {
+        var allHeaders = ["Content-Type": "text/event-stream"]
+        for (key, value) in headers {
+            allHeaders[key] = value
+        }
+        return (
+            HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: allHeaders
+            )!,
+            Data(body.utf8)
+        )
+    }
+
+    private static func readBody(_ request: URLRequest) -> Data {
+        if let body = request.httpBody {
+            return body
+        }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count > 0 {
+                data.append(buffer, count: count)
+            } else {
+                break
+            }
+        }
+        return data
+    }
+
+    private static func emptyOK(for request: URLRequest) -> (HTTPURLResponse, Data) {
+        let path = request.url?.path ?? ""
+        if path == "/api/v1/chats" {
+            return jsonResponse(url: request.url!, json: #"{"pinned":[],"today":[],"thisWeek":[],"thisMonth":[],"older":[]}"#)
+        }
+        if path == "/api/v1/bots" || path == "/api/v1/notifications" {
+            return jsonResponse(url: request.url!, json: "[]")
+        }
+        if path == "/api/v1/models" {
+            return jsonResponse(url: request.url!, json: #"{"defaultModel":null,"models":[]}"#)
+        }
+        return jsonResponse(url: request.url!, json: #"{"ok":true}"#)
+    }
+
+    @Test("Reopening a regular chat after a completed background run shows both messages immediately with no duplicate on refresh")
+    @MainActor
+    func reopenAfterCompletedRunRegularChat() async throws {
+        let sentMsgId = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let emitCompletedEvent = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let postEntered = AsyncTestSignal()
+        let releasePost = DispatchSemaphore(value: 0)
+        let eventDelivered = AsyncTestSignal()
+        let eventStreamAttempt = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/chats/chat-reopen-reg/messages" {
+                let body = Self.readBody(request)
+                let msgId = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])
+                    .flatMap { ($0["message"] as? [String: Any])?["id"] as? String } ?? "u-reg-1"
+                sentMsgId.withLock { $0 = msgId }
+                postEntered.signal()
+                _ = releasePost.wait(timeout: .now() + 2.0)
+                let sse = [
+                    #"data: {"type":"start","messageId":"a-reg-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"\#(msgId)","status":"running"}}"#,
+                    "data: [DONE]",
+                ].joined(separator: "\n\n") + "\n\n"
+                return Self.sseResponse(url: request.url!, headers: ["x-stream-id": msgId], body: sse)
+            }
+
+            if method == "GET", path == "/api/v1/events" {
+                let attempt = eventStreamAttempt.withLock { value -> Int in
+                    value += 1
+                    return value
+                }
+                if attempt == 1 && emitCompletedEvent.withLock({ $0 }) {
+                    let msgId = sentMsgId.withLock { $0 } ?? "u-reg-1"
+                    eventDelivered.signal()
+                    let sse = "event: run.status\ndata: {\"runId\":\"\(msgId)\",\"chatId\":\"chat-reopen-reg\",\"status\":\"completed\",\"stopReason\":\"end_turn\"}\n\n"
+                    return Self.sseResponse(url: request.url!, body: sse)
+                }
+                return Self.sseResponse(url: request.url!, body: ": keepalive\n\n")
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-reopen-reg/stream" {
+                return Self.sseResponse(url: request.url!, body: "data: [DONE]\n\n")
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-reopen-reg" {
+                let msgId = sentMsgId.withLock { $0 } ?? "u-reg-1"
+                let completed = emitCompletedEvent.withLock { $0 }
+                let assistantPart = completed
+                    ? #",{"id":"a-reg-1","role":"assistant","parts":[{"type":"text","text":"Final reply"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"\#(msgId)","isForked":false}"#
+                    : ""
+                let json = """
+                {
+                  "id": "chat-reopen-reg",
+                  "title": "Reopen Regular",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"\(msgId)","role":"user","parts":[{"type":"text","text":"Hello"}],"runId":"\(msgId)","isForked":false}
+                    \(assistantPart)
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, serverURL, cleanup) = try Self.makeController(urlSession: session)
+        defer {
+            releasePost.signal()
+            cleanup()
+        }
+
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        // Seed stale offline cache without the latest turn to prove no stale-cache flash occurs.
+        let staleDetail = ChatDetail(
+            id: "chat-reopen-reg",
+            title: "Reopen Regular",
+            modelId: "qwen/qwen4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: []
+        )
+        _ = try await controller.offlineCache.saveChatDetail(staleDetail, for: serverURL)
+
+        let vm1 = ChatViewModel(controller: controller, initialDetail: staleDetail)
+        controller.activeChatId = "chat-reopen-reg"
+        let sendTask = Task { await vm1.sendPrompt("Hello") }
+        try await postEntered.wait(timeout: .seconds(2))
+        await sendTask.value
+
+        let msgId = try #require(sentMsgId.withLock { $0 })
+        // User leaves the chat before the POST stream finishes
+        vm1.disconnectStream()
+        releasePost.signal()
+        controller.activeChatId = nil
+        controller.recordLocalRunStarted(chatId: "chat-reopen-reg", runId: msgId, source: .localSend)
+        #expect((controller.cachedChatDetail(for: "chat-reopen-reg")?.messages.count ?? 0) < 2)
+
+        emitCompletedEvent.withLock { $0 = true }
+        controller.startRealtimeEvents(for: serverURL)
+        try await eventDelivered.wait(timeout: .seconds(2))
+
+        // Wait for background prefetch triggered by realtime run.status(completed)
+        for _ in 0..<100 {
+            if controller.cachedChatDetail(for: "chat-reopen-reg")?.messages.count == 2 {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        controller.stopRealtimeEvents()
+
+        #expect(controller.isChatRunning("chat-reopen-reg") == false)
+        #expect(controller.cachedChatDetail(for: "chat-reopen-reg")?.messages.count == 2)
+
+        // Reopen chat: first render already has both messages before openChat() runs
+        let vm2 = ChatViewModel(
+            controller: controller,
+            chatId: "chat-reopen-reg",
+            initialDetail: controller.seedableChatDetail(for: "chat-reopen-reg")
+        )
+        defer { vm2.resetForNewChat() }
+        #expect(vm2.hasResolvedInitialMessages == true)
+        #expect(vm2.visibleStoredMessages.map(\.plainTextContent) == ["Hello", "Final reply"])
+
+        await vm2.openChat()
+        #expect(vm2.visibleStoredMessages.map(\.plainTextContent) == ["Hello", "Final reply"])
+    }
+
+    @Test("Reopening a bot chat after a completed background run shows both messages immediately with no duplicate")
+    @MainActor
+    func reopenAfterCompletedRunBotChat() async throws {
+        let sentMsgId = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let eventDelivered = AsyncTestSignal()
+        let eventStreamAttempt = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "GET", path == "/api/v1/bots" {
+                let json = """
+                [{"id":"bot-1","chatId":"bot-chat-1","name":"Helper Bot","unreadNotificationCount":0,"lastActivityAt":"2026-12-09T08:00:00Z","createdAt":"2026-12-09T08:00:00Z","updatedAt":"2026-12-09T08:00:00Z"}]
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            if method == "GET", path == "/api/v1/events" {
+                let attempt = eventStreamAttempt.withLock { value -> Int in
+                    value += 1
+                    return value
+                }
+                if attempt == 1 {
+                    let msgId = sentMsgId.withLock { $0 } ?? "u-bot-1"
+                    eventDelivered.signal()
+                    let sse = "event: run.status\ndata: {\"runId\":\"\(msgId)\",\"chatId\":\"bot-chat-1\",\"status\":\"completed\",\"stopReason\":\"end_turn\"}\n\n"
+                    return Self.sseResponse(url: request.url!, body: sse)
+                }
+                return Self.sseResponse(url: request.url!, body: ": keepalive\n\n")
+            }
+
+            if method == "GET", path == "/api/v1/chats/bot-chat-1/stream" {
+                return Self.sseResponse(url: request.url!, body: "data: [DONE]\n\n")
+            }
+
+            if method == "GET", path == "/api/v1/chats/bot-chat-1" {
+                let msgId = sentMsgId.withLock { $0 } ?? "u-bot-1"
+                let json = """
+                {
+                  "id": "bot-chat-1",
+                  "botId": "bot-1",
+                  "title": "New Chat",
+                  "modelId": null,
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"\(msgId)","role":"user","parts":[{"type":"text","text":"Bot prompt"}],"runId":"\(msgId)","isForked":false},
+                    {"id":"a-bot-1","role":"assistant","parts":[{"type":"text","text":"Bot answer"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"\(msgId)","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, serverURL, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        _ = await controller.refreshBots()
+        sentMsgId.withLock { $0 = "u-bot-1" }
+        controller.recordLocalRunStarted(chatId: "bot-chat-1", runId: "u-bot-1", source: .localSend)
+        controller.activeChatId = nil
+        controller.startRealtimeEvents(for: serverURL)
+        try await eventDelivered.wait(timeout: .seconds(2))
+
+        for _ in 0..<100 {
+            if controller.cachedChatDetail(for: "bot-chat-1")?.messages.count == 2 {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        controller.stopRealtimeEvents()
+
+        let bot = try #require(controller.cachedBots.first)
+        let vm = ChatViewModel(
+            controller: controller,
+            chatId: "bot-chat-1",
+            initialTitle: bot.name,
+            botId: bot.id,
+            bot: bot,
+            initialDetail: controller.cachedChatDetail(for: "bot-chat-1")
+        )
+        defer { vm.resetForNewChat() }
+
+        #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Bot prompt", "Bot answer"])
+        await vm.openChat()
+        #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Bot prompt", "Bot answer"])
+    }
+
+    @Test("Reopening a chat mid-run in the same session renders user message and processing indicator immediately without duplicates")
+    @MainActor
+    func reopenMidRunSameSessionImmediateRender() async throws {
+        let sentMsgId = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let postStreamEntered = AsyncTestSignal()
+        let releasePostStream = DispatchSemaphore(value: 0)
+        let attachCompleted = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/chats/chat-mid-run/messages" {
+                let body = Self.readBody(request)
+                let msgId = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])
+                    .flatMap { ($0["message"] as? [String: Any])?["id"] as? String } ?? "u-mid-1"
+                sentMsgId.withLock { $0 = msgId }
+                postStreamEntered.signal()
+                _ = releasePostStream.wait(timeout: .now() + 2.0)
+                return Self.sseResponse(url: request.url!, headers: ["x-stream-id": msgId], body: "")
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-mid-run/stream" {
+                let msgId = sentMsgId.withLock { $0 } ?? "u-mid-1"
+                attachCompleted.withLock { $0 = true }
+                let sse = [
+                    #"data: {"type":"start","messageId":"a-mid-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"\#(msgId)","status":"running"}}"#,
+                    #"data: {"type":"text-start","id":"t-mid-1"}"#,
+                    #"data: {"type":"text-delta","id":"t-mid-1","delta":"Streamed reply"}"#,
+                    #"data: {"type":"text-end","id":"t-mid-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"\#(msgId)","status":"completed","stopReason":"end_turn"}}"#,
+                    #"data: {"type":"finish","finishReason":"stop"}"#,
+                    "data: [DONE]",
+                ].joined(separator: "\n\n") + "\n\n"
+                return Self.sseResponse(url: request.url!, headers: ["x-stream-id": msgId], body: sse)
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-mid-run" {
+                let msgId = sentMsgId.withLock { $0 } ?? "u-mid-1"
+                let done = attachCompleted.withLock { $0 }
+                let messagesJSON: String = if done {
+                    """
+                    [
+                      {"id":"\(msgId)","role":"user","parts":[{"type":"text","text":"In flight prompt"}],"runId":"\(msgId)","isForked":false},
+                      {"id":"a-mid-1","role":"assistant","parts":[{"type":"text","text":"Streamed reply"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"\(msgId)","isForked":false}
+                    ]
+                    """
+                } else {
+                    """
+                    [
+                      {"id":"\(msgId)","role":"user","parts":[{"type":"text","text":"In flight prompt"}],"runId":"\(msgId)","isForked":false}
+                    ]
+                    """
+                }
+                let json = """
+                {
+                  "id": "chat-mid-run",
+                  "title": "Mid Run",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": \(messagesJSON)
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer {
+            releasePostStream.signal()
+            cleanup()
+        }
+
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let vm1 = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-mid-run",
+                title: "Mid Run",
+                modelId: "qwen/qwen4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: []
+            )
+        )
+        let sendTask = Task { await vm1.sendPrompt("In flight prompt") }
+        try await postStreamEntered.wait(timeout: .seconds(2))
+        await sendTask.value
+
+        // User leaves chat mid-run before the stream finishes
+        let msgId = try #require(sentMsgId.withLock { $0 })
+        vm1.disconnectStream()
+        releasePostStream.signal()
+        controller.recordLocalRunStarted(chatId: "chat-mid-run", runId: msgId, source: .localSend)
+
+        let vm2 = ChatViewModel(controller: controller, chatId: "chat-mid-run")
+        defer { vm2.resetForNewChat() }
+
+        // First render before openChat(): user message + processing indicator are both present
+        #expect(vm2.hasResolvedInitialMessages == true)
+        #expect(vm2.visibleStoredMessages.map(\.plainTextContent) == ["In flight prompt"])
+        #expect(vm2.isStreaming == true)
+        #expect(vm2.streamingTurn != nil)
+
+        await vm2.openChat()
+        await vm2.waitForActiveStream()
+
+        // No duplicate user message after attach + getChat reconciliation
+        let userMessages = vm2.visibleStoredMessages.filter { $0.role == .user }
+        #expect(userMessages.count == 1)
+        #expect(userMessages.first?.id == msgId)
+        #expect(vm2.visibleStoredMessages.map(\.plainTextContent) == ["In flight prompt", "Streamed reply"])
+    }
+
+    @Test("Reopening a chat mid-run after cold launch waits for user message fetch before displaying streaming indicator")
+    @MainActor
+    func reopenMidRunColdLaunchConcurrentFetchAndAttach() async throws {
+        let getChatCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let getChatReturned = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let streamFinished = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let attachCompleted = AsyncTestSignal()
+        let getChatEntered = AsyncTestSignal()
+        let releaseGetChat = DispatchSemaphore(value: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "GET", path == "/api/v1/chats/chat-cold/stream" {
+                let sse = [
+                    #"data: {"type":"start","messageId":"a-cold-2"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"u-cold-2","status":"running"}}"#,
+                    #"data: {"type":"text-start","id":"t-cold-2"}"#,
+                    #"data: {"type":"text-delta","id":"t-cold-2","delta":"Cold reply"}"#,
+                    #"data: {"type":"text-end","id":"t-cold-2"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"u-cold-2","status":"completed","stopReason":"end_turn"}}"#,
+                    #"data: {"type":"finish","finishReason":"stop"}"#,
+                    "data: [DONE]",
+                ].joined(separator: "\n\n") + "\n\n"
+                streamFinished.withLock { $0 = true }
+                attachCompleted.signal()
+                return Self.sseResponse(url: request.url!, headers: ["x-stream-id": "u-cold-2"], body: sse)
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-cold" {
+                let callNumber = getChatCount.withLock { value -> Int in
+                    value += 1
+                    return value
+                }
+                if callNumber == 1 {
+                    getChatEntered.signal()
+                    _ = releaseGetChat.wait(timeout: .now() + 2.0)
+                }
+                getChatReturned.withLock { $0 = true }
+                let finished = streamFinished.withLock { $0 }
+                let assistantPart = finished
+                    ? #",{"id":"a-cold-2","role":"assistant","parts":[{"type":"text","text":"Cold reply"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"u-cold-2","isForked":false}"#
+                    : ""
+                let json = """
+                {
+                  "id": "chat-cold",
+                  "title": "Cold Launch",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"u-cold-1","role":"user","parts":[{"type":"text","text":"Old Q"}],"runId":"u-cold-1","isForked":false},
+                    {"id":"a-cold-1","role":"assistant","parts":[{"type":"text","text":"Old A"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"u-cold-1","isForked":false},
+                    {"id":"u-cold-2","role":"user","parts":[{"type":"text","text":"Cold launch prompt"}],"runId":"u-cold-2","isForked":false}
+                    \(assistantPart)
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, serverURL, cleanup) = try Self.makeController(urlSession: session)
+        defer {
+            releaseGetChat.signal()
+            cleanup()
+        }
+
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        // Stale offline cache only has turn 1
+        let staleCached = ChatDetail(
+            id: "chat-cold",
+            title: "Cold Launch",
+            modelId: "qwen/qwen4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: [
+                ChatMessage(id: "u-cold-1", role: .user, parts: [.text(.init(text: "Old Q"))], runId: "u-cold-1", createdAt: now),
+                ChatMessage(id: "a-cold-1", role: .assistant, parts: [.text(.init(text: "Old A"))], runId: "u-cold-1", createdAt: now),
+            ]
+        )
+        _ = try await controller.offlineCache.saveChatDetail(staleCached, for: serverURL)
+
+        let vm = ChatViewModel(controller: controller, chatId: "chat-cold")
+        defer { vm.resetForNewChat() }
+
+        let openTask = Task { await vm.openChat() }
+        try await attachCompleted.wait(timeout: .seconds(2))
+        try await getChatEntered.wait(timeout: .seconds(2))
+
+        // Even though /stream already attached, processing indicator stays hidden until GET completes
+        #expect(vm.isStreaming == false)
+        #expect(vm.streamingTurn == nil)
+
+        releaseGetChat.signal()
+        await openTask.value
+        #expect(getChatReturned.withLock { $0 } == true)
+        #expect(vm.storedMessages.contains(where: { $0.id == "u-cold-2" }))
+
+        await vm.waitForActiveStream()
+        let userMatches = vm.visibleStoredMessages.filter { $0.id == "u-cold-2" }
+        #expect(userMatches.count == 1)
+    }
+
+    @Test("Watchdog clears stuck drawer spinner when server reports run completed and prefetches finished reply")
+    @MainActor
+    func watchdogClearsCompletedRunSpinner() async throws {
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "GET", path == "/api/v1/runs/run-stuck" {
+                let json = """
+                {
+                  "id":"run-stuck","chatId":"chat-stuck","status":"completed","stopReason":"end_turn",
+                  "trigger":"user","error":null,"model":"qwen/qwen4",
+                  "inputTokens":10,"outputTokens":20,"cacheReadTokens":0,"cacheWriteTokens":0,"totalTokens":30,
+                  "requests":1,"toolCalls":0,"costUsd":0.001,
+                  "startedAt":"2026-12-09T08:00:00Z","completedAt":"2026-12-09T08:00:05Z","active":false
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-stuck" {
+                let json = """
+                {
+                  "id": "chat-stuck",
+                  "title": "Stuck Run",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"run-stuck","role":"user","parts":[{"type":"text","text":"Hi"}],"runId":"run-stuck","isForked":false},
+                    {"id":"a-stuck","role":"assistant","parts":[{"type":"text","text":"Done without SSE"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"run-stuck","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let baseDate = Date(timeIntervalSince1970: 1_796_372_000)
+        let currentNow = OSAllocatedUnfairLock<Date>(initialState: baseDate)
+        controller.nowProvider = { currentNow.withLock { $0 } }
+        controller.runWatchdogConfig = RunWatchdogConfig(
+            probeIntervalSeconds: 15,
+            staleThresholdSeconds: 12,
+            maxUnreachableSeconds: 45
+        )
+
+        controller.recordLocalRunStarted(chatId: "chat-stuck", runId: "run-stuck", source: .localSend)
+        #expect(controller.isChatRunning("chat-stuck") == true)
+
+        currentNow.withLock { $0 = baseDate.addingTimeInterval(20) }
+        await controller.reconcileActiveRuns(onlyStale: true)
+
+        #expect(controller.isChatRunning("chat-stuck") == false)
+        #expect(controller.cachedChatDetail(for: "chat-stuck")?.messages.last?.plainTextContent == "Done without SSE")
+    }
+
+    @Test("Watchdog clears spinner after unreachable timeout and recovers finished state when server returns")
+    @MainActor
+    func watchdogClearsUnreachableSpinnerAndRecoversOnReconnect() async throws {
+        let serverReachable = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if !serverReachable.withLock({ $0 }) {
+                throw URLError(.cannotConnectToHost)
+            }
+
+            if method == "GET", path == "/api/v1/runs/run-down" {
+                let json = """
+                {
+                  "id":"run-down","chatId":"chat-down","status":"interrupted","stopReason":"server_restart",
+                  "trigger":"user","error":null,"model":"qwen/qwen4",
+                  "inputTokens":10,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"totalTokens":10,
+                  "requests":1,"toolCalls":0,"costUsd":0.0,
+                  "startedAt":"2026-12-09T08:00:00Z","completedAt":"2026-12-09T08:00:10Z","active":false
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-down" {
+                let json = """
+                {
+                  "id": "chat-down",
+                  "title": "Server Down",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:10Z",
+                  "messages": [
+                    {"id":"run-down","role":"user","parts":[{"type":"text","text":"Hello"}],"runId":"run-down","isForked":false},
+                    {"id":"a-down","role":"assistant","parts":[],"metadata":{"runStatus":"interrupted"},"runId":"run-down","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let baseDate = Date(timeIntervalSince1970: 1_796_372_000)
+        let currentNow = OSAllocatedUnfairLock<Date>(initialState: baseDate)
+        controller.nowProvider = { currentNow.withLock { $0 } }
+        controller.runWatchdogConfig = RunWatchdogConfig(
+            probeIntervalSeconds: 15,
+            staleThresholdSeconds: 12,
+            maxUnreachableSeconds: 45
+        )
+
+        controller.recordLocalRunStarted(chatId: "chat-down", runId: "run-down", source: .localSend)
+        #expect(controller.isChatRunning("chat-down") == true)
+
+        // First probe fails at +15s: still within grace window
+        currentNow.withLock { $0 = baseDate.addingTimeInterval(15) }
+        await controller.reconcileActiveRuns(onlyStale: true)
+        #expect(controller.isChatRunning("chat-down") == true)
+
+        // Probe fails again at +65s (50s unreachable >= 45s): clears stuck spinner
+        currentNow.withLock { $0 = baseDate.addingTimeInterval(65) }
+        await controller.reconcileActiveRuns(onlyStale: true)
+        #expect(controller.isChatRunning("chat-down") == false)
+        #expect(controller.chatTruthStore.allRunsToReconcile().map(\.chatId) == ["chat-down"])
+
+        // Server comes back and reconnect reconciliation runs
+        serverReachable.withLock { $0 = true }
+        await controller.reconcileActiveRuns(onlyStale: false)
+        #expect(controller.isChatRunning("chat-down") == false)
+        #expect(controller.chatTruthStore.allRunsToReconcile().isEmpty)
+        #expect(controller.cachedChatDetail(for: "chat-down")?.messages.count == 2)
+    }
+
+    @Test("Watchdog keeps spinner active for a genuinely slow run with sparse events")
+    @MainActor
+    func watchdogPreservesSpinnerForSlowActiveRun() async throws {
+        let probeCount = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/runs/run-slow" {
+                probeCount.withLock { $0 += 1 }
+                let json = """
+                {
+                  "id":"run-slow","chatId":"chat-slow","status":"running","stopReason":null,
+                  "trigger":"user","error":null,"model":"qwen/qwen4",
+                  "inputTokens":50,"outputTokens":10,"cacheReadTokens":0,"cacheWriteTokens":0,"totalTokens":60,
+                  "requests":1,"toolCalls":1,"costUsd":0.002,
+                  "startedAt":"2026-12-09T08:00:00Z","completedAt":null,"active":true
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let baseDate = Date(timeIntervalSince1970: 1_796_372_000)
+        let currentNow = OSAllocatedUnfairLock<Date>(initialState: baseDate)
+        controller.nowProvider = { currentNow.withLock { $0 } }
+        controller.runWatchdogConfig = RunWatchdogConfig(
+            probeIntervalSeconds: 15,
+            staleThresholdSeconds: 12,
+            maxUnreachableSeconds: 45
+        )
+
+        controller.recordLocalRunStarted(chatId: "chat-slow", runId: "run-slow", source: .localSend)
+
+        for offset in [15.0, 30.0, 60.0] {
+            currentNow.withLock { $0 = baseDate.addingTimeInterval(offset) }
+            await controller.reconcileActiveRuns(onlyStale: true)
+            #expect(controller.isChatRunning("chat-slow") == true)
+        }
+        #expect(probeCount.withLock { $0 } == 3)
+    }
+
+    @Test("Failed send clears running indicator immediately while retaining inline error")
+    @MainActor
+    func failedSendClearsRunningIndicator() async throws {
+        let session = AppMockURLProtocol.makeSession { request in
+            if request.httpMethod == "POST", request.url?.path == "/api/v1/chats/chat-fail-spin/messages" {
+                return Self.jsonResponse(
+                    url: request.url!,
+                    statusCode: 500,
+                    json: #"{"error":{"code":"internal_error","message":"Boom"}}"#
+                )
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-fail-spin",
+                title: "Fail Test",
+                modelId: "qwen/qwen4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: []
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        await vm.sendPrompt("Will fail")
+        await vm.waitForActiveStream()
+
+        #expect(vm.inlineError == "Boom")
+        #expect(vm.isStreaming == false)
+        #expect(controller.isChatRunning("chat-fail-spin") == false)
+    }
+
+    @Test("Answering the final HITL request resumes the same runId in ChatTruthStore")
+    @MainActor
+    func hitlAnswerResumesSameRunInTruthStore() async throws {
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/runs/run-hitl-1/answers" {
+                let sse = [
+                    #"data: {"type":"start","messageId":"a-hitl-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"run-hitl-1","status":"running"}}"#,
+                    #"data: {"type":"text-start","id":"t-hitl-1"}"#,
+                    #"data: {"type":"text-delta","id":"t-hitl-1","delta":"Resumed answer"}"#,
+                    #"data: {"type":"text-end","id":"t-hitl-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"run-hitl-1","status":"completed","stopReason":"end_turn"}}"#,
+                    #"data: {"type":"finish","finishReason":"stop"}"#,
+                    "data: [DONE]",
+                ].joined(separator: "\n\n") + "\n\n"
+                return Self.sseResponse(url: request.url!, headers: ["x-stream-id": "run-hitl-1"], body: sse)
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-hitl" {
+                let json = """
+                {
+                  "id": "chat-hitl",
+                  "title": "HITL Chat",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"run-hitl-1","role":"user","parts":[{"type":"text","text":"Deploy?"}],"runId":"run-hitl-1","isForked":false},
+                    {"id":"a-hitl-1","role":"assistant","parts":[{"type":"text","text":"Resumed answer"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"run-hitl-1","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let pendingReq = PendingRunRequest(
+            id: "req-1",
+            runId: "run-hitl-1",
+            kind: .permission,
+            status: .pending,
+            toolCallId: "tc-1",
+            toolName: "shell",
+            payload: ["toolName": .string("shell")],
+            createdAt: now
+        )
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-hitl",
+                title: "HITL Chat",
+                modelId: "qwen/qwen4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [
+                    ChatMessage(id: "run-hitl-1", role: .user, parts: [.text(.init(text: "Deploy?"))], runId: "run-hitl-1", createdAt: now),
+                ],
+                pendingRequests: [pendingReq]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        controller.updateLocalChatWaitingState(chatId: "chat-hitl", waitingRunId: "run-hitl-1")
+        await vm.submitPermissionDecision(.allow, for: pendingReq)
+
+        // Immediately after POST /answers succeeds, the same runId must be tracked as running
+        #expect(controller.isChatRunning("chat-hitl") == true)
+
+        await vm.waitForActiveStream()
+        #expect(controller.isChatRunning("chat-hitl") == false)
+        #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Deploy?", "Resumed answer"])
+    }
+
+    @Test("Previously unreachable active run is restored to running on reconnect reconciliation")
+    @MainActor
+    func unreachableStillActiveRunRestoredOnReconnect() async throws {
+        let serverReachable = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            if !serverReachable.withLock({ $0 }) {
+                throw URLError(.cannotConnectToHost)
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/runs/run-long-outage" {
+                let json = """
+                {
+                  "id":"run-long-outage","chatId":"chat-outage","status":"running","stopReason":null,
+                  "trigger":"user","error":null,"model":"qwen/qwen4",
+                  "inputTokens":10,"outputTokens":5,"cacheReadTokens":0,"cacheWriteTokens":0,"totalTokens":15,
+                  "requests":1,"toolCalls":0,"costUsd":0.0,
+                  "startedAt":"2026-12-09T08:00:00Z","completedAt":null,"active":true
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let baseDate = Date(timeIntervalSince1970: 1_796_372_000)
+        let currentNow = OSAllocatedUnfairLock<Date>(initialState: baseDate)
+        controller.nowProvider = { currentNow.withLock { $0 } }
+        controller.runWatchdogConfig = RunWatchdogConfig(
+            probeIntervalSeconds: 15,
+            staleThresholdSeconds: 12,
+            maxUnreachableSeconds: 45
+        )
+
+        controller.recordLocalRunStarted(chatId: "chat-outage", runId: "run-long-outage", source: .localSend)
+        currentNow.withLock { $0 = baseDate.addingTimeInterval(15) }
+        await controller.reconcileActiveRuns(onlyStale: true)
+        currentNow.withLock { $0 = baseDate.addingTimeInterval(65) }
+        await controller.reconcileActiveRuns(onlyStale: true)
+        #expect(controller.isChatRunning("chat-outage") == false)
+
+        // Server returns with the same run still active
+        serverReachable.withLock { $0 = true }
+        await controller.reconcileActiveRuns(onlyStale: false)
+        #expect(controller.isChatRunning("chat-outage") == true)
+    }
+
+    @Test("Failed stream attach leaves an active run eligible for reconciliation")
+    @MainActor
+    func failedAttachDoesNotMarkActiveRunCompleted() async throws {
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "GET", path == "/api/v1/chats/chat-attach-fail/stream" {
+                return Self.jsonResponse(
+                    url: request.url!,
+                    statusCode: 500,
+                    json: #"{"error":{"code":"internal_error","message":"Stream unavailable"}}"#
+                )
+            }
+            if method == "GET", path == "/api/v1/chats/chat-attach-fail" {
+                let json = """
+                {
+                  "id": "chat-attach-fail",
+                  "title": "Attach Fail",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"run-af-1","role":"user","parts":[{"type":"text","text":"Working"}],"runId":"run-af-1","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        controller.recordLocalRunStarted(chatId: "chat-attach-fail", runId: "run-af-1", source: .localSend)
+        let vm = ChatViewModel(controller: controller, chatId: "chat-attach-fail")
+        defer { vm.resetForNewChat() }
+
+        await vm.openChat()
+        #expect(controller.isChatRunning("chat-attach-fail") == true)
+        #expect(controller.chatTruthStore.terminalRunIdsByChatId["chat-attach-fail"] == nil)
+    }
+
+    @Test("Rejected reply POST preserves waiting run and restores tracking when retried")
+    @MainActor
+    func rejectedReplyPostPreservesWaitingRunAndClearsPendingMessage() async throws {
+        let shouldRejectFirst = OSAllocatedUnfairLock<Bool>(initialState: true)
+        let retriedUserId = OSAllocatedUnfairLock<String>(initialState: "u-wait-retry")
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/chats/chat-reply-429/messages" {
+                if shouldRejectFirst.withLock({ $0 }) {
+                    return Self.jsonResponse(
+                        url: request.url!,
+                        statusCode: 429,
+                        json: #"{"error":{"code":"rate_limited","message":"Too many requests"}}"#
+                    )
+                }
+                let bodyData = Self.readBody(request)
+                if let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
+                   let msg = json["message"] as? [String: Any],
+                   let id = msg["id"] as? String
+                {
+                    retriedUserId.withLock { $0 = id }
+                }
+                let sse = [
+                    #"data: {"type":"start","messageId":"a-wait-resumed"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"run-wait-1","status":"running"}}"#,
+                    #"data: {"type":"text-start","id":"t-wait-1"}"#,
+                    #"data: {"type":"text-delta","id":"t-wait-1","delta":"Resumed after retry"}"#,
+                    #"data: {"type":"text-end","id":"t-wait-1"}"#,
+                    #"data: {"type":"data-run-status","data":{"runId":"run-wait-1","status":"completed","stopReason":"end_turn"}}"#,
+                    #"data: {"type":"finish","finishReason":"stop"}"#,
+                    "data: [DONE]",
+                ].joined(separator: "\n\n") + "\n\n"
+                return Self.sseResponse(url: request.url!, headers: ["x-stream-id": "run-wait-1"], body: sse)
+            }
+
+            if method == "GET", path == "/api/v1/chats/chat-reply-429" {
+                let confirmedReplyId = retriedUserId.withLock { $0 }
+                let json = """
+                {
+                  "id": "chat-reply-429",
+                  "title": "Waiting Reply",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"run-wait-1","role":"user","parts":[{"type":"text","text":"Ask me"}],"runId":"run-wait-1","isForked":false},
+                    {"id":"\(confirmedReplyId)","role":"user","parts":[{"type":"text","text":"Production"}],"runId":"run-wait-1","isForked":false},
+                    {"id":"a-wait-resumed","role":"assistant","parts":[{"type":"text","text":"Resumed after retry"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"run-wait-1","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let pendingQuestion = PendingRunRequest(
+            id: "q-wait-1",
+            runId: "run-wait-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q-1",
+            toolName: "ask_user",
+            payload: ["questions": .array([.object(["id": .string("q1"), "prompt": .string("Which env?")])])],
+            createdAt: now
+        )
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-reply-429",
+                title: "Waiting Reply",
+                modelId: "qwen/qwen4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [
+                    ChatMessage(id: "run-wait-1", role: .user, parts: [.text(.init(text: "Ask me"))], runId: "run-wait-1", createdAt: now),
+                ],
+                pendingRequests: [pendingQuestion]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        controller.updateLocalChatWaitingState(chatId: "chat-reply-429", waitingRunId: "run-wait-1")
+
+        // Rejected reply POST must preserve waiting state and NOT blacklist run-wait-1
+        await vm.sendPrompt("Production")
+        await vm.waitForActiveStream()
+
+        #expect(controller.chatTruthStore.runStatesByChatId["chat-reply-429"]?.status == .waitingInput)
+        #expect(controller.chatTruthStore.runStatesByChatId["chat-reply-429"]?.runId == "run-wait-1")
+        #expect(controller.chatTruthStore.terminalRunIdsByChatId["chat-reply-429"] == nil)
+        #expect(controller.chatTruthStore.pendingUserMessages(for: "chat-reply-429").isEmpty)
+        #expect(vm.pendingRequests.count == 1)
+
+        // Retrying succeeds and resumes tracking the same runId cleanly through completion
+        shouldRejectFirst.withLock { $0 = false }
+        await vm.retryLastPrompt()
+        await vm.waitForActiveStream()
+
+        #expect(controller.isChatRunning("chat-reply-429") == false)
+        #expect(controller.chatTruthStore.runStatesByChatId["chat-reply-429"] == nil)
+        #expect(controller.liveRunStatusByChatId["chat-reply-429"] == nil)
+        #expect(controller.chatTruthStore.terminalRunIdsByChatId["chat-reply-429"]?.contains("run-wait-1") == true)
+        #expect(vm.visibleStoredMessages.map(\.plainTextContent) == ["Ask me", "Production", "Resumed after retry"])
+    }
+
+    @Test("In-flight chat-detail fetch from previous auth session is rejected before RAM or disk commit")
+    @MainActor
+    func staleAuthSessionChatDetailFetchIsRejected() async throws {
+        let getEntered = AsyncTestSignal()
+        let releaseGet = DispatchSemaphore(value: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "GET", path == "/api/v1/chats/chat-cross-session" {
+                getEntered.signal()
+                if releaseGet.wait(timeout: .now() + 2.0) == .timedOut {
+                    Issue.record("Timed out waiting to release cross-session GET")
+                    throw URLError(.timedOut)
+                }
+                let json = """
+                {
+                  "id": "chat-cross-session",
+                  "title": "Previous User Secret",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"u-old","role":"user","parts":[{"type":"text","text":"Old session prompt"}],"runId":"u-old","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/chats/chat-cross-session/stream" {
+                return Self.sseResponse(url: request.url!, body: "data: [DONE]\n\n")
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let cacheBackend = InMemoryOfflineCacheBackend()
+        let offlineCache = OfflineCacheStore(backend: cacheBackend)
+        let (controller, serverURL, cleanup) = try Self.makeController(
+            urlSession: session,
+            offlineCache: offlineCache
+        )
+        defer {
+            releaseGet.signal()
+            cleanup()
+        }
+
+        let oldGeneration = controller.currentAuthSessionGeneration
+        let oldFetchVersion = controller.beginChatDetailFetch(for: "chat-cross-session")
+        let vm = ChatViewModel(controller: controller, chatId: "chat-cross-session")
+        defer { vm.resetForNewChat() }
+
+        let openTask = Task { @MainActor in
+            await vm.openChat()
+        }
+        try await getEntered.wait(timeout: .seconds(2))
+
+        // Sign out before the GET returns
+        await controller.signOut()
+        releaseGet.signal()
+        await openTask.value
+
+        #expect(controller.seedableChatDetail(for: "chat-cross-session") == nil)
+        #expect(controller.cachedChatDetail(for: "chat-cross-session") == nil)
+        #expect(try await offlineCache.loadChatDetail(id: "chat-cross-session", for: serverURL) == nil)
+
+        // Direct commit helper also rejects a stale session generation before touching RAM or disk
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let staleDetail = ChatDetail(
+            id: "chat-cross-session",
+            title: "Stale Direct",
+            modelId: "qwen/qwen4",
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: []
+        )
+        await controller.commitConfirmedChatDetail(
+            staleDetail,
+            fetchedAtVersion: oldFetchVersion,
+            expectedSessionGeneration: oldGeneration,
+            persistToOfflineCache: true
+        )
+        #expect(controller.seedableChatDetail(for: "chat-cross-session") == nil)
+        #expect(try await offlineCache.loadChatDetail(id: "chat-cross-session", for: serverURL) == nil)
+    }
+
+    @Test("Definitive send rejection clears shared pending message so reopening shows no ghost row")
+    @MainActor
+    func definitiveSendRejectionRemovesSharedPendingUserMessage() async throws {
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/chats/chat-reject-400/messages" {
+                return Self.jsonResponse(
+                    url: request.url!,
+                    statusCode: 400,
+                    json: #"{"error":{"code":"validation_error","message":"Prompt rejected"}}"#
+                )
+            }
+            if method == "GET", path == "/api/v1/chats/chat-reject-400" {
+                let json = """
+                {
+                  "id": "chat-reject-400",
+                  "title": "Rejected Existing Chat",
+                  "modelId": "qwen/qwen4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-09T08:00:00Z",
+                  "updatedAt": "2026-12-09T08:00:05Z",
+                  "messages": [
+                    {"id":"u-1","role":"user","parts":[{"type":"text","text":"Confirmed prompt"}],"runId":"r-1","isForked":false},
+                    {"id":"a-1","role":"assistant","parts":[{"type":"text","text":"Confirmed answer"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"r-1","isForked":false}
+                  ]
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/chats/chat-reject-400/stream" {
+                return Self.sseResponse(url: request.url!, body: "data: [DONE]\n\n")
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-reject-400",
+                title: "Rejected Existing Chat",
+                modelId: "qwen/qwen4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [
+                    ChatMessage(id: "u-1", role: .user, parts: [.text(.init(text: "Confirmed prompt"))], runId: "r-1", createdAt: now),
+                    ChatMessage(id: "a-1", role: .assistant, parts: [.text(.init(text: "Confirmed answer"))], runId: "r-1", createdAt: now.addingTimeInterval(1)),
+                ]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        await vm.sendPrompt("Will be rejected")
+        await vm.waitForActiveStream()
+
+        // Local error/retry stays in the active VM, while ChatTruthStore drops the rejected pending message
+        #expect(vm.inlineError == "Prompt rejected")
+        #expect(controller.chatTruthStore.pendingUserMessages(for: "chat-reject-400").isEmpty)
+
+        // Reopening in a new VM must not seed the rejected message
+        let reopenedVM = ChatViewModel(controller: controller, chatId: "chat-reject-400")
+        defer { reopenedVM.resetForNewChat() }
+        await reopenedVM.openChat()
+        #expect(reopenedVM.visibleStoredMessages.map(\.plainTextContent) == ["Confirmed prompt", "Confirmed answer"])
     }
 }

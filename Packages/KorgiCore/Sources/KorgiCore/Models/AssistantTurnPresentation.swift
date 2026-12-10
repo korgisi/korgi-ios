@@ -535,23 +535,25 @@ public enum SourceCitationExtractor {
             }
         }
 
+        func firstString(in dict: [String: JSONValue], keys: [String]) -> String? {
+            for key in keys {
+                if let value = dict[key]?.stringValue {
+                    return value
+                }
+            }
+            return nil
+        }
+
         func walk(_ value: JSONValue, toolName: String, depth: Int) {
             guard depth <= 5 else { return }
             switch value {
             case .object(let dict):
-                let urlCandidate = dict["url"]?.stringValue
-                    ?? dict["link"]?.stringValue
-                    ?? dict["href"]?.stringValue
-                    ?? dict["uri"]?.stringValue
-                let titleCandidate = dict["title"]?.stringValue
-                    ?? dict["name"]?.stringValue
-                    ?? dict["pageTitle"]?.stringValue
-                let snippetCandidate = dict["snippet"]?.stringValue
-                    ?? dict["description"]?.stringValue
-                    ?? dict["excerpt"]?.stringValue
-                    ?? dict["summary"]?.stringValue
-                    ?? dict["content"]?.stringValue
-                    ?? dict["text"]?.stringValue
+                let urlCandidate = firstString(in: dict, keys: ["url", "link", "href", "uri"])
+                let titleCandidate = firstString(in: dict, keys: ["title", "name", "pageTitle"])
+                let snippetCandidate = firstString(
+                    in: dict,
+                    keys: ["snippet", "description", "excerpt", "summary", "content", "text"]
+                )
 
                 if let urlCandidate {
                     record(

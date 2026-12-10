@@ -657,7 +657,7 @@ struct ChatScreenView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .scrollDismissesKeyboard(.immediately)
             .modifier(SoftTopScrollEdgeModifier())
         }
     }
@@ -834,7 +834,7 @@ struct ChatScreenView: View {
                     )
                 }
                 .id(viewModel.chatId)
-                .scrollDismissesKeyboard(.interactively)
+                .scrollDismissesKeyboard(.immediately)
                 .modifier(SoftTopScrollEdgeModifier())
                 .modifier(
                     ChatScrollObserverModifier(

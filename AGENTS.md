@@ -2,6 +2,8 @@
 
 `korgisi/korgi-ios` — native SwiftUI iOS client (`si.korgi.app`, iOS 17+) for a self-hosted `korgisi/korgi` server.
 
+See `README.md` for target overview and `ARCHITECTURE.md` for repo-wide patterns (layers, session truth vs ephemeral view state, two-tier caching & iOS memory bounds, optimistic projections, streaming & lifecycle recovery, and the Architecture Decision Log) — these are enforced conventions, not aspirations. When you change an architectural boundary or introduce a new cross-cutting pattern, update `ARCHITECTURE.md` in the same PR.
+
 ## Hard invariants
 
 - **Runtime server URL only:** never hardcode a production server URL in code or `Release.xcconfig` (an optional `KORGI_DEBUG_DEFAULT_SERVER_URL` is allowed in `Debug.xcconfig` / untracked `Config/Local.xcconfig` only). One active server at a time.
