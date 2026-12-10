@@ -42,6 +42,14 @@ final class McpServersViewModel {
     var hasLoaded: Bool = false
     var listErrorMessage: String?
 
+    var catalogCategories: [McpCatalogCategory] = []
+    var catalogServers: [McpCatalogServer] = []
+    var isLoadingCatalog: Bool = false
+    var hasLoadedCatalog: Bool = false
+    var isCatalogUsingFallback: Bool = false
+    var isCatalogDisabled: Bool = false
+    var isCatalogStale: Bool = false
+
     var toolsByServerId: [String: [McpToolInfo]] = [:]
     var loadedToolsServerIds: Set<String> = []
     var loadingToolsServerIds: Set<String> = []
@@ -84,6 +92,62 @@ final class McpServersViewModel {
 
     func isToolToggleInFlight(serverId: String, toolName: String) -> Bool {
         togglingToolKeys.contains(Self.toolKey(serverId: serverId, toolName: toolName))
+    }
+
+    func isCatalogServerConfigured(_ catalogServer: McpCatalogServer) -> Bool {
+        servers.contains {
+            McpCatalogUrlTemplate.matches(url: $0.url, template: catalogServer.url)
+        }
+    }
+
+    // MARK: - Catalog & Auth Probe
+
+    func loadCatalog(force: Bool = false) async {
+        if hasLoadedCatalog && !force {
+            return
+        }
+        guard !isLoadingCatalog else { return }
+        isLoadingCatalog = true
+        defer { isLoadingCatalog = false }
+
+        do {
+            let response = try await apiClient.getMcpCatalog()
+            isCatalogDisabled = !response.enabled
+            isCatalogStale = response.stale
+            if !response.enabled || response.servers.isEmpty {
+                applyFallbackCatalog()
+            } else {
+                catalogCategories = response.categories
+                catalogServers = response.servers
+                isCatalogUsingFallback = false
+            }
+            hasLoadedCatalog = true
+        } catch {
+            isCatalogDisabled = false
+            isCatalogStale = true
+            if catalogServers.isEmpty {
+                applyFallbackCatalog()
+            }
+            hasLoadedCatalog = true
+        }
+    }
+
+    func probeServer(url: String) async throws -> McpProbeResponse {
+        do {
+            return try await apiClient.probeMcpServer(url: url)
+        } catch let error {
+            throw McpEditorSubmissionError.message(
+                Self.formatError(error, fallbackKey: "settings.mcp.probe.error")
+            )
+        }
+    }
+
+    private func applyFallbackCatalog() {
+        catalogCategories = McpCatalogFallback.categories
+        catalogServers = McpCatalogFallback.servers { preset in
+            NSLocalizedString(preset.summaryLocalizationKey, comment: "")
+        }
+        isCatalogUsingFallback = true
     }
 
     // MARK: - List & Refresh
