@@ -62,6 +62,7 @@ struct ChatScreenView: View {
     @State private var shouldAutoFollowStream: Bool = true
     @State private var isUserScrolling: Bool = false
     @State private var isBottomSnapScheduled: Bool = false
+    @State private var isOverscrollClampScheduled: Bool = false
     @State private var isPendingScrollScheduled: Bool = false
     @State private var initialScrolledChatId: String?
     @State private var fallbackViewportHeight: CGFloat = 0
@@ -759,7 +760,7 @@ struct ChatScreenView: View {
                             .id("streaming-assistant-turn")
                         }
 
-                        if !viewModel.todos.isEmpty && !viewModel.isIncognito && !viewModel.hasVisibleGoalBanner {
+                        if viewModel.showsPersistedTodoCard {
                             TodoListCardView(todos: viewModel.todos)
                                 .id("chat-persisted-todos")
                         }
@@ -807,8 +808,13 @@ struct ChatScreenView: View {
                     .modifier(
                         LegacyHeightReaderModifier { height in
                             let grew = height > fallbackContentHeight + 1
+                            let shrank = fallbackContentHeight > 0 && height < fallbackContentHeight - 1
                             fallbackContentHeight = height
-                            updateFallbackOverflowState(proxy: proxy, shouldSnapToBottom: grew)
+                            updateFallbackOverflowState(
+                                proxy: proxy,
+                                shouldSnapToBottom: grew,
+                                contentShrank: shrank
+                            )
                         }
                     )
                 }
@@ -840,6 +846,7 @@ struct ChatScreenView: View {
                     shouldAutoFollowStream = true
                     isUserScrolling = false
                     isBottomSnapScheduled = false
+                    isOverscrollClampScheduled = false
                     isPendingScrollScheduled = false
                     fallbackContentHeight = 0
                 }
@@ -864,6 +871,13 @@ struct ChatScreenView: View {
                     if viewModel.pendingScrollTarget != nil {
                         performPendingScrollIfReady(proxy: proxy)
                     }
+                }
+                .onChange(of: viewModel.activeDisplayPendingRequests.map(\.id)) { oldIds, newIds in
+                    guard newIds.count < oldIds.count, viewModel.pendingScrollTarget == nil else { return }
+                    if newIds.isEmpty {
+                        shouldAutoFollowStream = true
+                    }
+                    scheduleOverscrollClamp(proxy: proxy, animated: true)
                 }
                 .onChange(of: viewModel.hasLoadedChatFromServer) { _, loaded in
                     if loaded && viewModel.pendingScrollTarget != nil {
@@ -922,10 +936,10 @@ struct ChatScreenView: View {
         new: ChatScrollMetrics,
         proxy: ScrollViewProxy
     ) {
-        let contentGrew = new.roundedContentHeight != old.roundedContentHeight
+        let contentHeightChanged = new.roundedContentHeight != old.roundedContentHeight
         let overflowChanged = new.isOverflowing != old.isOverflowing
         let bottomInsetIncreased = new.roundedBottomInset > old.roundedBottomInset
-        let layoutDrivenChange = contentGrew || overflowChanged || bottomInsetIncreased
+        let layoutDrivenChange = contentHeightChanged || overflowChanged || bottomInsetIncreased
 
         if isContentOverflowing != new.isOverflowing {
             isContentOverflowing = new.isOverflowing
@@ -946,6 +960,14 @@ struct ChatScreenView: View {
 
         if viewModel.pendingScrollTarget != nil {
             schedulePendingScroll(proxy: proxy)
+            return
+        }
+
+        if new.isOverscrolledPastBottom,
+           !isUserScrolling,
+           layoutDrivenChange || !old.isOverscrolledPastBottom
+        {
+            scheduleOverscrollClamp(proxy: proxy, animated: true)
             return
         }
 
@@ -996,7 +1018,38 @@ struct ChatScreenView: View {
         }
     }
 
-    private func updateFallbackOverflowState(proxy: ScrollViewProxy, shouldSnapToBottom: Bool) {
+    private func scheduleOverscrollClamp(proxy: ScrollViewProxy, animated: Bool) {
+        guard !isOverscrollClampScheduled else { return }
+        isOverscrollClampScheduled = true
+        let targetChatId = viewModel.chatId
+        DispatchQueue.main.async {
+            isOverscrollClampScheduled = false
+            guard viewModel.chatId == targetChatId,
+                  !isUserScrolling
+            else {
+                return
+            }
+            scrollToVisibleContentAfterShrink(proxy: proxy, animated: animated)
+        }
+    }
+
+    private func scrollToVisibleContentAfterShrink(proxy: ScrollViewProxy, animated: Bool) {
+        if isContentOverflowing {
+            scrollToBottom(proxy: proxy, animated: animated)
+        } else if animated && !reduceMotion {
+            withAnimation(.easeOut(duration: 0.2)) {
+                proxy.scrollTo(goalBannerAnchorID, anchor: .top)
+            }
+        } else {
+            proxy.scrollTo(goalBannerAnchorID, anchor: .top)
+        }
+    }
+
+    private func updateFallbackOverflowState(
+        proxy: ScrollViewProxy,
+        shouldSnapToBottom: Bool,
+        contentShrank: Bool = false
+    ) {
         let overflowing = fallbackViewportHeight > 0 && fallbackContentHeight > fallbackViewportHeight + 1
         let wasOverflowing = isContentOverflowing
         isContentOverflowing = overflowing
@@ -1004,6 +1057,9 @@ struct ChatScreenView: View {
         if !overflowing {
             isNearBottom = true
             shouldAutoFollowStream = true
+            if wasOverflowing || contentShrank {
+                scrollToVisibleContentAfterShrink(proxy: proxy, animated: true)
+            }
             return
         }
 
@@ -1016,7 +1072,7 @@ struct ChatScreenView: View {
             initialScrolledChatId = viewModel.chatId
             shouldAutoFollowStream = true
             scrollToBottom(proxy: proxy, animated: false)
-        } else if shouldAutoFollowStream && (!wasOverflowing || shouldSnapToBottom) {
+        } else if shouldAutoFollowStream && (!wasOverflowing || shouldSnapToBottom || contentShrank) {
             scrollToBottom(proxy: proxy, animated: false)
         }
     }
@@ -1230,6 +1286,7 @@ struct ChatScrollMetrics: Equatable {
     let isOverflowing: Bool
     let isNearBottom: Bool
     let needsBottomSnap: Bool
+    let isOverscrolledPastBottom: Bool
 
     @available(iOS 18.0, *)
     static func make(from geometry: ScrollGeometry) -> ChatScrollMetrics {
@@ -1238,13 +1295,15 @@ struct ChatScrollMetrics: Equatable {
         let maxScrolledY = max(0, geometry.contentSize.height - viewportHeight)
         let scrolledY = geometry.contentOffset.y + geometry.contentInsets.top
         let distanceFromBottom = max(0, maxScrolledY - scrolledY)
+        let overscrollPastBottom = max(0, scrolledY - maxScrolledY)
 
         return ChatScrollMetrics(
             roundedContentHeight: Int(geometry.contentSize.height.rounded()),
             roundedBottomInset: Int(geometry.contentInsets.bottom.rounded()),
             isOverflowing: isOverflowing,
             isNearBottom: !isOverflowing || distanceFromBottom <= 48,
-            needsBottomSnap: isOverflowing && distanceFromBottom > 4
+            needsBottomSnap: isOverflowing && distanceFromBottom > 4,
+            isOverscrolledPastBottom: viewportHeight > 0 && overscrollPastBottom > 4
         )
     }
 }

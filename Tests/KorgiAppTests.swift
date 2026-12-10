@@ -222,6 +222,7 @@ struct KorgiAppTests {
         #expect(shortMetrics.isOverflowing == false)
         #expect(shortMetrics.isNearBottom == true)
         #expect(shortMetrics.needsBottomSnap == false)
+        #expect(shortMetrics.isOverscrolledPastBottom == false)
 
         // Long chat at the very top.
         let longAtTop = ScrollGeometry(
@@ -234,6 +235,7 @@ struct KorgiAppTests {
         #expect(topMetrics.isOverflowing == true)
         #expect(topMetrics.isNearBottom == false)
         #expect(topMetrics.needsBottomSnap == true)
+        #expect(topMetrics.isOverscrolledPastBottom == false)
 
         // Long chat scrolled all the way to the bottom:
         // maxScrolledY = 1412 - 590 = 822 => contentOffset.y = 822 - 134 = 688.
@@ -247,6 +249,7 @@ struct KorgiAppTests {
         #expect(bottomMetrics.isOverflowing == true)
         #expect(bottomMetrics.isNearBottom == true)
         #expect(bottomMetrics.needsBottomSnap == false)
+        #expect(bottomMetrics.isOverscrolledPastBottom == false)
 
         // Long chat scrolled up by 100pt from bottom.
         let longScrolledUp = ScrollGeometry(
@@ -259,6 +262,32 @@ struct KorgiAppTests {
         #expect(scrolledUpMetrics.isOverflowing == true)
         #expect(scrolledUpMetrics.isNearBottom == false)
         #expect(scrolledUpMetrics.needsBottomSnap == true)
+        #expect(scrolledUpMetrics.isOverscrolledPastBottom == false)
+
+        // Short chat stranded past the bottom after tall cards collapse/disappear:
+        // maxScrolledY = 0, scrolledY = 176 + 134 = 310 (> 4pt past bottom).
+        let strandedShort = ScrollGeometry(
+            contentOffset: CGPoint(x: 0, y: 176),
+            contentSize: CGSize(width: 390, height: 220),
+            contentInsets: insets,
+            containerSize: viewport
+        )
+        let strandedShortMetrics = ChatScrollMetrics.make(from: strandedShort)
+        #expect(strandedShortMetrics.isOverflowing == false)
+        #expect(strandedShortMetrics.isOverscrolledPastBottom == true)
+
+        // Overflowing chat stranded past its new bottom after content shrinks:
+        // maxScrolledY = 800 - 590 = 210, scrolledY = 688 + 134 = 822 (> 4pt past bottom).
+        let strandedOverflowing = ScrollGeometry(
+            contentOffset: CGPoint(x: 0, y: 688),
+            contentSize: CGSize(width: 390, height: 800),
+            contentInsets: insets,
+            containerSize: viewport
+        )
+        let strandedOverflowMetrics = ChatScrollMetrics.make(from: strandedOverflowing)
+        #expect(strandedOverflowMetrics.isOverflowing == true)
+        #expect(strandedOverflowMetrics.isOverscrolledPastBottom == true)
+        #expect(strandedOverflowMetrics.needsBottomSnap == false)
     }
 
     // MARK: - Human-in-the-Loop ChatViewModel Tests
@@ -2522,6 +2551,7 @@ struct KorgiAppTests {
         try #require(vm.todos.count == 1)
         #expect(vm.todos[0].status == .completed)
         #expect(vm.todos[0].priority == .high)
+        #expect(vm.showsPersistedTodoCard == false)
 
         let storedAssistant = try #require(vm.storedMessages.last(where: { $0.role == .assistant }))
         let presentation = AssistantTurnPresentation.from(message: storedAssistant)
@@ -2530,6 +2560,253 @@ struct KorgiAppTests {
         try #require(presentation.botCalls.count == 1)
         #expect(presentation.botCalls[0].botName == "Ops")
         #expect(presentation.botCalls[0].answer == "All green")
+    }
+
+    @Test("Persisted todo card hides once a run finishes with all tasks resolved, and stays hidden across stale follow-up streams")
+    @MainActor
+    func showsPersistedTodoCardLifecycle() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+
+        func makeTodo(id: String, status: TodoStatus, position: Int) -> TodoItem {
+            TodoItem(
+                id: id,
+                content: "Task \(id)",
+                status: status,
+                priority: .high,
+                position: position,
+                createdAt: now,
+                updatedAt: now
+            )
+        }
+
+        // 1. Idle chat with all completed / cancelled todos (e.g. after a routine run) hides card.
+        let completedTodos = [
+            makeTodo(id: "t1", status: .completed, position: 0),
+            makeTodo(id: "t2", status: .cancelled, position: 1),
+        ]
+        let emptySession = AppMockURLProtocol.makeSession { Self.emptyOKResponse(for: $0) }
+        let (controller1, cleanup1) = try Self.makeMockController(urlSession: emptySession)
+        defer { cleanup1() }
+        let idleCompletedVM = ChatViewModel(
+            controller: controller1,
+            initialDetail: ChatDetail(
+                id: "chat-todo-done",
+                title: "Routine",
+                modelId: "anthropic/claude-sonnet-4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                todos: completedTodos
+            )
+        )
+        #expect(idleCompletedVM.showsPersistedTodoCard == false)
+
+        // 2. Idle chat with unfinished (.pending or .inProgress) todos keeps card visible.
+        for unfinishedStatus in [TodoStatus.pending, TodoStatus.inProgress] {
+            let mixedVM = ChatViewModel(
+                controller: controller1,
+                initialDetail: ChatDetail(
+                    id: "chat-todo-open-\(unfinishedStatus.rawValue)",
+                    title: "Open Tasks",
+                    modelId: "anthropic/claude-sonnet-4",
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now,
+                    messages: [],
+                    todos: [
+                        makeTodo(id: "t1", status: .completed, position: 0),
+                        makeTodo(id: "t2", status: unfinishedStatus, position: 1),
+                    ]
+                )
+            )
+            #expect(mixedVM.showsPersistedTodoCard == true)
+        }
+
+        // 3. Incognito chat or chat with a visible goal banner never shows the standalone card.
+        let incognitoVM = ChatViewModel(
+            controller: controller1,
+            initialDetail: ChatDetail(
+                id: "chat-todo-incog",
+                title: "Incognito",
+                modelId: "anthropic/claude-sonnet-4",
+                isIncognito: true,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                todos: [makeTodo(id: "t1", status: .inProgress, position: 0)]
+            )
+        )
+        #expect(incognitoVM.showsPersistedTodoCard == false)
+
+        let goalBannerVM = ChatViewModel(
+            controller: controller1,
+            initialDetail: ChatDetail(
+                id: "chat-todo-goal",
+                title: "Goal Chat",
+                modelId: "anthropic/claude-sonnet-4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                todos: [makeTodo(id: "t1", status: .inProgress, position: 0)],
+                activeGoal: GoalDetail(
+                    id: "goal-1",
+                    chatId: "chat-todo-goal",
+                    objective: "Ship fix",
+                    status: .active,
+                    maxCostUsd: 5.0,
+                    maxSteps: 100,
+                    maxDurationSeconds: 1800,
+                    costUsd: 0.1,
+                    totalSteps: 2,
+                    totalTokens: 500,
+                    runsCount: 1,
+                    stagnantRuns: 0,
+                    elapsedSeconds: 10,
+                    startedAt: now,
+                    createdAt: now,
+                    updatedAt: now
+                )
+            )
+        )
+        #expect(goalBannerVM.hasVisibleGoalBanner == true)
+        #expect(goalBannerVM.showsPersistedTodoCard == false)
+
+        // 4. Streaming turn that receives data-todo with all completed todos shows card live,
+        //    then hides it once the turn finishes; a subsequent stream without data-todo keeps it hidden.
+        let sendIndex = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let releaseStream = DispatchSemaphore(value: 0)
+        let streamStarted = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        let streamSession = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST" && path == "/api/v1/chats/chat-todo-stream/messages" {
+                let turn = sendIndex.withLock { idx -> Int in
+                    idx += 1
+                    return idx
+                }
+                if turn == 1 {
+                    let sse = [
+                        #"data: {"type":"start","messageId":"msg-todo-1"}"#,
+                        #"data: {"type":"data-todo","id":"todo:chat-todo-stream","data":{"id":"todo:chat-todo-stream","chatId":"chat-todo-stream","todos":[{"id":"td-1","content":"Run checks","status":"completed","priority":"high","position":0}]}}"#,
+                        #"data: {"type":"text-start","id":"t1"}"#,
+                        #"data: {"type":"text-delta","id":"t1","delta":"Done."}"#,
+                        #"data: {"type":"text-end","id":"t1"}"#,
+                        #"data: {"type":"finish","finishReason":"stop"}"#,
+                        "data: [DONE]",
+                        "",
+                    ].joined(separator: "\n\n")
+                    streamStarted.withLock { $0 = true }
+                    _ = releaseStream.wait(timeout: .now() + 5)
+                    return (
+                        HTTPURLResponse(
+                            url: request.url!,
+                            statusCode: 200,
+                            httpVersion: nil,
+                            headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-td-1"]
+                        )!,
+                        Data(sse.utf8)
+                    )
+                } else {
+                    let sse = [
+                        #"data: {"type":"start","messageId":"msg-todo-2"}"#,
+                        #"data: {"type":"text-start","id":"t2"}"#,
+                        #"data: {"type":"text-delta","id":"t2","delta":"Follow up."}"#,
+                        #"data: {"type":"text-end","id":"t2"}"#,
+                        #"data: {"type":"finish","finishReason":"stop"}"#,
+                        "data: [DONE]",
+                        "",
+                    ].joined(separator: "\n\n")
+                    streamStarted.withLock { $0 = true }
+                    _ = releaseStream.wait(timeout: .now() + 5)
+                    return (
+                        HTTPURLResponse(
+                            url: request.url!,
+                            statusCode: 200,
+                            httpVersion: nil,
+                            headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-td-2"]
+                        )!,
+                        Data(sse.utf8)
+                    )
+                }
+            }
+            if request.httpMethod == "GET" && path == "/api/v1/chats/chat-todo-stream" {
+                let json = """
+                {
+                  "id": "chat-todo-stream",
+                  "title": "Todo Stream",
+                  "modelId": "anthropic/claude-sonnet-4",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-04T10:00:00Z",
+                  "updatedAt": "2026-12-04T10:01:00Z",
+                  "messages": [
+                    {"id":"u-1","role":"user","parts":[{"type":"text","text":"First"}],"runId":"run-td-1","isForked":false},
+                    {"id":"msg-todo-1","role":"assistant","parts":[{"type":"text","text":"Done."}],"metadata":{"runStatus":"completed"},"runId":"run-td-1","isForked":false}
+                  ],
+                  "todos": [
+                    {"id":"td-1","content":"Run checks","status":"completed","priority":"high","position":0,"createdAt":"2026-12-04T10:00:00Z","updatedAt":"2026-12-04T10:01:00Z"}
+                  ]
+                }
+                """
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(json.utf8)
+                )
+            }
+            return Self.emptyOKResponse(for: request)
+        }
+
+        let (streamController, cleanupStream) = try Self.makeMockController(urlSession: streamSession)
+        defer {
+            releaseStream.signal()
+            releaseStream.signal()
+            cleanupStream()
+        }
+
+        let streamVM = ChatViewModel(controller: streamController, chatId: "chat-todo-stream")
+        let send1Task = Task { await streamVM.sendPrompt("First") }
+        for _ in 0..<200 {
+            if streamStarted.withLock({ $0 }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        releaseStream.signal()
+        await send1Task.value
+        await streamVM.waitForActiveStream()
+
+        // After turn 1 completes with all completed todos, the persisted card is hidden.
+        try #require(streamVM.todos.count == 1)
+        #expect(streamVM.todos[0].status == .completed)
+        #expect(streamVM.showsPersistedTodoCard == false)
+
+        // Check active stream with hasReceivedTodos == true shows the card while streaming.
+        let chunk = try StreamChunk.decode(
+            from: #"{"type":"data-todo","id":"todo:chat-todo-stream","data":{"id":"todo:chat-todo-stream","chatId":"chat-todo-stream","todos":[{"id":"td-1","content":"Run checks","status":"completed","priority":"high","position":0}]}}"#
+        )
+        var liveCompletedTurn = StreamingTurnState(runId: "run-live", runStatus: .running)
+        ChatStreamReducer.reduce(&liveCompletedTurn, chunk: chunk)
+        #expect(liveCompletedTurn.hasReceivedTodos == true)
+
+        // Start turn 2 (which does NOT emit data-todo) and ensure stale completed todos stay hidden while streaming.
+        streamStarted.withLock { $0 = false }
+        let send2Task = Task { await streamVM.sendPrompt("Second") }
+        for _ in 0..<200 {
+            if streamStarted.withLock({ $0 }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(streamVM.isStreaming == true)
+        #expect(streamVM.streamingTurn?.hasReceivedTodos == false)
+        #expect(streamVM.showsPersistedTodoCard == false)
+
+        releaseStream.signal()
+        await send2Task.value
+        await streamVM.waitForActiveStream()
+        #expect(streamVM.showsPersistedTodoCard == false)
     }
 
     @Test("ChatViewModel hides duplicate or empty waiting assistant rows and suppresses actions on mid-turn messages")
