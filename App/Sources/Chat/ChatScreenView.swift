@@ -58,6 +58,7 @@ struct ChatScreenView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var incognitoHeroSize: CGFloat = 42
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @State private var isNearBottom: Bool = true
+    @State private var isOverscrolledPastBottom: Bool = false
     @State private var isContentOverflowing: Bool = false
     @State private var shouldAutoFollowStream: Bool = true
     @State private var isUserScrolling: Bool = false
@@ -843,6 +844,7 @@ struct ChatScreenView: View {
                     initialScrolledChatId = nil
                     isContentOverflowing = false
                     isNearBottom = true
+                    isOverscrolledPastBottom = false
                     shouldAutoFollowStream = true
                     isUserScrolling = false
                     isBottomSnapScheduled = false
@@ -874,10 +876,12 @@ struct ChatScreenView: View {
                 }
                 .onChange(of: viewModel.activeDisplayPendingRequests.map(\.id)) { oldIds, newIds in
                     guard newIds.count < oldIds.count, viewModel.pendingScrollTarget == nil else { return }
-                    if newIds.isEmpty {
+                    if newIds.isEmpty && (isNearBottom || isOverscrolledPastBottom || viewModel.isStreaming) {
                         shouldAutoFollowStream = true
                     }
-                    scheduleOverscrollClamp(proxy: proxy, animated: true)
+                    if shouldAutoFollowStream || isOverscrolledPastBottom || !isContentOverflowing {
+                        scheduleOverscrollClamp(proxy: proxy, animated: true)
+                    }
                 }
                 .onChange(of: viewModel.hasLoadedChatFromServer) { _, loaded in
                     if loaded && viewModel.pendingScrollTarget != nil {
@@ -946,6 +950,9 @@ struct ChatScreenView: View {
         }
         if isNearBottom != new.isNearBottom {
             isNearBottom = new.isNearBottom
+        }
+        if isOverscrolledPastBottom != new.isOverscrolledPastBottom {
+            isOverscrolledPastBottom = new.isOverscrolledPastBottom
         }
 
         if new.isNearBottom {
@@ -1025,7 +1032,8 @@ struct ChatScreenView: View {
         DispatchQueue.main.async {
             isOverscrollClampScheduled = false
             guard viewModel.chatId == targetChatId,
-                  !isUserScrolling
+                  !isUserScrolling,
+                  !isContentOverflowing || isOverscrolledPastBottom || shouldAutoFollowStream
             else {
                 return
             }
