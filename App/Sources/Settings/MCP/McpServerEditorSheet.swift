@@ -40,6 +40,8 @@ struct McpServerEditorSheet: View {
     @State private var headerRows: [McpHeaderDraftRow] = []
     @State private var isSaving: Bool = false
     @State private var isProbing: Bool = false
+    @State private var probeInputGeneration: Int = 0
+    @State private var isApplyingProbeResult: Bool = false
     @State private var probeBanner: McpBannerMessage?
     @State private var errorMessage: String?
 
@@ -231,7 +233,15 @@ struct McpServerEditorSheet: View {
             }
         }
         .presentationCornerRadius(28)
+        .onChange(of: url) { _, _ in
+            probeInputGeneration += 1
+            probeBanner = nil
+        }
         .onChange(of: authType) { _, newType in
+            if !isApplyingProbeResult {
+                probeInputGeneration += 1
+                probeBanner = nil
+            }
             if newType == .headers && headerRows.isEmpty {
                 headerRows.append(McpHeaderDraftRow())
             }
@@ -562,6 +572,7 @@ struct McpServerEditorSheet: View {
     private func runProbe() async {
         guard let onProbe, canProbeURL else { return }
         let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        let startGeneration = probeInputGeneration
         isProbing = true
         probeBanner = nil
         errorMessage = nil
@@ -569,6 +580,7 @@ struct McpServerEditorSheet: View {
 
         do {
             let result = try await onProbe(trimmedURL)
+            guard probeInputGeneration == startGeneration else { return }
             if !result.reachable {
                 probeBanner = McpBannerMessage(
                     text: result.error ?? NSLocalizedString("settings.mcp.probe.unreachable", comment: ""),
@@ -577,7 +589,9 @@ struct McpServerEditorSheet: View {
                 return
             }
             if let detected = result.detectedAuthType {
+                isApplyingProbeResult = true
                 authType = detected
+                isApplyingProbeResult = false
                 switch detected {
                 case .oauth:
                     probeBanner = McpBannerMessage(
@@ -602,6 +616,7 @@ struct McpServerEditorSheet: View {
                 }
             }
         } catch {
+            guard probeInputGeneration == startGeneration else { return }
             probeBanner = McpBannerMessage(text: error.localizedDescription, tone: .error)
         }
     }
@@ -612,7 +627,7 @@ struct McpServerEditorSheet: View {
         guard !isSaving else { return }
         errorMessage = nil
 
-        if let urlTemplate {
+        if let urlTemplate, !McpCatalogUrlTemplate.extractVariableNames(from: url).isEmpty {
             let missing = McpCatalogUrlTemplate.missingRequiredVariables(
                 template: urlTemplate,
                 specs: urlVariableSpecs,

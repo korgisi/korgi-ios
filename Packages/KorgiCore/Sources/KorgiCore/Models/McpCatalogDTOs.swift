@@ -308,6 +308,44 @@ public enum McpCatalogUrlTemplate {
             return trimmed.isEmpty
         }
     }
+
+    /// Returns `true` when `url` matches `template` (either directly or as a resolved instance
+    /// of its `{var}` placeholders), ignoring case and trailing slashes.
+    public static func matches(url: String, template: String) -> Bool {
+        let normURL = normalizeForComparison(url)
+        let normTemplate = normalizeForComparison(template)
+        if normURL == normTemplate {
+            return true
+        }
+        let placeholders = /\{[A-Za-z0-9_.-]+\}/
+        guard normTemplate.firstMatch(of: placeholders) != nil else {
+            return false
+        }
+
+        var regexPattern = "^"
+        var cursor = normTemplate.startIndex
+        for match in normTemplate.matches(of: placeholders) {
+            let literal = String(normTemplate[cursor..<match.range.lowerBound])
+            regexPattern += NSRegularExpression.escapedPattern(for: literal)
+            regexPattern += "[^/?#]+"
+            cursor = match.range.upperBound
+        }
+        let tail = String(normTemplate[cursor..<normTemplate.endIndex])
+        regexPattern += NSRegularExpression.escapedPattern(for: tail)
+        regexPattern += "$"
+
+        guard let regex = try? NSRegularExpression(pattern: regexPattern, options: []) else {
+            return false
+        }
+        let range = NSRange(normURL.startIndex..<normURL.endIndex, in: normURL)
+        return regex.firstMatch(in: normURL, options: [], range: range) != nil
+    }
+
+    private static func normalizeForComparison(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
 }
 
 /// Offline fallback catalog built from the 7 bundled remote presets when the

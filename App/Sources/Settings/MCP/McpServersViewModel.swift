@@ -95,8 +95,9 @@ final class McpServersViewModel {
     }
 
     func isCatalogServerConfigured(_ catalogServer: McpCatalogServer) -> Bool {
-        let target = Self.normalizedComparisonURL(catalogServer.url)
-        return servers.contains { Self.normalizedComparisonURL($0.url) == target }
+        servers.contains {
+            McpCatalogUrlTemplate.matches(url: $0.url, template: catalogServer.url)
+        }
     }
 
     // MARK: - Catalog & Auth Probe
@@ -147,12 +148,6 @@ final class McpServersViewModel {
             NSLocalizedString(preset.summaryLocalizationKey, comment: "")
         }
         isCatalogUsingFallback = true
-    }
-
-    private static func normalizedComparisonURL(_ raw: String) -> String {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
     // MARK: - List & Refresh

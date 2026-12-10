@@ -124,6 +124,53 @@ struct McpCatalogTests {
         #expect(missing == ["org", "region"])
     }
 
+    @Test("URL template matches both exact URLs and resolved template instances")
+    func matchesResolvedTemplateUrls() {
+        #expect(
+            McpCatalogUrlTemplate.matches(
+                url: "https://mcp.tavily.com/mcp",
+                template: "https://mcp.tavily.com/mcp/"
+            )
+        )
+        #expect(
+            McpCatalogUrlTemplate.matches(
+                url: "https://mcp.acme.com/us/mcp",
+                template: "https://mcp.acme.com/{region}/mcp"
+            )
+        )
+        #expect(
+            !McpCatalogUrlTemplate.matches(
+                url: "https://mcp.other.com/us/mcp",
+                template: "https://mcp.acme.com/{region}/mcp"
+            )
+        )
+    }
+
+    @Test("Optional blank catalog headers are omitted while required blank headers fail")
+    func optionalCatalogHeaderValidation() {
+        let requiredTemplate = McpCatalogHeaderTemplate(
+            name: "Authorization",
+            required: true,
+            secret: true
+        )
+        let optionalTemplate = McpCatalogHeaderTemplate(
+            name: "X-Workspace",
+            required: false,
+            secret: false
+        )
+
+        var reqRow = McpHeaderDraftRow.fromCatalogTemplate(requiredTemplate)
+        reqRow.value = "Bearer tok"
+        let optRow = McpHeaderDraftRow.fromCatalogTemplate(optionalTemplate)
+
+        let okResult = McpServerValidator.buildCreateHeaders(from: [reqRow, optRow])
+        #expect(okResult == .success(["Authorization": "Bearer tok"]))
+
+        let blankReqRow = McpHeaderDraftRow.fromCatalogTemplate(requiredTemplate)
+        let failResult = McpServerValidator.buildCreateHeaders(from: [blankReqRow, optRow])
+        #expect(failResult == .failure(.emptyHeaderValue("Authorization")))
+    }
+
     @Test("Offline fallback converts built-in presets excluding custom")
     func offlineFallbackServers() {
         let fallback = McpCatalogFallback.servers()

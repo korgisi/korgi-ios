@@ -128,6 +128,11 @@ struct McpDiscoverView: View {
         .task {
             await viewModel.loadCatalog()
         }
+        .onChange(of: viewModel.catalogCategories) { _, categories in
+            if let selectedCategoryId, !categories.contains(where: { $0.id == selectedCategoryId }) {
+                self.selectedCategoryId = nil
+            }
+        }
         .sheet(item: $selectedCatalogServer) { server in
             McpServerEditorSheet(
                 mode: .createFromCatalog(server),

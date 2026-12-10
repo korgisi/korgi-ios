@@ -173,6 +173,8 @@ public struct McpHeaderDraftRow: Equatable, Hashable, Sendable, Identifiable {
     public let fieldDescription: String?
     /// Whether the header value should use masked secure entry.
     public let isSecret: Bool
+    /// Whether this header must be populated on creation (`false` allows omitting blank optional catalog headers).
+    public let isRequired: Bool
     /// When editing an existing header, marks the key for deletion (`null` in `PATCH` body).
     public var isMarkedForRemoval: Bool
 
@@ -188,6 +190,7 @@ public struct McpHeaderDraftRow: Equatable, Hashable, Sendable, Identifiable {
         valuePlaceholder: String? = nil,
         fieldDescription: String? = nil,
         isSecret: Bool = true,
+        isRequired: Bool = true,
         isMarkedForRemoval: Bool = false
     ) {
         self.id = id
@@ -197,6 +200,7 @@ public struct McpHeaderDraftRow: Equatable, Hashable, Sendable, Identifiable {
         self.valuePlaceholder = valuePlaceholder
         self.fieldDescription = fieldDescription
         self.isSecret = isSecret
+        self.isRequired = isRequired
         self.isMarkedForRemoval = isMarkedForRemoval
     }
 
@@ -215,7 +219,8 @@ public struct McpHeaderDraftRow: Equatable, Hashable, Sendable, Identifiable {
             value: "",
             existingMaskedPreview: nil,
             valuePlaceholder: template.valuePlaceholder,
-            isSecret: true
+            isSecret: true,
+            isRequired: true
         )
     }
 
@@ -226,7 +231,8 @@ public struct McpHeaderDraftRow: Equatable, Hashable, Sendable, Identifiable {
             existingMaskedPreview: nil,
             valuePlaceholder: template.placeholder,
             fieldDescription: template.description,
-            isSecret: template.secret
+            isSecret: template.secret,
+            isRequired: template.required
         )
     }
 }
@@ -341,6 +347,9 @@ public enum McpServerValidator {
             if key.isEmpty && value.isEmpty {
                 continue
             }
+            if !row.isRequired && value.isEmpty {
+                continue
+            }
             if key.isEmpty {
                 return .failure(.emptyHeaderName)
             }
@@ -415,6 +424,9 @@ public enum McpServerValidator {
             let value = row.value.trimmingCharacters(in: .whitespacesAndNewlines)
 
             if key.isEmpty && value.isEmpty {
+                continue
+            }
+            if !row.isRequired && value.isEmpty {
                 continue
             }
             if key.isEmpty {
