@@ -2,8 +2,8 @@ import KorgiCore
 import SwiftUI
 
 /// Renders a stored `ChatMessage` (`user`, `assistant`, or `data`) with
-/// attachments, scheduled-trigger pills, compaction dividers, stop-reason footers, and a single
-/// per-message action row (Copy, Retry, Branch, Bookmark, More/Inspect Run, Sources).
+/// attachments, scheduled-trigger pills, compaction dividers, stop-reason footers,
+/// inline Sources chips, and long-press context menu actions.
 struct StoredMessageRow: View {
     let message: ChatMessage
     let transferManager: AttachmentTransferManager
@@ -20,6 +20,7 @@ struct StoredMessageRow: View {
     var thoughtDurationSeconds: Int? = nil
     var failedTurnErrorText: String? = nil
     var onCopyMessage: ((ChatMessage) -> Void)? = nil
+    var onSelectText: ((ChatMessage) -> Void)? = nil
     var onRetryMessage: ((ChatMessage) -> Void)? = nil
     var onBranchMessage: ((ChatMessage) -> Void)? = nil
     var onToggleBookmark: ((ChatMessage) -> Void)? = nil
@@ -41,7 +42,10 @@ struct StoredMessageRow: View {
     // MARK: - User Bubble (Right-Aligned)
 
     private var userBubble: some View {
-        HStack {
+        let canCopy = !combinedText.isEmpty && onCopyMessage != nil
+        let canSelectText = !combinedText.isEmpty && onSelectText != nil
+
+        return HStack {
             Spacer(minLength: 48)
             VStack(alignment: .trailing, spacing: 6) {
                 let attachments = fileAttachments
@@ -58,10 +62,19 @@ struct StoredMessageRow: View {
                     Text(combinedText)
                         .font(.body)
                         .foregroundStyle(.white)
-                        .textSelection(.enabled)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .background(KorgiTheme.primary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .modifier(
+                            UserMessageContextMenuModifier(
+                                enabled: canCopy || canSelectText,
+                                canCopy: canCopy,
+                                canSelectText: canSelectText,
+                                onCopy: { onCopyMessage?(message) },
+                                onSelectText: { onSelectText?(message) }
+                            )
+                        )
                 }
             }
         }
@@ -117,6 +130,7 @@ struct StoredMessageRow: View {
     private var assistantMessageView: some View {
         let presentation = AssistantTurnPresentation.from(message: message, knownBots: knownBots)
         let copyAllowed = showAssistantActions && message.role == .assistant && !combinedText.isEmpty && onCopyMessage != nil
+        let selectTextAllowed = showAssistantActions && message.role == .assistant && !combinedText.isEmpty && onSelectText != nil
         let retryAllowed = showAssistantActions && message.role == .assistant && canRetry && onRetryMessage != nil
         let branchAllowed = showAssistantActions && message.role == .assistant && canBranch && !isIncognito && onBranchMessage != nil
         let bookmarkAllowed = showAssistantActions && message.role == .assistant && message.canBookmark(inIncognitoChat: isIncognito) && onToggleBookmark != nil
@@ -135,7 +149,10 @@ struct StoredMessageRow: View {
             }
 
             if !combinedText.isEmpty {
-                MarkdownMessageView(markdown: combinedText)
+                MarkdownMessageView(
+                    markdown: combinedText,
+                    enableInlineTextSelection: !showAssistantActions
+                )
             }
 
             let attachments = fileAttachments
@@ -160,17 +177,14 @@ struct StoredMessageRow: View {
                 )
             }
 
-            if copyAllowed || retryAllowed || branchAllowed || bookmarkAllowed || inspectAllowed || sourcesAllowed {
-                assistantActionBar(
-                    presentation: presentation,
-                    canCopy: copyAllowed,
-                    canRetry: retryAllowed,
-                    canBranch: branchAllowed,
-                    canBookmark: bookmarkAllowed,
-                    canInspectRun: inspectAllowed,
-                    canOpenActivity: showAssistantActions && message.role == .assistant && activityAllowed,
-                    sources: sourcesAllowed ? presentation.sources : []
-                )
+            if sourcesAllowed, let onOpenSources {
+                HStack {
+                    SourcesActionButton(sources: presentation.sources) {
+                        onOpenSources(presentation.sources)
+                    }
+                    Spacer()
+                }
+                .padding(.top, -4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -178,6 +192,7 @@ struct StoredMessageRow: View {
             AssistantMessageContextMenuModifier(
                 enabled: showAssistantActions && message.role == .assistant,
                 canCopy: copyAllowed,
+                canSelectText: selectTextAllowed,
                 canRetry: retryAllowed && !isOffline,
                 canBranch: branchAllowed && !isOffline && !isBranching,
                 canBookmark: bookmarkAllowed && !isOffline,
@@ -185,6 +200,7 @@ struct StoredMessageRow: View {
                 canOpenActivity: activityAllowed,
                 isBookmarked: message.isBookmarked,
                 onCopy: { onCopyMessage?(message) },
+                onSelectText: { onSelectText?(message) },
                 onRetry: { onRetryMessage?(message) },
                 onBranch: { onBranchMessage?(message) },
                 onToggleBookmark: { onToggleBookmark?(message) },
@@ -198,198 +214,6 @@ struct StoredMessageRow: View {
                 }
             )
         )
-    }
-
-    @ViewBuilder
-    private func assistantActionBar(
-        presentation: AssistantTurnPresentation,
-        canCopy: Bool,
-        canRetry: Bool,
-        canBranch: Bool,
-        canBookmark: Bool,
-        canInspectRun: Bool,
-        canOpenActivity: Bool,
-        sources: [SourceCitation]
-    ) -> some View {
-        let hasSources = !sources.isEmpty && onOpenSources != nil
-        if canCopy || canRetry || canBranch || canBookmark || canInspectRun || canOpenActivity || hasSources {
-            HStack(spacing: 2) {
-                if canCopy {
-                    Button {
-                        onCopyMessage?(message)
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(KorgiTheme.textMuted)
-                            .frame(minWidth: 36, minHeight: 40)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(NSLocalizedString("chat.code.copy", comment: ""))
-                    .accessibilityIdentifier("chat.message.action.copy")
-                }
-
-                if canRetry {
-                    Button {
-                        onRetryMessage?(message)
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(KorgiTheme.textMuted)
-                            .frame(minWidth: 36, minHeight: 40)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isOffline)
-                    .opacity(isOffline ? 0.45 : 1)
-                    .accessibilityLabel(NSLocalizedString("chat.action.retry", comment: ""))
-                    .accessibilityIdentifier("chat.message.action.retry")
-                }
-
-                if canBranch {
-                    Button {
-                        onBranchMessage?(message)
-                    } label: {
-                        Group {
-                            if isBranching {
-                                ProgressView()
-                                    .controlSize(.mini)
-                            } else {
-                                Image(systemName: "arrow.triangle.branch")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(KorgiTheme.textMuted)
-                            }
-                        }
-                        .frame(minWidth: 36, minHeight: 40)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isOffline || isBranching)
-                    .opacity(isOffline ? 0.45 : 1)
-                    .accessibilityLabel(NSLocalizedString("chat.action.branch", comment: ""))
-                    .accessibilityIdentifier("chat.message.action.branch")
-                }
-
-                if canBookmark {
-                    Button {
-                        onToggleBookmark?(message)
-                    } label: {
-                        Image(systemName: message.isBookmarked ? "bookmark.fill" : "bookmark")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(message.isBookmarked ? KorgiTheme.primary : KorgiTheme.textMuted)
-                            .frame(minWidth: 36, minHeight: 40)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isOffline)
-                    .opacity(isOffline ? 0.45 : 1)
-                    .accessibilityLabel(
-                        message.isBookmarked
-                            ? NSLocalizedString("bookmarks.action.remove", comment: "")
-                            : NSLocalizedString("chat.bookmark.add", comment: "")
-                    )
-                    .accessibilityIdentifier("chat.message.action.bookmark")
-                }
-
-                if (canInspectRun && message.runId != nil) || canOpenActivity {
-                    Menu {
-                        if canOpenActivity {
-                            Button {
-                                onOpenActivity?(presentation)
-                            } label: {
-                                Label(
-                                    NSLocalizedString("chat.activity.action.view_details", comment: ""),
-                                    systemImage: "list.bullet.rectangle.portrait"
-                                )
-                            }
-                        }
-
-                        if canInspectRun, let runId = message.runId {
-                            Button {
-                                onInspectRun?(runId)
-                            } label: {
-                                Label(
-                                    NSLocalizedString("chat.action.inspect_run", comment: ""),
-                                    systemImage: "gauge.with.dots.needle.33percent"
-                                )
-                            }
-                            .disabled(isOffline)
-                        }
-
-                        if canCopy {
-                            Button {
-                                onCopyMessage?(message)
-                            } label: {
-                                Label(
-                                    NSLocalizedString("chat.code.copy", comment: ""),
-                                    systemImage: "doc.on.doc"
-                                )
-                            }
-                        }
-
-                        if canRetry {
-                            Button {
-                                onRetryMessage?(message)
-                            } label: {
-                                Label(
-                                    NSLocalizedString("chat.action.retry", comment: ""),
-                                    systemImage: "arrow.clockwise"
-                                )
-                            }
-                            .disabled(isOffline)
-                        }
-
-                        if canBranch {
-                            Button {
-                                onBranchMessage?(message)
-                            } label: {
-                                Label(
-                                    NSLocalizedString("chat.action.branch", comment: ""),
-                                    systemImage: "arrow.triangle.branch"
-                                )
-                            }
-                            .disabled(isOffline || isBranching)
-                        }
-
-                        if canBookmark {
-                            Button {
-                                onToggleBookmark?(message)
-                            } label: {
-                                Label(
-                                    message.isBookmarked
-                                        ? NSLocalizedString("bookmarks.action.remove", comment: "")
-                                        : NSLocalizedString("chat.bookmark.add", comment: ""),
-                                    systemImage: message.isBookmarked ? "bookmark.slash" : "bookmark"
-                                )
-                            }
-                            .disabled(isOffline)
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(KorgiTheme.textMuted)
-                            .frame(minWidth: 36, minHeight: 40)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(NSLocalizedString("chat.action.more", comment: ""))
-                    .accessibilityIdentifier("chat.message.action.more")
-                }
-
-                if hasSources, let onOpenSources {
-                    if canCopy || canRetry || canBranch || canBookmark || canInspectRun {
-                        Spacer(minLength: 6)
-                    }
-                    SourcesActionButton(sources: sources) {
-                        onOpenSources(sources)
-                    }
-                }
-
-                if !hasSources {
-                    Spacer()
-                }
-            }
-            .padding(.top, -6)
-        }
     }
 
     // MARK: - Helpers
@@ -602,9 +426,44 @@ enum ChatStopReasonFormatter {
     }
 }
 
+private struct UserMessageContextMenuModifier: ViewModifier {
+    let enabled: Bool
+    let canCopy: Bool
+    let canSelectText: Bool
+    let onCopy: () -> Void
+    let onSelectText: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled && (canCopy || canSelectText) {
+            content.contextMenu {
+                if canCopy {
+                    Button(action: onCopy) {
+                        Label(
+                            NSLocalizedString("chat.code.copy", comment: ""),
+                            systemImage: "doc.on.doc"
+                        )
+                    }
+                }
+                if canSelectText {
+                    Button(action: onSelectText) {
+                        Label(
+                            NSLocalizedString("chat.action.select_text", comment: ""),
+                            systemImage: "selection.pin.in.out"
+                        )
+                    }
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 private struct AssistantMessageContextMenuModifier: ViewModifier {
     let enabled: Bool
     let canCopy: Bool
+    let canSelectText: Bool
     let canRetry: Bool
     let canBranch: Bool
     let canBookmark: Bool
@@ -612,6 +471,7 @@ private struct AssistantMessageContextMenuModifier: ViewModifier {
     let canOpenActivity: Bool
     let isBookmarked: Bool
     let onCopy: () -> Void
+    let onSelectText: () -> Void
     let onRetry: () -> Void
     let onBranch: () -> Void
     let onToggleBookmark: () -> Void
@@ -620,13 +480,21 @@ private struct AssistantMessageContextMenuModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if enabled && (canCopy || canRetry || canBranch || canBookmark || canInspectRun || canOpenActivity) {
+        if enabled && (canCopy || canSelectText || canRetry || canBranch || canBookmark || canInspectRun || canOpenActivity) {
             content.contextMenu {
                 if canCopy {
                     Button(action: onCopy) {
                         Label(
                             NSLocalizedString("chat.code.copy", comment: ""),
                             systemImage: "doc.on.doc"
+                        )
+                    }
+                }
+                if canSelectText {
+                    Button(action: onSelectText) {
+                        Label(
+                            NSLocalizedString("chat.action.select_text", comment: ""),
+                            systemImage: "selection.pin.in.out"
                         )
                     }
                 }

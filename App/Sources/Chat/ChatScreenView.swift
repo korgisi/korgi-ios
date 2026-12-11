@@ -26,6 +26,7 @@ private enum ActiveChatDetailSheet: Identifiable {
     case sources(id: UUID, items: [SourceCitation])
     case storedActivity(id: UUID, presentation: AssistantTurnPresentation, runId: String?, canInspectRun: Bool)
     case liveActivity
+    case selectText(id: UUID, text: String)
 
     var id: String {
         switch self {
@@ -33,6 +34,7 @@ private enum ActiveChatDetailSheet: Identifiable {
         case .sources(let id, _): "sources:\(id.uuidString)"
         case .storedActivity(let id, _, _, _): "activity:\(id.uuidString)"
         case .liveActivity: "activity:live"
+        case .selectText(let id, _): "select-text:\(id.uuidString)"
         }
     }
 }
@@ -472,6 +474,17 @@ struct ChatScreenView: View {
                     viewModel: viewModel,
                     controller: controller
                 )
+            case .selectText(_, let text):
+                SelectMessageTextSheetView(text: text) {
+                    UIPasteboard.general.string = text
+                    if hapticsEnabled {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    }
+                    viewModel.showToast(
+                        NSLocalizedString("chat.code.copied", comment: ""),
+                        systemImage: "checkmark"
+                    )
+                }
             }
         }
         .alert(
@@ -688,6 +701,14 @@ struct ChatScreenView: View {
                                         NSLocalizedString("chat.code.copied", comment: ""),
                                         systemImage: "checkmark"
                                     )
+                                },
+                                onSelectText: { msg in
+                                    let text = msg.plainTextContent
+                                    guard !text.isEmpty else { return }
+                                    if hapticsEnabled {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    }
+                                    activeDetailSheet = .selectText(id: UUID(), text: text)
                                 },
                                 onRetryMessage: { msg in
                                     if hapticsEnabled {
