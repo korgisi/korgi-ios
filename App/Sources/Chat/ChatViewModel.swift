@@ -265,6 +265,21 @@ final class ChatViewModel {
         GoalTodoProgress.from(todos: todos)
     }
 
+    /// Shows the standalone Tasks card below the conversation only while there is unfinished work
+    /// or the currently streaming turn actively updated the todo list. Once a turn finishes with
+    /// all tasks resolved, the checklist remains viewable inside the turn's Activity sheet instead
+    /// of lingering at the bottom of the chat.
+    var showsPersistedTodoCard: Bool {
+        guard !todos.isEmpty, !isIncognito, !hasVisibleGoalBanner else { return false }
+        let hasUnfinishedTodos = todos.contains { item in
+            item.status != .completed && item.status != .cancelled
+        }
+        if hasUnfinishedTodos {
+            return true
+        }
+        return isStreaming && (streamingTurn?.hasReceivedTodos == true)
+    }
+
     var canSendCurrentMessage: Bool {
         let hasText = !composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasUploadedFiles = !uploadedAttachments.isEmpty
