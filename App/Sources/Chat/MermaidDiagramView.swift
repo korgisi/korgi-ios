@@ -134,20 +134,22 @@ struct MermaidDiagramView: View {
             Spacer(minLength: 8)
 
             if !isStreaming {
-                Button {
-                    showRawSource.toggle()
-                } label: {
-                    Label(
-                        showRawSource
-                            ? NSLocalizedString("chat.mermaid.show_diagram", comment: "")
-                            : NSLocalizedString("chat.mermaid.show_code", comment: ""),
-                        systemImage: showRawSource ? "eye" : "chevron.left.forwardslash.chevron.right"
-                    )
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(KorgiTheme.textSecondary)
+                if renderError == nil {
+                    Button {
+                        showRawSource.toggle()
+                    } label: {
+                        Label(
+                            showRawSource
+                                ? NSLocalizedString("chat.mermaid.show_diagram", comment: "")
+                                : NSLocalizedString("chat.mermaid.show_code", comment: ""),
+                            systemImage: showRawSource ? "eye" : "chevron.left.forwardslash.chevron.right"
+                        )
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(KorgiTheme.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("chat.mermaid.toggle_source")
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chat.mermaid.toggle_source")
 
                 Button {
                     UIPasteboard.general.string = trimmedSource

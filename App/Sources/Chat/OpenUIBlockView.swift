@@ -23,7 +23,7 @@ struct OpenUIInteractiveContext {
     var draft: Binding<OpenUIFormDraft>?
     var answerSnapshot: OpenUIAnswerSnapshot?
     var isDisabled: Bool
-    var onButtonTap: ((String, String) -> Void)?
+    var onButtonTap: ((_ label: String, _ value: String, _ submit: Bool) -> Void)?
 }
 
 private struct OpenUIElementView: View {
@@ -114,8 +114,8 @@ private struct OpenUIElementView: View {
                 unit: unit
             )
 
-        case .button(let label, let value, let tone, _):
-            buttonControl(label: label, value: value, tone: tone)
+        case .button(let label, let value, let tone, let submit):
+            buttonControl(label: label, value: value, tone: tone, submit: submit)
         }
     }
 
@@ -468,9 +468,19 @@ private struct OpenUIElementView: View {
                 .foregroundStyle(KorgiTheme.textPrimary)
 
             WrapFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                let anyExactValueMatch = options.contains { snapshotValues.contains($0.value) }
                 ForEach(options) { option in
                     let isSelected: Bool = if interactiveContext?.answerSnapshot != nil {
-                        snapshotValues.contains(option.value) || snapshotValues.contains(option.label)
+                        if snapshotValues.contains(option.value) {
+                            true
+                        } else if !anyExactValueMatch,
+                                  snapshotValues.contains(option.label),
+                                  options.filter({ $0.label == option.label }).count == 1
+                        {
+                            true
+                        } else {
+                            false
+                        }
                     } else {
                         interactiveContext?.draft?.wrappedValue.isChoiceSelected(
                             fieldId: fieldId,
@@ -576,6 +586,7 @@ private struct OpenUIElementView: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75)
                 )
+                .accessibilityLabel(label)
                 .accessibilityIdentifier("chat.openui.input.\(fieldId)")
             }
         }
@@ -669,9 +680,7 @@ private struct OpenUIElementView: View {
     }
 
     private func formatSliderValue(_ val: Double, step: Double, unit: String?) -> String {
-        let numberText = (step.rounded() == step && val.rounded() == val)
-            ? String(Int(val))
-            : String(format: "%.2f", val)
+        let numberText = OpenUINumberFormatting.format(val, step: step)
         guard let unit, !unit.isEmpty else { return numberText }
         if unit == "$" || unit == "€" || unit == "£" {
             return "\(unit)\(numberText)"
@@ -680,10 +689,12 @@ private struct OpenUIElementView: View {
     }
 
     @ViewBuilder
-    private func buttonControl(label: String, value: String, tone: OpenUIButtonTone) -> some View {
+    private func buttonControl(label: String, value: String, tone: OpenUIButtonTone, submit: Bool) -> some View {
         let isLocked = interactiveContext?.answerSnapshot != nil || (interactiveContext?.isDisabled ?? true)
-        let wasChosen = interactiveContext?.answerSnapshot?.button == label
-            || interactiveContext?.answerSnapshot?.value == value
+        let wasChosen = submit && (
+            interactiveContext?.answerSnapshot?.button == label
+                || interactiveContext?.answerSnapshot?.value == value
+        )
 
         let bgColor: Color = switch tone {
         case .primary: KorgiTheme.primary
@@ -696,7 +707,7 @@ private struct OpenUIElementView: View {
         }
 
         Button {
-            interactiveContext?.onButtonTap?(label, value)
+            interactiveContext?.onButtonTap?(label, value, submit)
         } label: {
             HStack(spacing: 6) {
                 if wasChosen {
@@ -735,18 +746,18 @@ private struct OpenUITabsView: View {
     let interactiveContext: OpenUIInteractiveContext?
     let path: String
 
-    @State private var selectedIndex: Int = 0
+    @State private var selectedOffset: Int = 0
 
     var body: some View {
         if !items.isEmpty {
-            let clamped = min(max(0, selectedIndex), items.count - 1)
+            let clamped = min(max(0, selectedOffset), items.count - 1)
             VStack(alignment: .leading, spacing: 10) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(items) { item in
-                            let isSelected = item.index == clamped
+                        ForEach(Array(items.enumerated()), id: \.offset) { offset, item in
+                            let isSelected = offset == clamped
                             Button {
-                                selectedIndex = item.index
+                                selectedOffset = offset
                             } label: {
                                 Text(item.label)
                                     .font(.caption.weight(isSelected ? .semibold : .medium))
@@ -1151,8 +1162,12 @@ struct PendingOpenUICardView: View {
                             draft: $draft,
                             answerSnapshot: nil,
                             isDisabled: isSubmitting || isOffline,
-                            onButtonTap: { label, value in
-                                onSubmit(label, value)
+                            onButtonTap: { label, value, submit in
+                                if submit {
+                                    onSubmit(label, value)
+                                } else if value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "reset" {
+                                    draft = OpenUIFormDraft.seeded(from: document)
+                                }
                             }
                         )
                     )
@@ -1174,7 +1189,7 @@ struct PendingOpenUICardView: View {
                         .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                     }
 
-                    if !document.hasExplicitButtons {
+                    if !document.hasExplicitSubmitButtons {
                         defaultSubmitFooter
                     }
                 }

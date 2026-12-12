@@ -9,6 +9,8 @@ import Foundation
 public actor OfflineCacheStore {
     private let backend: any OfflineCacheBackend
     private let maxCachedChats: Int
+    private var quarantinedServers: Set<String> = []
+    private var isEverythingQuarantined = false
 
     public init(
         backend: any OfflineCacheBackend = InMemoryOfflineCacheBackend(),
@@ -22,6 +24,7 @@ public actor OfflineCacheStore {
 
     public func saveChatList(_ chatList: ChatList, for serverURL: ServerURL) async throws {
         let serverKey = serverURL.absoluteString
+        try await ensurePurgedIfQuarantined(serverKey: serverKey)
         let buckets: [(OfflineChatBucket, [ChatListItem])] = [
             (.pinned, chatList.pinned),
             (.today, chatList.today),
@@ -60,7 +63,11 @@ public actor OfflineCacheStore {
     }
 
     public func loadChatList(for serverURL: ServerURL) async throws -> ChatList {
-        let records = try await backend.fetchChatSummaries(for: serverURL.absoluteString)
+        let serverKey = serverURL.absoluteString
+        if isQuarantined(serverKey: serverKey) {
+            return ChatList()
+        }
+        let records = try await backend.fetchChatSummaries(for: serverKey)
 
         var pinned: [ChatListItem] = []
         var today: [ChatListItem] = []
@@ -110,6 +117,7 @@ public actor OfflineCacheStore {
         openedAt: Date = Date()
     ) async throws -> Bool {
         let serverKey = serverURL.absoluteString
+        try await ensurePurgedIfQuarantined(serverKey: serverKey)
 
         if chat.isIncognito {
             try await backend.deleteChat(chatId: chat.id, for: serverKey)
@@ -132,18 +140,30 @@ public actor OfflineCacheStore {
     }
 
     public func loadChatDetail(id: String, for serverURL: ServerURL) async throws -> ChatDetail? {
-        guard let record = try await backend.fetchChatDetail(chatId: id, for: serverURL.absoluteString) else {
+        let serverKey = serverURL.absoluteString
+        if isQuarantined(serverKey: serverKey) {
+            return nil
+        }
+        guard let record = try await backend.fetchChatDetail(chatId: id, for: serverKey) else {
             return nil
         }
         return try KorgiCoding.makeDecoder().decode(ChatDetail.self, from: record.payloadData)
     }
 
     public func rawChatDetailPayload(id: String, for serverURL: ServerURL) async throws -> Data? {
-        try await backend.fetchChatDetail(chatId: id, for: serverURL.absoluteString)?.payloadData
+        let serverKey = serverURL.absoluteString
+        if isQuarantined(serverKey: serverKey) {
+            return nil
+        }
+        return try await backend.fetchChatDetail(chatId: id, for: serverKey)?.payloadData
     }
 
     public func cachedChatDetailIDs(for serverURL: ServerURL) async throws -> [String] {
-        try await backend.fetchChatDetailIDs(for: serverURL.absoluteString)
+        let serverKey = serverURL.absoluteString
+        if isQuarantined(serverKey: serverKey) {
+            return []
+        }
+        return try await backend.fetchChatDetailIDs(for: serverKey)
     }
 
     public func deleteChat(id: String, for serverURL: ServerURL) async throws {
@@ -154,6 +174,7 @@ public actor OfflineCacheStore {
 
     public func saveBots(_ bots: [BotSummary], for serverURL: ServerURL) async throws {
         let serverKey = serverURL.absoluteString
+        try await ensurePurgedIfQuarantined(serverKey: serverKey)
         let records = bots.enumerated().map { index, bot in
             StoredBotRecord(
                 serverURL: serverKey,
@@ -177,7 +198,11 @@ public actor OfflineCacheStore {
     }
 
     public func loadBots(for serverURL: ServerURL) async throws -> [BotSummary] {
-        let records = try await backend.fetchBots(for: serverURL.absoluteString)
+        let serverKey = serverURL.absoluteString
+        if isQuarantined(serverKey: serverKey) {
+            return []
+        }
+        let records = try await backend.fetchBots(for: serverKey)
         return records.map { row in
             BotSummary(
                 id: row.botId,
@@ -200,10 +225,31 @@ public actor OfflineCacheStore {
     // MARK: - Purge
 
     public func clearAll(for serverURL: ServerURL) async throws {
-        try await backend.clearAll(for: serverURL.absoluteString)
+        let serverKey = serverURL.absoluteString
+        quarantinedServers.insert(serverKey)
+        try await backend.clearAll(for: serverKey)
+        quarantinedServers.remove(serverKey)
     }
 
     public func clearEverything() async throws {
+        isEverythingQuarantined = true
         try await backend.clearEverything()
+        isEverythingQuarantined = false
+        quarantinedServers.removeAll()
+    }
+
+    private func isQuarantined(serverKey: String) -> Bool {
+        isEverythingQuarantined || quarantinedServers.contains(serverKey)
+    }
+
+    private func ensurePurgedIfQuarantined(serverKey: String) async throws {
+        if isEverythingQuarantined {
+            try await backend.clearEverything()
+            isEverythingQuarantined = false
+            quarantinedServers.removeAll()
+        } else if quarantinedServers.contains(serverKey) {
+            try await backend.clearAll(for: serverKey)
+            quarantinedServers.remove(serverKey)
+        }
     }
 }

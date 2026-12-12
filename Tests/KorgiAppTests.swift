@@ -139,6 +139,7 @@ struct KorgiAppTests {
     }
 
     @Test("Bundled mermaid.min.js exists for offline diagram rendering and HighlightedCodeBlockView preserves source text")
+    @MainActor
     func bundledMermaidAndHighlightedCodeAttributedString() throws {
         let mermaidURL = try #require(Bundle.main.url(forResource: "mermaid.min", withExtension: "js"))
         let mermaidData = try Data(contentsOf: mermaidURL)
@@ -5531,6 +5532,7 @@ struct OpenUIInteractiveChatTests {
         #expect(submitted.answer.objectValue?["note"] == .string("Ship before freeze"))
         let values = try #require(submitted.answer.objectValue?["values"]?.objectValue)
         #expect(values["env"] == .string("Production"))
+        #expect(values["replicas"]?.intValue == 4)
         #expect(values["notes"] == .string("us-east-1"))
 
         let storedAssistant = try #require(viewModel.storedMessages.first(where: { $0.role == .assistant }))
@@ -5538,5 +5540,99 @@ struct OpenUIInteractiveChatTests {
         #expect(attachedAnswered.count == 1)
         #expect(attachedAnswered[0].id == "req-ui-1")
         #expect(attachedAnswered[0].answer?["button"] == .string("Deploy"))
+        #expect(viewModel.renderedRequestCardIds.contains("req-ui-1"))
+    }
+
+    @Test("ChatViewModel keeps seeded DateInput draft stable across retries and restores answered sibling cards when waiting_input assistant row is hidden")
+    @MainActor
+    func stableSeededDateAndHiddenAssistantSiblingReload() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_410_000)
+        let dslA = """
+        when = DateInput("when", "Run Time", mode="datetime")
+        go = Button("Schedule", value="schedule")
+        root = Stack([when, go])
+        """
+        let docA = try OpenUIParser.parse(dslA)
+        let answeredSibling = PendingRunRequest(
+            id: "req-sib-a",
+            runId: "run-sib",
+            kind: .question,
+            status: .answered,
+            toolCallId: "tc-sib-a",
+            toolName: "ui_prompt",
+            payload: ["prompt": .string("First form"), "ui": .string(dslA)],
+            answer: ["button": .string("Schedule"), "values": .object(["when": .string("2026-12-12T10:00")])],
+            createdAt: now,
+            answeredAt: now.addingTimeInterval(2)
+        )
+        let pendingSibling = PendingRunRequest(
+            id: "req-sib-b",
+            runId: "run-sib",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-sib-b",
+            toolName: "ui_prompt",
+            payload: ["prompt": .string("Second form"), "ui": .string(dslA)],
+            createdAt: now.addingTimeInterval(1)
+        )
+        // Hidden empty waiting_input assistant stub
+        let hiddenStub = ChatMessage(
+            id: "m-hidden-stub",
+            role: .assistant,
+            parts: [],
+            metadata: ["runStatus": .string("waiting_input")],
+            runId: "run-sib",
+            createdAt: now
+        )
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/runs/run-sib/answers" {
+                let errBody = #"{"error":{"code":"internal_error","message":"Retry me"}}"#
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(errBody.utf8)
+                )
+            }
+            return KorgiAppTests.emptyOKResponse(for: request)
+        }
+        let (controller, cleanup) = try KorgiAppTests.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let vm = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-sib",
+                title: "Sibling Reload",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [hiddenStub],
+                pendingRequests: [pendingSibling],
+                answeredRequests: [answeredSibling]
+            )
+        )
+        defer { vm.resetForNewChat() }
+
+        // Hidden waiting_input assistant row is suppressed, yet answeredSibling remains visible in answeredDisplayRequests
+        #expect(vm.visibleStoredMessages.isEmpty)
+        #expect(vm.answeredDisplayRequests.map(\.id) == ["req-sib-a"])
+        #expect(vm.activeDisplayPendingRequests.map(\.id) == ["req-sib-b"])
+
+        // Unedited DateInput keeps identical seeded timestamp before and after failed submission
+        let initialSeededDate = try #require(vm.openUIDraft(for: pendingSibling, document: docA).dateValues["when"])
+        try await Task.sleep(for: .milliseconds(25))
+        await vm.submitOpenUIAnswer(
+            for: pendingSibling,
+            document: docA,
+            buttonLabel: "Schedule",
+            buttonValue: "schedule"
+        )
+        #expect(vm.submissionState(for: pendingSibling.id).errorMessage != nil)
+        try await Task.sleep(for: .milliseconds(25))
+        let retrySeededDate = try #require(vm.openUIDraft(for: pendingSibling, document: docA).dateValues["when"])
+        #expect(retrySeededDate == initialSeededDate)
     }
 }

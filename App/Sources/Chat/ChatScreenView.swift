@@ -750,6 +750,14 @@ struct ChatScreenView: View {
                             }
                         }
 
+                        let unattachedAnsweredUI = viewModel.unattachedAnsweredOpenUIRequests
+                        if !unattachedAnsweredUI.isEmpty {
+                            ForEach(unattachedAnsweredUI) { answeredRequest in
+                                pendingRequestCard(answeredRequest)
+                                    .id(Self.pendingRequestAnchorID(for: answeredRequest.id))
+                            }
+                        }
+
                         if let streamingTurn = viewModel.streamingTurn {
                             let streamingAnsweredUI = viewModel.streamingAnsweredOpenUIRequests
                             if !streamingAnsweredUI.isEmpty {
@@ -1064,7 +1072,7 @@ struct ChatScreenView: View {
             }
         case .pendingRequest(let requestId):
             let visibleRequests = viewModel.displayPendingRequests
-            if let requestId, visibleRequests.contains(where: { $0.id == requestId }) {
+            if let requestId, viewModel.renderedRequestCardIds.contains(requestId) {
                 _ = viewModel.consumePendingScrollTarget()
                 viewModel.highlightPendingRequest(requestId)
                 initialScrolledChatId = viewModel.chatId

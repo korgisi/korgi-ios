@@ -185,7 +185,7 @@ public enum SyntaxHighlighter {
         let chars = Array(code)
         let n = chars.count
         var i = 0
-        var out: [SyntaxToken] = []
+        var out = TokenAccumulator()
         var plainStart = -1
 
         func flushPlain(upTo index: Int) {
@@ -374,7 +374,7 @@ public enum SyntaxHighlighter {
         }
 
         flushPlain(upTo: n)
-        return out
+        return out.finish()
     }
 
     private static func classifyWord(
@@ -421,7 +421,7 @@ public enum SyntaxHighlighter {
         let chars = Array(code)
         let n = chars.count
         var i = 0
-        var out: [SyntaxToken] = []
+        var out = TokenAccumulator()
 
         while i < n {
             let ch = chars[i]
@@ -483,14 +483,14 @@ public enum SyntaxHighlighter {
             appendToken(&out, text: String(chars[start..<max(start + 1, i)]), kind: .plain)
             if i == start { i += 1 }
         }
-        return out
+        return out.finish()
     }
 
     // MARK: - YAML Scanner
 
     private static func tokenizeYAML(_ code: String) -> [SyntaxToken] {
         let lines = code.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        var out: [SyntaxToken] = []
+        var out = TokenAccumulator()
         for (lineIdx, line) in lines.enumerated() {
             if lineIdx > 0 {
                 appendToken(&out, text: "\n", kind: .plain)
@@ -520,10 +520,12 @@ public enum SyntaxHighlighter {
             }
             if i < n {
                 let rest = String(chars[i..<n])
-                out.append(contentsOf: tokenizeGeneral(rest, family: .python))
+                for token in tokenizeGeneral(rest, family: .python) {
+                    appendToken(&out, text: token.text, kind: token.kind)
+                }
             }
         }
-        return out
+        return out.finish()
     }
 
     // MARK: - HTML / XML / SVG Scanner
@@ -532,7 +534,7 @@ public enum SyntaxHighlighter {
         let chars = Array(code)
         let n = chars.count
         var i = 0
-        var out: [SyntaxToken] = []
+        var out = TokenAccumulator()
 
         while i < n {
             if chars[i] == "<" {
@@ -604,7 +606,7 @@ public enum SyntaxHighlighter {
             }
             appendToken(&out, text: String(chars[textStart..<i]), kind: .plain)
         }
-        return out
+        return out.finish()
     }
 
     // MARK: - CSS Scanner
@@ -613,7 +615,7 @@ public enum SyntaxHighlighter {
         let chars = Array(code)
         let n = chars.count
         var i = 0
-        var out: [SyntaxToken] = []
+        var out = TokenAccumulator()
         var depth = 0
 
         while i < n {
@@ -692,10 +694,40 @@ public enum SyntaxHighlighter {
             appendToken(&out, text: String(ch), kind: .plain)
             i += 1
         }
-        return out
+        return out.finish()
     }
 
     // MARK: - Helpers
+
+    private struct TokenAccumulator {
+        private var tokens: [SyntaxToken] = []
+        private var currentKind: SyntaxTokenKind?
+        private var currentBuffer: String = ""
+
+        mutating func append(text: String, kind: SyntaxTokenKind) {
+            guard !text.isEmpty else { return }
+            if currentKind == kind {
+                currentBuffer.append(contentsOf: text)
+            } else {
+                flush()
+                currentKind = kind
+                currentBuffer = text
+            }
+        }
+
+        private mutating func flush() {
+            if let kind = currentKind, !currentBuffer.isEmpty {
+                tokens.append(SyntaxToken(text: currentBuffer, kind: kind))
+            }
+            currentKind = nil
+            currentBuffer.removeAll(keepingCapacity: true)
+        }
+
+        mutating func finish() -> [SyntaxToken] {
+            flush()
+            return tokens
+        }
+    }
 
     private static func isIdentStart(_ c: Character) -> Bool {
         c.isLetter || c == "_"
@@ -705,12 +737,7 @@ public enum SyntaxHighlighter {
         c.isLetter || c.isNumber || c == "_"
     }
 
-    private static func appendToken(_ list: inout [SyntaxToken], text: String, kind: SyntaxTokenKind) {
-        guard !text.isEmpty else { return }
-        if let last = list.last, last.kind == kind {
-            list[list.count - 1] = SyntaxToken(text: last.text + text, kind: kind)
-        } else {
-            list.append(SyntaxToken(text: text, kind: kind))
-        }
+    private static func appendToken(_ acc: inout TokenAccumulator, text: String, kind: SyntaxTokenKind) {
+        acc.append(text: text, kind: kind)
     }
 }

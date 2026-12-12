@@ -289,6 +289,19 @@ public indirect enum OpenUIElement: Equatable, Hashable, Sendable {
             return false
         }
     }
+
+    public var containsExplicitSubmitButtons: Bool {
+        switch self {
+        case .button(_, _, _, let submit):
+            return submit
+        case .stack(let children, _), .row(let children, _), .card(_, _, _, let children), .details(_, let children, _):
+            return children.contains(where: \.containsExplicitSubmitButtons)
+        case .tabs(let items):
+            return items.contains { $0.content.containsExplicitSubmitButtons }
+        default:
+            return false
+        }
+    }
 }
 
 public struct OpenUIDocument: Equatable, Hashable, Sendable {
@@ -304,6 +317,78 @@ public struct OpenUIDocument: Equatable, Hashable, Sendable {
 
     public var hasExplicitButtons: Bool {
         root.containsExplicitButtons
+    }
+
+    public var hasExplicitSubmitButtons: Bool {
+        root.containsExplicitSubmitButtons
+    }
+}
+
+public enum OpenUINumberFormatting {
+    public static func exactInt64(_ value: Double) -> Int64? {
+        guard value.isFinite,
+              value.rounded() == value,
+              value >= -9_223_372_036_854_775_808.0,
+              value < 9_223_372_036_854_775_808.0
+        else {
+            return nil
+        }
+        return Int64(value)
+    }
+
+    public static func decimalPlaces(forStep step: Double) -> Int {
+        guard step.isFinite, step > 0, step.rounded() != step else { return 0 }
+        for places in 1...8 {
+            let scale = pow(10.0, Double(places))
+            let scaled = step * scale
+            if scaled.isFinite && abs(scaled - scaled.rounded()) < 1e-6 {
+                return places
+            }
+        }
+        return 6
+    }
+
+    public static func quantize(_ value: Double, step: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        let places = decimalPlaces(forStep: step)
+        guard places > 0 else {
+            return value.rounded() == value ? value : (value * 1_000_000).rounded() / 1_000_000
+        }
+        let scale = pow(10.0, Double(places))
+        let scaled = value * scale
+        guard scaled.isFinite else { return value }
+        return scaled.rounded() / scale
+    }
+
+    public static func format(_ value: Double, step: Double? = nil) -> String {
+        guard value.isFinite else { return "0" }
+        if let step {
+            let places = decimalPlaces(forStep: step)
+            let quantized = quantize(value, step: step)
+            if places == 0, let intVal = exactInt64(quantized) {
+                return String(intVal)
+            }
+            if places > 0 {
+                let formatted = String(format: "%.\(places)f", quantized)
+                var trimmed = formatted
+                while trimmed.contains(".") && (trimmed.hasSuffix("0") || trimmed.hasSuffix(".")) {
+                    let wasDot = trimmed.hasSuffix(".")
+                    trimmed.removeLast()
+                    if wasDot { break }
+                }
+                return trimmed == "-0" ? "0" : trimmed
+            }
+        }
+        if let intVal = exactInt64(value) {
+            return String(intVal)
+        }
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = 6
+        return formatter.string(from: NSNumber(value: value)) ?? String(value)
     }
 }
 
@@ -426,7 +511,10 @@ public struct OpenUIAnswerSnapshot: Equatable, Hashable, Sendable {
     }
 
     fileprivate static func renderValue(_ val: JSONValue, options: [OpenUIChoiceOption], unit: String?) -> String {
-        let optionLabelByValue = Dictionary(uniqueKeysWithValues: options.map { ($0.value, $0.label) })
+        let optionLabelByValue = Dictionary(
+            options.map { ($0.value, $0.label) },
+            uniquingKeysWith: { first, _ in first }
+        )
         switch val {
         case .array(let arr):
             let mapped = arr.compactMap { renderScalar($0) }.map { optionLabelByValue[$0] ?? $0 }
@@ -451,10 +539,8 @@ public struct OpenUIAnswerSnapshot: Equatable, Hashable, Sendable {
         case .integer(let i):
             return String(i)
         case .number(let d):
-            if d.rounded() == d {
-                return String(Int(d))
-            }
-            return String(format: "%.2f", d)
+            guard d.isFinite else { return nil }
+            return OpenUINumberFormatting.format(d)
         case .bool(let b):
             return b ? "Yes" : "No"
         case .null, .array, .object:
@@ -597,10 +683,11 @@ public struct OpenUIFormDraft: Equatable, Hashable, Sendable {
             }
         case .slider(let fieldId, _, _, _, let step, let defaultVal, _):
             let number = sliderValues[fieldId] ?? defaultVal
-            if step.rounded() == step && number.rounded() == number {
-                out[fieldId] = .integer(Int64(number))
+            let quantized = OpenUINumberFormatting.quantize(number, step: step)
+            if step.rounded() == step, let intVal = OpenUINumberFormatting.exactInt64(quantized) {
+                out[fieldId] = .integer(intVal)
             } else {
-                out[fieldId] = .number((number * 1000).rounded() / 1000)
+                out[fieldId] = .number(quantized)
             }
         case .stack(let children, _), .row(let children, _), .card(_, _, _, let children), .details(_, let children, _):
             for child in children { collectFieldValues(from: child, into: &out) }
@@ -650,6 +737,27 @@ public struct OpenUIFormDraft: Equatable, Hashable, Sendable {
 // MARK: - Recursive-Descent `openui-lang` v1 Parser
 
 public enum OpenUIParser {
+    public static let maxSourceUTF8Bytes = 65_536
+    public static let maxTokenCount = 8_192
+    public static let maxBindingCount = 256
+    public static let maxNestingDepth = 32
+    public static let maxExpandedNodeCount = 512
+
+    private struct ExpansionBudget {
+        var remainingNodes: Int = OpenUIParser.maxExpandedNodeCount
+        let maxDepth: Int = OpenUIParser.maxNestingDepth
+
+        mutating func consumeNode(depth: Int, line: Int? = nil) throws {
+            if depth > maxDepth {
+                throw OpenUIParseError("openui-lang exceeds maximum nesting depth (\(maxDepth))", line: line)
+            }
+            remainingNodes -= 1
+            if remainingNodes < 0 {
+                throw OpenUIParseError("openui-lang exceeds maximum expanded element count (\(OpenUIParser.maxExpandedNodeCount))", line: line)
+            }
+        }
+    }
+
     public static func isOpenUILanguageTag(_ language: String?) -> Bool {
         guard let normalized = language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
             return false
@@ -658,6 +766,9 @@ public enum OpenUIParser {
     }
 
     public static func parse(_ rawSource: String) throws -> OpenUIDocument {
+        if rawSource.utf8.count > maxSourceUTF8Bytes {
+            throw OpenUIParseError("openui-lang block exceeds maximum size (\(maxSourceUTF8Bytes) bytes)")
+        }
         let cleaned = stripOuterFence(rawSource)
         guard !cleaned.isEmpty else {
             throw OpenUIParseError("Empty openui-lang block")
@@ -665,6 +776,9 @@ public enum OpenUIParser {
         let tokens = try tokenize(cleaned)
         guard !tokens.isEmpty else {
             throw OpenUIParseError("openui-lang block contains no statements")
+        }
+        if tokens.count > maxTokenCount {
+            throw OpenUIParseError("openui-lang block exceeds maximum token count (\(maxTokenCount))")
         }
 
         var cursor = TokenCursor(tokens: tokens)
@@ -678,10 +792,13 @@ public enum OpenUIParser {
             throw OpenUIParseError("Missing root component")
         }
 
+        var budget = ExpansionBudget()
         let rootElement = try buildElement(
             from: .node(rootNode),
             bindings: bindings,
-            activeStack: [rootName]
+            activeStack: [rootName],
+            depth: 1,
+            budget: &budget
         )
         return OpenUIDocument(root: rootElement)
     }
@@ -698,7 +815,7 @@ public enum OpenUIParser {
         lines.removeFirst()
         if let last = lines.last?.trimmingCharacters(in: .whitespaces),
            last.prefix(while: { $0 == fenceChar }).count >= fenceLen,
-           last.dropFirst(fenceLen).trimmingCharacters(in: .whitespaces).isEmpty
+           last.drop(while: { $0 == fenceChar }).trimmingCharacters(in: .whitespaces).isEmpty
         {
             lines.removeLast()
         }
@@ -738,8 +855,13 @@ public enum OpenUIParser {
             switch self {
             case .string(let s): return s
             case .number(let n, let isInt):
-                if isInt || n.rounded() == n { return String(Int(n)) }
-                return String(n)
+                if let exact = OpenUINumberFormatting.exactInt64(n) {
+                    return String(exact)
+                }
+                if isInt, n.isFinite {
+                    return String(format: "%.0f", n)
+                }
+                return OpenUINumberFormatting.format(n)
             case .bool(let b): return b ? "true" : "false"
             default: return nil
             }
@@ -904,8 +1026,20 @@ public enum OpenUIParser {
     private struct TokenCursor {
         let tokens: [Token]
         var pos: Int = 0
+        var depth: Int = 0
 
         var isAtEnd: Bool { pos >= tokens.count }
+
+        mutating func enter(line: Int) throws {
+            depth += 1
+            if depth > OpenUIParser.maxNestingDepth {
+                throw OpenUIParseError("openui-lang exceeds maximum nesting depth (\(OpenUIParser.maxNestingDepth))", line: line)
+            }
+        }
+
+        mutating func leave() {
+            depth -= 1
+        }
 
         func peek(_ offset: Int = 0) -> Token? {
             let idx = pos + offset
@@ -942,8 +1076,13 @@ public enum OpenUIParser {
         mutating func parseBindings() throws -> ([String: ASTNode], [String]) {
             var bindings: [String: ASTNode] = [:]
             var order: [String] = []
+            var count = 0
             while !isAtEnd {
-                let (name, _) = try consumeIdent()
+                let (name, line) = try consumeIdent()
+                count += 1
+                if count > OpenUIParser.maxBindingCount {
+                    throw OpenUIParseError("openui-lang exceeds maximum binding count (\(OpenUIParser.maxBindingCount))", line: line)
+                }
                 try expect(.equals, description: "'='")
                 let node = try parseComponentCall()
                 bindings[name] = node
@@ -956,6 +1095,8 @@ public enum OpenUIParser {
 
         mutating func parseComponentCall() throws -> ASTNode {
             let (component, startLine) = try consumeIdent()
+            try enter(line: startLine)
+            defer { leave() }
             try expect(.lParen, description: "'('")
             var args: [ASTValue] = []
             var kwargs: [String: ASTValue] = [:]
@@ -1027,6 +1168,8 @@ public enum OpenUIParser {
 
         mutating func parseArray() throws -> ASTValue {
             let startLine = advance().line
+            try enter(line: startLine)
+            defer { leave() }
             var items: [ASTValue] = []
             while true {
                 guard let nxt = peek() else {
@@ -1053,6 +1196,8 @@ public enum OpenUIParser {
 
         mutating func parseObject() throws -> ASTValue {
             let startLine = advance().line
+            try enter(line: startLine)
+            defer { leave() }
             var pairs: [(String, ASTValue)] = []
             while true {
                 guard let nxt = peek() else {
@@ -1097,43 +1242,31 @@ public enum OpenUIParser {
 
     // MARK: - AST -> Typed `OpenUIElement` Builder
 
-    private static func resolveValue(
-        _ value: ASTValue,
-        bindings: [String: ASTNode],
-        activeStack: [String]
-    ) throws -> ASTValue {
-        if case .ref(let name, let line) = value {
-            if activeStack.contains(name) {
-                throw OpenUIParseError("Cyclic reference '\(name)'", line: line)
-            }
-            guard let target = bindings[name] else {
-                throw OpenUIParseError("Undefined reference '\(name)'", line: line)
-            }
-            return .node(target)
-        }
-        return value
-    }
-
     private static func buildChildren(
         from raw: ASTValue?,
         bindings: [String: ASTNode],
-        activeStack: [String]
+        activeStack: [String],
+        depth: Int,
+        budget: inout ExpansionBudget
     ) throws -> [OpenUIElement] {
         guard let raw else { return [] }
-        let resolved = try resolveValue(raw, bindings: bindings, activeStack: activeStack)
-        switch resolved {
+        switch raw {
+        case .ref:
+            return [try buildElement(from: raw, bindings: bindings, activeStack: activeStack, depth: depth, budget: &budget)]
         case .array(let list):
             return try list.map { item in
-                try buildElement(from: item, bindings: bindings, activeStack: activeStack)
+                try buildElement(from: item, bindings: bindings, activeStack: activeStack, depth: depth, budget: &budget)
             }
         case .string(let text):
+            try budget.consumeNode(depth: depth)
             return [.text(content: text, style: .body)]
         case .node:
-            return [try buildElement(from: resolved, bindings: bindings, activeStack: activeStack)]
+            return [try buildElement(from: raw, bindings: bindings, activeStack: activeStack, depth: depth, budget: &budget)]
         case .null:
             return []
         default:
-            if let s = resolved.stringValue {
+            if let s = raw.stringValue {
+                try budget.consumeNode(depth: depth)
                 return [.text(content: s, style: .body)]
             }
             return []
@@ -1143,7 +1276,9 @@ public enum OpenUIParser {
     private static func buildElement(
         from value: ASTValue,
         bindings: [String: ASTNode],
-        activeStack: [String]
+        activeStack: [String],
+        depth: Int,
+        budget: inout ExpansionBudget
     ) throws -> OpenUIElement {
         if case .ref(let name, let line) = value {
             if activeStack.contains(name) {
@@ -1152,12 +1287,13 @@ public enum OpenUIParser {
             guard let target = bindings[name] else {
                 throw OpenUIParseError("Undefined reference '\(name)'", line: line)
             }
-            return try buildNode(target, bindings: bindings, activeStack: activeStack + [name])
+            return try buildNode(target, bindings: bindings, activeStack: activeStack + [name], depth: depth, budget: &budget)
         }
         if case .node(let node) = value {
-            return try buildNode(node, bindings: bindings, activeStack: activeStack)
+            return try buildNode(node, bindings: bindings, activeStack: activeStack, depth: depth, budget: &budget)
         }
         if let str = value.stringValue {
+            try budget.consumeNode(depth: depth)
             return .text(content: str, style: .body)
         }
         throw OpenUIParseError("Expected component reference or call")
@@ -1177,14 +1313,17 @@ public enum OpenUIParser {
     private static func buildNode(
         _ node: ASTNode,
         bindings: [String: ASTNode],
-        activeStack: [String]
+        activeStack: [String],
+        depth: Int,
+        budget: inout ExpansionBudget
     ) throws -> OpenUIElement {
+        try budget.consumeNode(depth: depth, line: node.line)
         switch node.component {
         case "Stack":
             let childrenVal = arg(node, index: 0, keys: ["children", "items"])
             let gap = arg(node, index: 1, keys: ["gap", "spacing"])?.doubleValue
             return .stack(
-                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack),
+                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget),
                 spacing: gap
             )
 
@@ -1192,7 +1331,7 @@ public enum OpenUIParser {
             let childrenVal = arg(node, index: 0, keys: ["children", "items"])
             let gap = arg(node, index: 1, keys: ["gap", "spacing"])?.doubleValue
             return .row(
-                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack),
+                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget),
                 spacing: gap
             )
 
@@ -1222,24 +1361,26 @@ public enum OpenUIParser {
                 title: title,
                 subtitle: subtitle,
                 badge: badge,
-                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack)
+                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget)
             )
 
         case "Tabs":
             let rawItems = arg(node, index: 0, keys: ["items", "tabs"])?.arrayValue ?? []
             var tabs: [OpenUITabItem] = []
-            for (idx, item) in rawItems.enumerated() {
+            for item in rawItems {
                 if let map = item.objectMap {
-                    let label = map["label"]?.stringValue ?? map["title"]?.stringValue ?? "Tab \(idx + 1)"
+                    let tabIndex = tabs.count
+                    let label = map["label"]?.stringValue ?? map["title"]?.stringValue ?? "Tab \(tabIndex + 1)"
                     let contentRaw = map["content"] ?? map["children"] ?? map["view"]
-                    let children = try buildChildren(from: contentRaw, bindings: bindings, activeStack: activeStack)
+                    let children = try buildChildren(from: contentRaw, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget)
                     let content: OpenUIElement = children.count == 1 ? children[0] : .stack(children: children, spacing: nil)
-                    tabs.append(OpenUITabItem(index: idx, label: label, content: content))
+                    tabs.append(OpenUITabItem(index: tabIndex, label: label, content: content))
                 } else if let arr = item.arrayValue, arr.count >= 2 {
-                    let label = arr[0].stringValue ?? "Tab \(idx + 1)"
-                    let children = try buildChildren(from: arr[1], bindings: bindings, activeStack: activeStack)
+                    let tabIndex = tabs.count
+                    let label = arr[0].stringValue ?? "Tab \(tabIndex + 1)"
+                    let children = try buildChildren(from: arr[1], bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget)
                     let content: OpenUIElement = children.count == 1 ? children[0] : .stack(children: children, spacing: nil)
-                    tabs.append(OpenUITabItem(index: idx, label: label, content: content))
+                    tabs.append(OpenUITabItem(index: tabIndex, label: label, content: content))
                 }
             }
             return .tabs(items: tabs)
@@ -1250,7 +1391,7 @@ public enum OpenUIParser {
             let open = arg(node, index: 2, keys: ["open", "expanded"])?.boolValue ?? false
             return .details(
                 summary: summary,
-                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack),
+                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget),
                 initiallyOpen: open
             )
 
@@ -1374,14 +1515,17 @@ public enum OpenUIParser {
             let label = arg(node, index: 1, keys: ["label", "question", "title"])?.stringValue ?? fieldId
             let rawOptions = arg(node, index: 2, keys: ["options", "choices"])?.arrayValue ?? []
             var options: [OpenUIChoiceOption] = []
+            var seenOptionValues: Set<String> = []
             for item in rawOptions {
                 if let map = item.objectMap {
                     let optLabel = map["label"]?.stringValue ?? map["value"]?.stringValue ?? ""
                     guard !optLabel.isEmpty else { continue }
                     let optVal = map["value"]?.stringValue ?? optLabel
+                    guard seenOptionValues.insert(optVal).inserted else { continue }
                     let desc = map["description"]?.stringValue
                     options.append(OpenUIChoiceOption(label: optLabel, value: optVal, description: desc))
                 } else if let text = item.stringValue, !text.isEmpty {
+                    guard seenOptionValues.insert(text).inserted else { continue }
                     options.append(OpenUIChoiceOption(label: text))
                 }
             }
@@ -1428,11 +1572,18 @@ public enum OpenUIParser {
             let label = arg(node, index: 1, keys: ["label", "title"])?.stringValue ?? fieldId
             let rawMin = arg(node, index: 2, keys: ["min"])?.doubleValue ?? 0
             let rawMax = arg(node, index: 3, keys: ["max"])?.doubleValue ?? 100
-            let minVal = min(rawMin, rawMax)
-            let maxVal = max(minVal + 0.0001, max(rawMin, rawMax))
             let rawStep = arg(node, index: 4, keys: ["step"])?.doubleValue ?? 1
+            let maxMagnitude = 1_000_000_000_000.0
+            guard rawMin.isFinite, rawMax.isFinite, rawStep.isFinite,
+                  abs(rawMin) <= maxMagnitude, abs(rawMax) <= maxMagnitude, abs(rawStep) <= maxMagnitude
+            else {
+                throw OpenUIParseError("Slider numeric bounds out of supported finite range", line: node.line)
+            }
+            let minVal = min(rawMin, rawMax)
+            let maxVal = max(minVal + 0.000001, max(rawMin, rawMax))
             let step = rawStep > 0 ? rawStep : 1
-            let defaultVal = arg(node, index: 5, keys: ["default", "value"])?.doubleValue ?? minVal
+            let rawDefault = arg(node, index: 5, keys: ["default", "value"])?.doubleValue ?? minVal
+            let defaultVal = rawDefault.isFinite ? rawDefault : minVal
             let unit = arg(node, index: 6, keys: ["unit", "suffix"])?.stringValue
             return .slider(
                 fieldId: fieldId,

@@ -104,6 +104,81 @@ struct OpenUIAndHighlightingTests {
         #expect(throws: OpenUIParseError.self) {
             _ = try OpenUIParser.parse("a = Stack([b])\nb = Stack([a])\nroot = Stack([a])")
         }
+        // Single-child unbracketed cycle
+        #expect(throws: OpenUIParseError.self) {
+            _ = try OpenUIParser.parse("a = Stack(a)\nroot = Stack(a)")
+        }
+        // Exponential diamond DAG bounded by expansion budget
+        var diamond = ["n0 = Text(\"leaf\")"]
+        for idx in 1...15 {
+            diamond.append("n\(idx) = Stack([n\(idx - 1), n\(idx - 1)])")
+        }
+        diamond.append("root = Stack([n15])")
+        #expect(throws: OpenUIParseError.self) {
+            _ = try OpenUIParser.parse(diamond.joined(separator: "\n"))
+        }
+    }
+
+    @Test("OpenUIParser handles large numbers, duplicate choice options, fine slider steps, submit=false, and longer closing fences safely")
+    func edgeCasesAndSanitizerRedaction() throws {
+        // Large integer literal exceeding Int64.max must format without trapping
+        let bigDoc = try OpenUIParser.parse("root = Text(100000000000000000000)")
+        if case .text(let content, _) = bigDoc.root {
+            #expect(!content.isEmpty)
+        } else {
+            Issue.record("Expected Text element")
+        }
+
+        // Duplicate Choice values + fine-grained Slider + submit=false Button + 4-backtick closer
+        let dsl = """
+        ```openui-lang
+        c = Choice("dup", "Pick", ["A", "A", "B"], default="A")
+        s = Slider("fine", "Ratio", 0, 1, step=0.0001, default=0.0004)
+        cancel = Button("Reset", value="reset", tone="secondary", submit=false)
+        root = Stack([c, s, cancel])
+        ````
+        """
+        let doc = try OpenUIParser.parse(dsl)
+        #expect(doc.hasExplicitButtons)
+        #expect(!doc.hasExplicitSubmitButtons)
+
+        let draft = OpenUIFormDraft.seeded(from: doc)
+        let answer = draft.buildAnswerJSON(for: doc)
+        let values = try #require(answer.objectValue?["values"]?.objectValue)
+        #expect(values["fine"]?.doubleValue == 0.0004)
+
+        let snapshot = try #require(OpenUIAnswerSnapshot.from(answerDict: answer.objectValue))
+        let summaries = snapshot.summaries(for: doc)
+        #expect(summaries.contains { $0.label == "Pick" && $0.displayValue == "A" })
+        #expect(summaries.contains { $0.label == "Ratio" && $0.displayValue == "0.0004" })
+
+        // MarkdownBlockParser also recognizes a 4-backtick closer for a 3-backtick opener
+        let blocks = MarkdownBlockParser.parse("```mermaid\ngraph TD\nA-->B\n````")
+        #expect(blocks == [.codeBlock(language: "mermaid", code: "graph TD\nA-->B", isComplete: true)])
+
+        // SignedURLSanitizer strips embedded signed URLs from answer text while keeping prose & unsigned links
+        let req = PendingRunRequest(
+            id: "r1",
+            runId: "run1",
+            kind: .question,
+            status: .answered,
+            toolCallId: "tc1",
+            toolName: "ui_prompt",
+            payload: ["prompt": .string("Check")],
+            answer: [
+                "values": .object([
+                    "details": .string("See https://bucket.s3.amazonaws.com/uploads/k1?X-Amz-Signature=secret123 and https://korgi.si/docs."),
+                ]),
+                "note": .string("Ref https://storage.example/f?signature=abc&expires=999!"),
+            ],
+            createdAt: Date(timeIntervalSince1970: 1_796_400_000)
+        )
+        let sanitized = SignedURLSanitizer.sanitize(req)
+        let encoded = String(data: try KorgiCoding.makeEncoder().encode(sanitized), encoding: .utf8) ?? ""
+        #expect(!encoded.contains("X-Amz-Signature"))
+        #expect(!encoded.contains("secret123"))
+        #expect(!encoded.contains("signature=abc"))
+        #expect(encoded.contains("https://korgi.si/docs.") || encoded.contains("https:\\/\\/korgi.si\\/docs."))
     }
 
     @Test("SyntaxHighlighter preserves exact source text across languages and incomplete streaming fences")

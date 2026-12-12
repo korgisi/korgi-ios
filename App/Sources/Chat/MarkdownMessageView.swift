@@ -7,7 +7,12 @@ import UIKit
 struct MarkdownMessageView: View {
     let markdown: String
     var isStreaming: Bool = false
+    var isLiveStream: Bool? = nil
     var streamingFadeStrength: Double = 0
+
+    private var isActivelyStreaming: Bool {
+        isLiveStream ?? isStreaming
+    }
 
     private var blocks: [MarkdownBlock] {
         MarkdownBlockParser.parse(markdown)
@@ -142,7 +147,7 @@ struct MarkdownMessageView: View {
         if OpenUIParser.isOpenUILanguageTag(normalizedLanguage) {
             if let document = try? OpenUIParser.parse(code) {
                 OpenUIBlockView(document: document)
-            } else if !isComplete {
+            } else if !isComplete && isActivelyStreaming {
                 HStack(spacing: 8) {
                     ProgressView()
                         .controlSize(.small)
@@ -159,7 +164,7 @@ struct MarkdownMessageView: View {
                         .stroke(KorgiTheme.border.opacity(0.8), lineWidth: 0.75)
                 )
             } else {
-                // Graceful plain-text fallback on malformed openui-lang syntax.
+                // Graceful plain-text fallback on malformed or unclosed finished openui-lang syntax.
                 Text(code)
                     .font(.footnote)
                     .foregroundStyle(KorgiTheme.textSecondary)
@@ -172,7 +177,7 @@ struct MarkdownMessageView: View {
                     )
             }
         } else if normalizedLanguage == "mermaid" {
-            MermaidDiagramView(source: code, isStreaming: !isComplete)
+            MermaidDiagramView(source: code, isStreaming: !isComplete && isActivelyStreaming)
         } else {
             HighlightedCodeBlockView(language: language, code: code)
         }
@@ -219,6 +224,7 @@ struct StreamingMarkdownMessageView: View {
         MarkdownMessageView(
             markdown: displayedMarkdown,
             isStreaming: !isFinished && !reduceMotion,
+            isLiveStream: !isFinished,
             streamingFadeStrength: (reduceMotion || isFinished) ? 0 : fadeStrength
         )
         .onAppear {
