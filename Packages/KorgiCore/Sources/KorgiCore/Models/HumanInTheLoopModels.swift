@@ -418,7 +418,11 @@ public extension PendingRunRequest {
         )
     }
 
-    func withStatus(_ newStatus: RunRequestStatus) -> PendingRunRequest {
+    func withStatus(
+        _ newStatus: RunRequestStatus,
+        answer newAnswer: [String: JSONValue]? = nil,
+        answeredAt newAnsweredAt: Date? = nil
+    ) -> PendingRunRequest {
         PendingRunRequest(
             id: id,
             runId: runId,
@@ -427,7 +431,30 @@ public extension PendingRunRequest {
             toolCallId: toolCallId,
             toolName: toolName,
             payload: payload,
-            createdAt: createdAt
+            answer: newAnswer ?? answer,
+            createdAt: createdAt,
+            answeredAt: newAnsweredAt ?? answeredAt
         )
+    }
+
+    /// Raw `openui-lang` source when this request is an interactive `ui_prompt` request.
+    var openUISource: String? {
+        guard let raw = payload["ui"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty
+        else {
+            return nil
+        }
+        return raw
+    }
+
+    /// Optional plain-text prompt/title attached to an interactive `ui_prompt` request.
+    var openUIPromptTitle: String? {
+        guard let raw = (payload["prompt"]?.stringValue ?? payload["title"]?.stringValue)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty
+        else {
+            return nil
+        }
+        return raw
     }
 }

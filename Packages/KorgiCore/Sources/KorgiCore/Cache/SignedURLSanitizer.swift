@@ -33,6 +33,7 @@ public enum SignedURLSanitizer {
             updatedAt: chat.updatedAt,
             messages: chat.messages.map(sanitize),
             pendingRequests: chat.pendingRequests.map(sanitize),
+            answeredRequests: chat.answeredRequests.map(sanitize),
             queuedMessages: chat.queuedMessages.map(sanitize),
             todos: chat.todos,
             activeGoal: chat.activeGoal
@@ -72,7 +73,9 @@ public enum SignedURLSanitizer {
             toolCallId: request.toolCallId,
             toolName: request.toolName,
             payload: sanitizeDictionary(request.payload),
-            createdAt: request.createdAt
+            answer: request.answer.map(sanitizeDictionary),
+            createdAt: request.createdAt,
+            answeredAt: request.answeredAt
         )
     }
 

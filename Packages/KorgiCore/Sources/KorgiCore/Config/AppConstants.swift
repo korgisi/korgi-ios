@@ -14,8 +14,8 @@ public enum AppConstants {
     public static let privacyPolicyURL = URL(string: "https://korgi.si/privacy")!
     public static let termsURL = URL(string: "https://korgi.si/terms")!
     public static let supportURL = URL(string: "https://korgi.si/support")!
-    public static let supportEmail = "hello@korgi.si"
-    public static let supportMailtoURL = URL(string: "mailto:hello@korgi.si")!
+    public static let supportEmail = "sup@korgi.si"
+    public static let supportMailtoURL = URL(string: "mailto:sup@korgi.si")!
 
     public static func appBuildNumber(bundle: Bundle = .main) -> String {
         if let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String,

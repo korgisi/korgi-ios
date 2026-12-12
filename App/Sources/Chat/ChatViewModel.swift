@@ -70,8 +70,10 @@ final class ChatViewModel {
     private(set) var queuedMessages: [QueuedMessage] = []
     private(set) var todos: [TodoItem] = []
     private(set) var pendingRequests: [PendingRunRequest] = []
+    private(set) var storedAnsweredRequests: [PendingRunRequest] = []
     private(set) var locallyAnsweredRequests: [PendingRunRequest] = []
     private(set) var questionDrafts: [String: QuestionAnswerDraft] = [:]
+    private(set) var openUIDrafts: [String: OpenUIFormDraft] = [:]
     private(set) var requestSubmissionStates: [String: PendingRequestSubmissionState] = [:]
     private(set) var activeRunId: String?
     private(set) var isStreaming: Bool = false
@@ -363,6 +365,53 @@ final class ChatViewModel {
         displayPendingRequests.filter { !isDisplayRequestAnswered($0) }
     }
 
+    /// Answered interactive `openui-lang` requests tied to a stored assistant turn (rendered
+    /// inline with that turn after reload/relaunch).
+    func answeredOpenUIRequests(for message: ChatMessage) -> [PendingRunRequest] {
+        guard message.role == .assistant else { return [] }
+        let toolCallIds: Set<String> = {
+            guard let calls = message.metadata?["toolCalls"]?.arrayValue else { return [] }
+            return Set(calls.compactMap { $0["toolCallId"]?.stringValue }.filter { !$0.isEmpty })
+        }()
+        let isFirstAssistantForRun: Bool = {
+            guard let runId = message.runId, !runId.isEmpty else { return false }
+            return visibleStoredMessages.first(where: { $0.role == .assistant && $0.runId == runId })?.id == message.id
+        }()
+
+        return storedAnsweredRequests.filter { req in
+            guard req.openUISource != nil else { return false }
+            if let callId = req.toolCallId, !callId.isEmpty, !toolCallIds.isEmpty {
+                return toolCallIds.contains(callId)
+            }
+            if isFirstAssistantForRun, let runId = message.runId, !runId.isEmpty {
+                return req.runId == runId
+            }
+            return false
+        }
+    }
+
+    /// Answered interactive `openui-lang` requests belonging to the currently streaming resumed turn
+    /// so the user's submitted form stays visible without blinking before `GET /chats/{id}` settles.
+    var streamingAnsweredOpenUIRequests: [PendingRunRequest] {
+        guard let turn = streamingTurn,
+              let runId = turn.runId ?? activeRunId,
+              !runId.isEmpty
+        else {
+            return []
+        }
+        var byId: [String: PendingRunRequest] = [:]
+        for req in storedAnsweredRequests where req.runId == runId && req.openUISource != nil {
+            byId[req.id] = req
+        }
+        for req in locallyAnsweredRequests where req.runId == runId && req.openUISource != nil {
+            byId[req.id] = req
+        }
+        return byId.values.sorted { lhs, rhs in
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+            return lhs.id < rhs.id
+        }
+    }
+
     var lastAssistantMessageId: String? {
         storedMessages.last(where: { $0.role == .assistant })?.id
     }
@@ -469,6 +518,7 @@ final class ChatViewModel {
             self.queuedMessages = initialDetail.queuedMessages
             self.todos = initialDetail.todos
             self.pendingRequests = initialDetail.pendingRequests
+            self.storedAnsweredRequests = initialDetail.answeredRequests
             self.activeGoal = initialDetail.activeGoal ?? initialGoalDetail
             self.hasResolvedInitialMessages = true
         } else {
@@ -563,8 +613,10 @@ final class ChatViewModel {
         queuedMessages = []
         todos = []
         pendingRequests = []
+        storedAnsweredRequests = []
         locallyAnsweredRequests = []
         questionDrafts = [:]
+        openUIDrafts = [:]
         requestSubmissionStates = [:]
         activeRunId = nil
         inlineError = nil
@@ -739,8 +791,10 @@ final class ChatViewModel {
         queuedMessages = []
         todos = []
         pendingRequests = []
+        storedAnsweredRequests = []
         locallyAnsweredRequests = []
         questionDrafts = [:]
+        openUIDrafts = [:]
         requestSubmissionStates = [:]
         activeRunId = nil
         inlineError = nil
@@ -1592,6 +1646,7 @@ final class ChatViewModel {
         let previousLocallyAnswered = locallyAnsweredRequests
         let previousSubmissionStates = requestSubmissionStates
         let previousQuestionDrafts = questionDrafts
+        let previousOpenUIDrafts = openUIDrafts
         let previousWaitingRunId = waitingInputRunId
         if !pendingQuestionsToAnswer.isEmpty {
             let replySummary = text.isEmpty
@@ -1702,6 +1757,7 @@ final class ChatViewModel {
                     self.locallyAnsweredRequests = previousLocallyAnswered
                     self.requestSubmissionStates = previousSubmissionStates
                     self.questionDrafts = previousQuestionDrafts
+                    self.openUIDrafts = previousOpenUIDrafts
                     self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
                 }
                 self.handleStreamError(
@@ -1730,6 +1786,7 @@ final class ChatViewModel {
                     self.locallyAnsweredRequests = previousLocallyAnswered
                     self.requestSubmissionStates = previousSubmissionStates
                     self.questionDrafts = previousQuestionDrafts
+                    self.openUIDrafts = previousOpenUIDrafts
                     self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
                 }
                 self.inlineError = error.localizedDescription
@@ -1790,6 +1847,56 @@ final class ChatViewModel {
         if case .failed = requestSubmissionStates[requestId] {
             requestSubmissionStates[requestId] = .idle
         }
+    }
+
+    func openUIDraft(for request: PendingRunRequest, document: OpenUIDocument) -> OpenUIFormDraft {
+        if let existing = openUIDrafts[request.id] {
+            return existing
+        }
+        return OpenUIFormDraft.seeded(from: document)
+    }
+
+    func updateOpenUIDraft(_ draft: OpenUIFormDraft, for requestId: String) {
+        openUIDrafts[requestId] = draft
+        if case .failed = requestSubmissionStates[requestId] {
+            requestSubmissionStates[requestId] = .idle
+        }
+    }
+
+    func submitOpenUIAnswer(
+        for request: PendingRunRequest,
+        document: OpenUIDocument,
+        buttonLabel: String?,
+        buttonValue: String?
+    ) async {
+        guard !isOffline else {
+            requestSubmissionStates[request.id] = .failed(NSLocalizedString("offline.banner", comment: ""))
+            return
+        }
+        guard !submissionState(for: request.id).isSubmitting else { return }
+
+        let draft = openUIDraft(for: request, document: document)
+        let answerJSON = draft.buildAnswerJSON(
+            for: document,
+            buttonLabel: buttonLabel,
+            buttonValue: buttonValue
+        )
+        let snapshot = OpenUIAnswerSnapshot.from(answerDict: answerJSON.objectValue)
+        let summaryEntries = snapshot?.summaries(for: document).map {
+            (question: $0.label, answer: $0.displayValue)
+        } ?? []
+        let record = AnsweredRequestRecord.question(entries: summaryEntries)
+        let enrichedRequest = request.withStatus(
+            request.status,
+            answer: answerJSON.objectValue,
+            answeredAt: Date()
+        )
+        await submitRunAnswer(
+            request: enrichedRequest,
+            answer: answerJSON,
+            record: record,
+            permissionDecision: nil
+        )
     }
 
     func submissionState(for requestId: String) -> PendingRequestSubmissionState {
@@ -1983,6 +2090,7 @@ final class ChatViewModel {
         let answered = request.withStatus(.answered)
         requestSubmissionStates[request.id] = .answered(record)
         questionDrafts.removeValue(forKey: request.id)
+        openUIDrafts.removeValue(forKey: request.id)
 
         if let idx = pendingRequests.firstIndex(where: { $0.id == request.id }) {
             pendingRequests[idx] = answered
@@ -2006,6 +2114,12 @@ final class ChatViewModel {
                 return false
             }
             return draft.payload == QuestionRequestPayload.parse(from: active.payload)
+        }
+        openUIDrafts = openUIDrafts.filter { requestId, _ in
+            guard let active = activePendingById[requestId], active.openUISource != nil else {
+                return false
+            }
+            return true
         }
 
         if !isStreaming {
@@ -2514,6 +2628,7 @@ final class ChatViewModel {
                 todos = detail.todos
                 if !requestSnapshotStale {
                     pendingRequests = detail.pendingRequests
+                    storedAnsweredRequests = detail.answeredRequests
                     reconcilePendingRequestStates(with: detail.pendingRequests)
                 }
                 let goalSnapshotStale = goalMutationVersion != startGoalVersion || isGoalActionInFlight
@@ -2550,6 +2665,7 @@ final class ChatViewModel {
                             updatedAt: detail.updatedAt,
                             messages: detail.messages,
                             pendingRequests: detail.pendingRequests,
+                            answeredRequests: detail.answeredRequests,
                             queuedMessages: detail.queuedMessages,
                             todos: detail.todos,
                             activeGoal: currentNonTerminalGoal
@@ -2641,6 +2757,7 @@ final class ChatViewModel {
             queuedMessages = cached.queuedMessages
             todos = cached.todos
             pendingRequests = cached.pendingRequests
+            storedAnsweredRequests = cached.answeredRequests
             if activeGoal == nil, let cachedGoal = cached.activeGoal {
                 activeGoal = cachedGoal
                 activeGoalId = cachedGoal.id

@@ -661,6 +661,14 @@ struct ChatScreenView: View {
                             .id(goalBannerAnchorID)
 
                         ForEach(viewModel.visibleStoredMessages) { message in
+                            let answeredUI = viewModel.answeredOpenUIRequests(for: message)
+                            if !answeredUI.isEmpty {
+                                ForEach(answeredUI) { answeredRequest in
+                                    pendingRequestCard(answeredRequest)
+                                        .id(Self.pendingRequestAnchorID(for: answeredRequest.id))
+                                }
+                            }
+
                             StoredMessageRow(
                                 message: message,
                                 transferManager: controller.attachmentTransferManager,
@@ -743,6 +751,14 @@ struct ChatScreenView: View {
                         }
 
                         if let streamingTurn = viewModel.streamingTurn {
+                            let streamingAnsweredUI = viewModel.streamingAnsweredOpenUIRequests
+                            if !streamingAnsweredUI.isEmpty {
+                                ForEach(streamingAnsweredUI) { answeredRequest in
+                                    pendingRequestCard(answeredRequest)
+                                        .id(Self.pendingRequestAnchorID(for: answeredRequest.id))
+                                }
+                            }
+
                             StreamingAssistantRow(
                                 turn: streamingTurn,
                                 transferManager: controller.attachmentTransferManager,
@@ -1103,27 +1119,57 @@ struct ChatScreenView: View {
                 }
             )
         case .question:
-            let payload = QuestionRequestPayload.parse(from: request.payload)
-            let draftBinding = Binding<QuestionAnswerDraft>(
-                get: { viewModel.questionDraft(for: request) },
-                set: { viewModel.updateQuestionDraft($0, for: request.id) }
-            )
-            PendingQuestionCardView(
-                request: request,
-                payload: payload,
-                draft: draftBinding,
-                submissionState: state,
-                isHighlighted: isHighlighted,
-                isOffline: viewModel.isOffline,
-                onSubmit: {
-                    if hapticsEnabled {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            if let uiSource = request.openUISource,
+               let document = try? OpenUIParser.parse(uiSource)
+            {
+                let uiDraftBinding = Binding<OpenUIFormDraft>(
+                    get: { viewModel.openUIDraft(for: request, document: document) },
+                    set: { viewModel.updateOpenUIDraft($0, for: request.id) }
+                )
+                PendingOpenUICardView(
+                    request: request,
+                    document: document,
+                    draft: uiDraftBinding,
+                    submissionState: state,
+                    isHighlighted: isHighlighted,
+                    isOffline: viewModel.isOffline,
+                    onSubmit: { buttonLabel, buttonValue in
+                        if hapticsEnabled {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        }
+                        Task {
+                            await viewModel.submitOpenUIAnswer(
+                                for: request,
+                                document: document,
+                                buttonLabel: buttonLabel,
+                                buttonValue: buttonValue
+                            )
+                        }
                     }
-                    Task {
-                        await viewModel.submitQuestionAnswer(for: request)
+                )
+            } else {
+                let payload = QuestionRequestPayload.parse(from: request.payload)
+                let draftBinding = Binding<QuestionAnswerDraft>(
+                    get: { viewModel.questionDraft(for: request) },
+                    set: { viewModel.updateQuestionDraft($0, for: request.id) }
+                )
+                PendingQuestionCardView(
+                    request: request,
+                    payload: payload,
+                    draft: draftBinding,
+                    submissionState: state,
+                    isHighlighted: isHighlighted,
+                    isOffline: viewModel.isOffline,
+                    onSubmit: {
+                        if hapticsEnabled {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        }
+                        Task {
+                            await viewModel.submitQuestionAnswer(for: request)
+                        }
                     }
-                }
-            )
+                )
+            }
         case .unknown:
             readOnlyUnknownRequestCard(request, isHighlighted: isHighlighted)
         }

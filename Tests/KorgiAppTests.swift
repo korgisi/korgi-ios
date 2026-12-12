@@ -128,6 +128,34 @@ struct KorgiAppTests {
         #expect(ruBundle.localizedString(forKey: "bots.avatar.eyewear.monocle", value: nil, table: nil) == "Монокль")
         #expect(enBundle.localizedString(forKey: "bots.avatar.expression.blep", value: nil, table: nil) == "Blep")
         #expect(ruBundle.localizedString(forKey: "bots.avatar.expression.blep", value: nil, table: nil) == "Язычок")
+        #expect(enBundle.localizedString(forKey: "chat.mermaid.title", value: nil, table: nil) == "Diagram")
+        #expect(ruBundle.localizedString(forKey: "chat.mermaid.title", value: nil, table: nil) == "Диаграмма")
+        #expect(enBundle.localizedString(forKey: "chat.openui.streaming", value: nil, table: nil) == "Building visual block…")
+        #expect(ruBundle.localizedString(forKey: "chat.openui.streaming", value: nil, table: nil) == "Сборка визуального блока…")
+        #expect(enBundle.localizedString(forKey: "chat.openui.note_placeholder", value: nil, table: nil) == "Add an optional note…")
+        #expect(ruBundle.localizedString(forKey: "chat.openui.note_placeholder", value: nil, table: nil) == "Добавить примечание (необязательно)…")
+        #expect(enBundle.localizedString(forKey: "common.done", value: nil, table: nil) == "Done")
+        #expect(ruBundle.localizedString(forKey: "common.done", value: nil, table: nil) == "Готово")
+    }
+
+    @Test("Bundled mermaid.min.js exists for offline diagram rendering and HighlightedCodeBlockView preserves source text")
+    func bundledMermaidAndHighlightedCodeAttributedString() throws {
+        let mermaidURL = try #require(Bundle.main.url(forResource: "mermaid.min", withExtension: "js"))
+        let mermaidData = try Data(contentsOf: mermaidURL)
+        #expect(mermaidData.count > 100_000)
+
+        let swiftSample = """
+        struct Greeting {
+            let title = "Hello"
+            func count() -> Int { 42 }
+        }
+        """
+        let highlighted = HighlightedCodeBlockView.buildHighlightedAttributedString(
+            code: swiftSample,
+            language: "swift"
+        )
+        #expect(String(highlighted.characters) == swiftSample)
+        #expect(highlighted.runs.count > 4)
     }
 
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
@@ -3960,7 +3988,7 @@ struct KorgiAppTests {
     // MARK: - App Test Helpers
 
     @MainActor
-    private static func makeMockController(urlSession: URLSession) throws -> (AppSessionController, () -> Void) {
+    fileprivate static func makeMockController(urlSession: URLSession) throws -> (AppSessionController, () -> Void) {
         let suiteName = "si.korgi.apptests.hitl.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
@@ -5004,7 +5032,7 @@ struct KorgiAppTests {
 
     // MARK: - Helpers
 
-    private static func emptyOKResponse(for request: URLRequest) -> (HTTPURLResponse, Data) {
+    fileprivate static func emptyOKResponse(for request: URLRequest) -> (HTTPURLResponse, Data) {
         let path = request.url?.path ?? ""
         if path == "/api/v1/chats" {
             return (
@@ -5030,7 +5058,7 @@ struct KorgiAppTests {
         )
     }
 
-    private static func readRequestBody(_ request: URLRequest) -> Data {
+    fileprivate static func readRequestBody(_ request: URLRequest) -> Data {
         if let body = request.httpBody {
             return body
         }
@@ -5293,5 +5321,222 @@ struct PixelPuppetAvatarTests {
         for layer in CorgiBaseSprites.baseLayers {
             #expect(!layer.sprite.cells.isEmpty)
         }
+    }
+}
+
+@Suite("OpenUI Interactive Block & Reload Tests")
+struct OpenUIInteractiveChatTests {
+    @Test("ChatViewModel preserves OpenUI draft on failed submission, submits structured UI answer, and rehydrates answeredRequests on reload")
+    @MainActor
+    func openUIPromptAnswerRollbackAndReload() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_400_000)
+        let dsl = """
+        root = Stack([env, replicas, notes, actions])
+        env = Choice("env", "Environment", ["Staging", "Production"], multiple=false, default="Staging")
+        replicas = Slider("replicas", "Replicas", 1, 10, step=1, default=2)
+        notes = Input("notes", "Region", placeholder="eu-central-1", default="eu-central-1")
+        actions = Row([deployBtn])
+        deployBtn = Button("Deploy", value="deploy_now", tone="primary")
+        """
+        let document = try OpenUIParser.parse(dsl)
+        let pendingReq = PendingRunRequest(
+            id: "req-ui-1",
+            runId: "run-ui-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-ui-1",
+            toolName: "ui_prompt",
+            payload: [
+                "prompt": .string("Configure release"),
+                "ui": .string(dsl),
+            ],
+            createdAt: now
+        )
+
+        let shouldFailNextLock = OSAllocatedUnfairLock<Bool>(initialState: true)
+        let capturedAnswerLock = OSAllocatedUnfairLock<RunAnswerRequest?>(initialState: nil)
+        let capturedCapabilitiesLock = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "POST", path == "/api/v1/runs/run-ui-1/answers" {
+                capturedCapabilitiesLock.withLock {
+                    $0 = request.value(forHTTPHeaderField: "X-Korgi-Capabilities")
+                }
+                let shouldFail = shouldFailNextLock.withLock { value in
+                    let current = value
+                    value = false
+                    return current
+                }
+                if shouldFail {
+                    let errBody = #"{"error":{"code":"internal_error","message":"Temporary outage"}}"#
+                    return (
+                        HTTPURLResponse(
+                            url: request.url!,
+                            statusCode: 500,
+                            httpVersion: nil,
+                            headerFields: ["Content-Type": "application/json"]
+                        )!,
+                        Data(errBody.utf8)
+                    )
+                }
+
+                let decoded = try KorgiCoding.makeDecoder().decode(
+                    RunAnswerRequest.self,
+                    from: KorgiAppTests.readRequestBody(request)
+                )
+                capturedAnswerLock.withLock { $0 = decoded }
+                let sse = """
+                data: {"type":"text-start","id":"t1"}
+
+                data: {"type":"text-delta","id":"t1","delta":"Deploying 4 replicas to Production."}
+
+                data: {"type":"text-end","id":"t1"}
+
+                data: {"type":"data-run-status","data":{"runId":"run-ui-1","status":"completed","stopReason":"end_turn"}}
+
+                data: {"type":"finish","finishReason":"stop"}
+
+                data: [DONE]
+
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream", "x-stream-id": "run-ui-1"]
+                    )!,
+                    Data(sse.utf8)
+                )
+            }
+            if request.httpMethod == "GET", path == "/api/v1/chats/chat-ui-1" {
+                let answeredReq = PendingRunRequest(
+                    id: "req-ui-1",
+                    runId: "run-ui-1",
+                    kind: .question,
+                    status: .answered,
+                    toolCallId: "tc-ui-1",
+                    toolName: "ui_prompt",
+                    payload: [
+                        "prompt": .string("Configure release"),
+                        "ui": .string(dsl),
+                    ],
+                    answer: [
+                        "button": .string("Deploy"),
+                        "value": .string("deploy_now"),
+                        "values": .object([
+                            "env": .string("Production"),
+                            "replicas": .number(4),
+                            "notes": .string("us-east-1"),
+                        ]),
+                        "note": .string("Ship before freeze"),
+                    ],
+                    createdAt: now,
+                    answeredAt: now.addingTimeInterval(3)
+                )
+                let detail = ChatDetail(
+                    id: "chat-ui-1",
+                    title: "Release Config",
+                    modelId: "anthropic/claude-sonnet-4",
+                    isIncognito: false,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now.addingTimeInterval(5),
+                    messages: [
+                        ChatMessage(
+                            id: "m-ui-asst",
+                            role: .assistant,
+                            parts: [.text(.init(text: "Deploying 4 replicas to Production."))],
+                            metadata: [
+                                "toolCalls": .array([
+                                    .object([
+                                        "toolCallId": .string("tc-ui-1"),
+                                        "toolName": .string("ui_prompt"),
+                                    ]),
+                                ]),
+                            ],
+                            runId: "run-ui-1",
+                            createdAt: now.addingTimeInterval(5)
+                        ),
+                    ],
+                    pendingRequests: [],
+                    answeredRequests: [answeredReq]
+                )
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    try KorgiCoding.makeEncoder().encode(detail)
+                )
+            }
+            return KorgiAppTests.emptyOKResponse(for: request)
+        }
+
+        let (controller, cleanup) = try KorgiAppTests.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        let viewModel = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-ui-1",
+                title: "Release Config",
+                modelId: "anthropic/claude-sonnet-4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [pendingReq]
+            )
+        )
+        defer { viewModel.resetForNewChat() }
+
+        var draft = viewModel.openUIDraft(for: pendingReq, document: document)
+        draft.toggleChoice(fieldId: "env", value: "Production", multiple: false)
+        draft.sliderValues["replicas"] = 4
+        draft.textValues["notes"] = "us-east-1"
+        draft.note = "Ship before freeze"
+        viewModel.updateOpenUIDraft(draft, for: pendingReq.id)
+
+        // First submission fails (500): draft must remain intact for retry and card stays pending.
+        await viewModel.submitOpenUIAnswer(
+            for: pendingReq,
+            document: document,
+            buttonLabel: "Deploy",
+            buttonValue: "deploy_now"
+        )
+        #expect(viewModel.submissionState(for: pendingReq.id).errorMessage != nil)
+        #expect(viewModel.openUIDraft(for: pendingReq, document: document).textValues["notes"] == "us-east-1")
+        #expect(viewModel.hasActivePendingRequests)
+
+        // Retry succeeds: structured UI answer sent with X-Korgi-Capabilities header, run resumes,
+        // and answeredRequests bind cleanly to the stored assistant turn.
+        await viewModel.submitOpenUIAnswer(
+            for: pendingReq,
+            document: document,
+            buttonLabel: "Deploy",
+            buttonValue: "deploy_now"
+        )
+        await viewModel.waitForActiveStream()
+
+        #expect(capturedCapabilitiesLock.withLock { $0 } == "openui-v1")
+        let submitted = try #require(capturedAnswerLock.withLock { $0 })
+        #expect(submitted.requestId == "req-ui-1")
+        #expect(submitted.answer.objectValue?["button"] == .string("Deploy"))
+        #expect(submitted.answer.objectValue?["value"] == .string("deploy_now"))
+        #expect(submitted.answer.objectValue?["note"] == .string("Ship before freeze"))
+        let values = try #require(submitted.answer.objectValue?["values"]?.objectValue)
+        #expect(values["env"] == .string("Production"))
+        #expect(values["notes"] == .string("us-east-1"))
+
+        let storedAssistant = try #require(viewModel.storedMessages.first(where: { $0.role == .assistant }))
+        let attachedAnswered = viewModel.answeredOpenUIRequests(for: storedAssistant)
+        #expect(attachedAnswered.count == 1)
+        #expect(attachedAnswered[0].id == "req-ui-1")
+        #expect(attachedAnswered[0].answer?["button"] == .string("Deploy"))
     }
 }
