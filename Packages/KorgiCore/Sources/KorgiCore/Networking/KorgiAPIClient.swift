@@ -418,6 +418,17 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
         )
     }
 
+    public func getMcpCatalog() async throws(KorgiAPIError) -> McpCatalogResponse {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/mcp-catalog"))
+    }
+
+    public func probeMcpServer(url: String) async throws(KorgiAPIError) -> McpProbeResponse {
+        try await http.send(
+            APIEndpoint(method: .post, path: "/api/v1/mcp-servers/probe"),
+            body: ProbeMcpServerRequest(url: url)
+        )
+    }
+
     public func listMcpServers() async throws(KorgiAPIError) -> [McpServerResponse] {
         try await http.send(APIEndpoint(method: .get, path: "/api/v1/mcp-servers"))
     }

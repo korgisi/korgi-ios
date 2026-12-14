@@ -94,6 +94,9 @@ struct McpServerDetailView: View {
                     onCreate: { _ in },
                     onUpdate: { id, request in
                         _ = try await viewModel.updateServer(id: id, request)
+                    },
+                    onProbe: { url in
+                        try await viewModel.probeServer(url: url)
                     }
                 )
             }

@@ -9,6 +9,7 @@ struct MarkdownMessageView: View {
     var isStreaming: Bool = false
     var isLiveStream: Bool? = nil
     var streamingFadeStrength: Double = 0
+    var enableInlineTextSelection: Bool = true
 
     private var isActivelyStreaming: Bool {
         isLiveStream ?? isStreaming
@@ -19,16 +20,23 @@ struct MarkdownMessageView: View {
     }
 
     var body: some View {
+        if enableInlineTextSelection {
+            contentStack.textSelection(.enabled)
+        } else {
+            contentStack
+        }
+    }
+
+    private var contentStack: some View {
         let parsedBlocks = blocks
         let lastIndex = parsedBlocks.count - 1
 
-        VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(parsedBlocks.enumerated()), id: \.offset) { idx, block in
                 blockView(block, fadeTail: isStreaming && streamingFadeStrength > 0.01 && idx == lastIndex)
             }
         }
         .foregroundStyle(KorgiTheme.textPrimary)
-        .textSelection(.enabled)
         .animation(isStreaming ? .easeOut(duration: 0.16) : nil, value: parsedBlocks.count)
     }
 

@@ -6,8 +6,8 @@ import SwiftUI
 struct McpServersView: View {
     @Bindable var controller: AppSessionController
     @State private var viewModel: McpServersViewModel
-    @State private var editorPreset: McpServerPreset?
-    @State private var isShowingAddSheet: Bool = false
+    @State private var isShowingDiscover: Bool = false
+    @State private var isShowingCustomAddSheet: Bool = false
     @State private var editingServer: McpServerResponse?
     @State private var serverToDelete: McpServerResponse?
     @State private var pendingNavigationServerId: String?
@@ -96,7 +96,7 @@ struct McpServersView: View {
                         }
                     }
 
-                    quickAddWebSearchCard
+                    discoverMarketplaceCard
                 }
             }
             .padding(.horizontal, 16)
@@ -106,14 +106,34 @@ struct McpServersView: View {
         .background(KorgiSunbeamBackground())
         .navigationTitle(NSLocalizedString("settings.row.mcp", comment: ""))
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $isShowingDiscover) {
+            McpDiscoverView(viewModel: viewModel) { createdId in
+                selectedServerIdForNavigation = createdId
+            }
+        }
         .navigationDestination(item: $selectedServerIdForNavigation) { serverId in
             McpServerDetailView(viewModel: viewModel, serverId: serverId)
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    editorPreset = nil
-                    isShowingAddSheet = true
+                Menu {
+                    Button {
+                        isShowingDiscover = true
+                    } label: {
+                        Label(
+                            NSLocalizedString("settings.mcp.discover.title", comment: ""),
+                            systemImage: "sparkles"
+                        )
+                    }
+
+                    Button {
+                        isShowingCustomAddSheet = true
+                    } label: {
+                        Label(
+                            NSLocalizedString("settings.mcp.discover.add_custom", comment: ""),
+                            systemImage: "server.rack"
+                        )
+                    }
                 } label: {
                     Image(systemName: "plus")
                         .font(.body.weight(.semibold))
@@ -143,7 +163,7 @@ struct McpServersView: View {
             }
         }
         .sheet(
-            isPresented: $isShowingAddSheet,
+            isPresented: $isShowingCustomAddSheet,
             onDismiss: {
                 if let createdId = pendingNavigationServerId {
                     pendingNavigationServerId = nil
@@ -152,12 +172,15 @@ struct McpServersView: View {
             }
         ) {
             McpServerEditorSheet(
-                mode: .create(initialPreset: editorPreset),
+                mode: .create(initialPreset: nil),
                 onCreate: { request in
                     let created = try await viewModel.createServer(request)
                     pendingNavigationServerId = created.id
                 },
-                onUpdate: { _, _ in }
+                onUpdate: { _, _ in },
+                onProbe: { url in
+                    try await viewModel.probeServer(url: url)
+                }
             )
         }
         .sheet(item: $editingServer) { server in
@@ -166,6 +189,9 @@ struct McpServersView: View {
                 onCreate: { _ in },
                 onUpdate: { id, request in
                     _ = try await viewModel.updateServer(id: id, request)
+                },
+                onProbe: { url in
+                    try await viewModel.probeServer(url: url)
                 }
             )
         }
@@ -219,12 +245,11 @@ struct McpServersView: View {
                     .multilineTextAlignment(.center)
 
                 Button {
-                    editorPreset = nil
-                    isShowingAddSheet = true
+                    isShowingDiscover = true
                 } label: {
                     Label(
-                        NSLocalizedString("settings.mcp.action.add", comment: ""),
-                        systemImage: "plus"
+                        NSLocalizedString("settings.mcp.discover.title", comment: ""),
+                        systemImage: "sparkles"
                     )
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 16)
@@ -234,62 +259,53 @@ struct McpServersView: View {
                 .tint(KorgiTheme.primary)
                 .padding(.top, 2)
 
-                Divider()
-                    .padding(.top, 4)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(NSLocalizedString("settings.mcp.presets.quick_start", comment: ""))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.textMuted)
-
-                    presetQuickPills([.parallel, .tavily, .exa, .linear, .github])
+                Button {
+                    isShowingCustomAddSheet = true
+                } label: {
+                    Text(NSLocalizedString("settings.mcp.discover.add_custom", comment: ""))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(KorgiTheme.primary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .buttonStyle(.plain)
             }
             .frame(maxWidth: .infinity)
             .padding(20)
         }
     }
 
-    private var quickAddWebSearchCard: some View {
-        SettingsSectionCard(title: NSLocalizedString("settings.mcp.presets.quick_start", comment: "")) {
-            VStack(alignment: .leading, spacing: 10) {
-                presetQuickPills([.parallel, .tavily, .exa, .linear, .github, .custom])
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-        }
-    }
+    private var discoverMarketplaceCard: some View {
+        SettingsSectionCard {
+            Button {
+                isShowingDiscover = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "sparkles")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.primary)
+                        .frame(width: 38, height: 38)
+                        .background(KorgiTheme.primarySoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-    private func presetQuickPills(_ presets: [McpServerPreset]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(presets) { preset in
-                    Button {
-                        editorPreset = preset
-                        isShowingAddSheet = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: preset.systemImage)
-                                .font(.caption.weight(.semibold))
-                            Text(
-                                preset.category == .custom
-                                    ? NSLocalizedString("settings.mcp.preset.custom.name", comment: "")
-                                    : preset.name
-                            )
-                            .font(.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(KorgiTheme.textPrimary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(KorgiTheme.surfaceSubtle, in: Capsule())
-                        .overlay(
-                            Capsule().stroke(KorgiTheme.border.opacity(0.7), lineWidth: 0.7)
-                        )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(NSLocalizedString("settings.mcp.discover.title", comment: ""))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                        Text(NSLocalizedString("settings.mcp.discover.card_subtitle", comment: ""))
+                            .font(.caption)
+                            .foregroundStyle(KorgiTheme.textMuted)
+                            .lineLimit(2)
                     }
-                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.textMuted)
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
         }
     }
 
