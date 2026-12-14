@@ -28,11 +28,17 @@ public actor SwiftDataOfflineCacheBackend: OfflineCacheBackend {
     public static func makeStore(
         inMemory: Bool = false,
         storeURL: URL? = nil,
-        maxCachedChats: Int = AppConstants.defaultMaxCachedChats
+        maxCachedChats: Int = AppConstants.defaultMaxCachedChats,
+        metadataStore: (any OfflineCacheMetadataStorage)? = nil
     ) throws -> OfflineCacheStore {
         let container = try makeModelContainer(inMemory: inMemory, storeURL: storeURL)
         let backend = SwiftDataOfflineCacheBackend(modelContainer: container)
-        return OfflineCacheStore(backend: backend, maxCachedChats: maxCachedChats)
+        let resolvedMetadataStore = metadataStore ?? ((!inMemory && storeURL == nil) ? UserDefaultsOfflineCacheMetadataStore() : nil)
+        return OfflineCacheStore(
+            backend: backend,
+            maxCachedChats: maxCachedChats,
+            metadataStore: resolvedMetadataStore
+        )
     }
 
     public func replaceChatSummaries(_ records: [StoredChatSummaryRecord], for serverURL: String) async throws {

@@ -54,6 +54,65 @@ struct AnsweredRequestRecord: Equatable, Hashable {
             repliedInChatText: text
         )
     }
+
+    static func reconstruct(from request: PendingRunRequest) -> AnsweredRequestRecord? {
+        guard request.openUISource == nil, let answer = request.answer else { return nil }
+        switch request.kind {
+        case .permission:
+            if let rawDecision = answer["decision"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+               let decision = PermissionDecision(rawValue: rawDecision)
+            {
+                return .permission(decision)
+            }
+            if let approved = answer["approved"]?.boolValue {
+                return .permission(approved ? .allow : .deny)
+            }
+            return nil
+
+        case .question:
+            if answer["via"]?.stringValue == "message" {
+                let text = answer["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return .repliedInChat(text)
+            }
+            let parsedPayload = QuestionRequestPayload.parse(from: request.payload)
+            if let rawMatrix = answer["answers"]?.arrayValue {
+                var entries: [(question: String, answer: String)] = []
+                for (index, row) in rawMatrix.enumerated() {
+                    let values: [String]
+                    if let arr = row.arrayValue {
+                        values = arr
+                            .compactMap { $0.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                    } else if let single = row.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !single.isEmpty
+                    {
+                        values = [single]
+                    } else {
+                        values = []
+                    }
+                    let joined = values.joined(separator: ", ")
+                    guard !joined.isEmpty else { continue }
+                    let label = parsedPayload.questions.indices.contains(index)
+                        ? (parsedPayload.questions[index].header ?? parsedPayload.questions[index].question)
+                        : ""
+                    entries.append((question: label, answer: joined))
+                }
+                if !entries.isEmpty {
+                    return .question(entries: entries)
+                }
+            }
+            if let text = answer["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty
+            {
+                let label = parsedPayload.questions.first.map { $0.header ?? $0.question } ?? ""
+                return .question(entries: [(question: label, answer: text)])
+            }
+            return nil
+
+        case .unknown:
+            return nil
+        }
+    }
 }
 
 enum PendingRequestSubmissionState: Equatable {

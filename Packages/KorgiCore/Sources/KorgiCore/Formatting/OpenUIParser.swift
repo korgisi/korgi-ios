@@ -341,11 +341,11 @@ public enum OpenUINumberFormatting {
         for places in 1...8 {
             let scale = pow(10.0, Double(places))
             let scaled = step * scale
-            if scaled.isFinite && abs(scaled - scaled.rounded()) < 1e-6 {
+            if scaled.isFinite && scaled.rounded() >= 1 && abs(scaled - scaled.rounded()) < 1e-6 {
                 return places
             }
         }
-        return 6
+        return 8
     }
 
     public static func quantize(_ value: Double, step: Double) -> Double {
@@ -387,7 +387,7 @@ public enum OpenUINumberFormatting {
         formatter.numberStyle = .decimal
         formatter.usesGroupingSeparator = false
         formatter.minimumFractionDigits = 0
-        formatter.maximumFractionDigits = 6
+        formatter.maximumFractionDigits = 8
         return formatter.string(from: NSNumber(value: value)) ?? String(value)
     }
 }
@@ -458,7 +458,7 @@ public struct OpenUIAnswerSnapshot: Equatable, Hashable, Sendable {
     }
 
     public func summaries(for document: OpenUIDocument) -> [OpenUIFieldSummary] {
-        var specs: [(id: String, label: String, options: [OpenUIChoiceOption], unit: String?)] = []
+        var specs: [(id: String, label: String, options: [OpenUIChoiceOption], unit: String?, step: Double?)] = []
         Self.collectFieldSpecs(from: document.root, into: &specs)
 
         var entries: [OpenUIFieldSummary] = []
@@ -471,13 +471,13 @@ public struct OpenUIAnswerSnapshot: Equatable, Hashable, Sendable {
         var seenIds: Set<String> = []
         for spec in specs where seenIds.insert(spec.id).inserted {
             guard let val = values[spec.id] else { continue }
-            let rendered = Self.renderValue(val, options: spec.options, unit: spec.unit)
+            let rendered = Self.renderValue(val, options: spec.options, unit: spec.unit, step: spec.step)
             guard !rendered.isEmpty else { continue }
             entries.append(OpenUIFieldSummary(fieldId: spec.id, label: spec.label, displayValue: rendered))
         }
 
         for (key, val) in values.sorted(by: { $0.key < $1.key }) where !seenIds.contains(key) {
-            let rendered = Self.renderValue(val, options: [], unit: nil)
+            let rendered = Self.renderValue(val, options: [], unit: nil, step: nil)
             guard !rendered.isEmpty else { continue }
             entries.append(OpenUIFieldSummary(fieldId: key, label: key, displayValue: rendered))
         }
@@ -490,17 +490,17 @@ public struct OpenUIAnswerSnapshot: Equatable, Hashable, Sendable {
 
     private static func collectFieldSpecs(
         from element: OpenUIElement,
-        into out: inout [(id: String, label: String, options: [OpenUIChoiceOption], unit: String?)]
+        into out: inout [(id: String, label: String, options: [OpenUIChoiceOption], unit: String?, step: Double?)]
     ) {
         switch element {
         case .choice(let id, let label, let options, _, _):
-            out.append((id: id, label: label, options: options, unit: nil))
+            out.append((id: id, label: label, options: options, unit: nil, step: nil))
         case .input(let id, let label, _, _, _):
-            out.append((id: id, label: label, options: [], unit: nil))
+            out.append((id: id, label: label, options: [], unit: nil, step: nil))
         case .dateInput(let id, let label, _, _):
-            out.append((id: id, label: label, options: [], unit: nil))
-        case .slider(let id, let label, _, _, _, _, let unit):
-            out.append((id: id, label: label, options: [], unit: unit))
+            out.append((id: id, label: label, options: [], unit: nil, step: nil))
+        case .slider(let id, let label, _, _, let step, _, let unit):
+            out.append((id: id, label: label, options: [], unit: unit, step: step))
         case .stack(let children, _), .row(let children, _), .card(_, _, _, let children), .details(_, let children, _):
             for child in children { collectFieldSpecs(from: child, into: &out) }
         case .tabs(let items):
@@ -510,17 +510,22 @@ public struct OpenUIAnswerSnapshot: Equatable, Hashable, Sendable {
         }
     }
 
-    fileprivate static func renderValue(_ val: JSONValue, options: [OpenUIChoiceOption], unit: String?) -> String {
+    fileprivate static func renderValue(
+        _ val: JSONValue,
+        options: [OpenUIChoiceOption],
+        unit: String?,
+        step: Double? = nil
+    ) -> String {
         let optionLabelByValue = Dictionary(
             options.map { ($0.value, $0.label) },
             uniquingKeysWith: { first, _ in first }
         )
         switch val {
         case .array(let arr):
-            let mapped = arr.compactMap { renderScalar($0) }.map { optionLabelByValue[$0] ?? $0 }
+            let mapped = arr.compactMap { renderScalar($0, step: step) }.map { optionLabelByValue[$0] ?? $0 }
             return mapped.joined(separator: ", ")
         default:
-            guard let scalar = renderScalar(val) else { return "" }
+            guard let scalar = renderScalar(val, step: step) else { return "" }
             if let mapped = optionLabelByValue[scalar] {
                 return mapped
             }
@@ -531,7 +536,7 @@ public struct OpenUIAnswerSnapshot: Equatable, Hashable, Sendable {
         }
     }
 
-    fileprivate static func renderScalar(_ val: JSONValue) -> String? {
+    fileprivate static func renderScalar(_ val: JSONValue, step: Double? = nil) -> String? {
         switch val {
         case .string(let s):
             let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -540,7 +545,7 @@ public struct OpenUIAnswerSnapshot: Equatable, Hashable, Sendable {
             return String(i)
         case .number(let d):
             guard d.isFinite else { return nil }
-            return OpenUINumberFormatting.format(d)
+            return OpenUINumberFormatting.format(d, step: step)
         case .bool(let b):
             return b ? "Yes" : "No"
         case .null, .array, .object:

@@ -89,8 +89,10 @@ public final class SessionManager: Sendable {
             throw .keychainFailure
         }
 
+        let existingSession = sessionStore.load()
+        let previousUserId = (existingSession?.serverURL == serverURL) ? existingSession?.userId : nil
         let baseSession: ActiveServerSession
-        if let existing = sessionStore.load(), existing.serverURL == serverURL {
+        if let existing = existingSession, existing.serverURL == serverURL {
             baseSession = serverInfo.map { existing.updatingServerInfo($0) } ?? existing
         } else if let serverInfo {
             baseSession = ActiveServerSession(serverURL: serverURL).updatingServerInfo(serverInfo)
@@ -103,6 +105,13 @@ public final class SessionManager: Sendable {
             expiresAt: loginResponse.expiresAt
         )
         try? sessionStore.save(authenticatedSession)
+        await offlineCache.retryGlobalPurgeIfNeeded()
+        await offlineCache.bindAccount(
+            userId: loginResponse.user.id,
+            previousUserId: previousUserId,
+            forcePurgeIfUnowned: true,
+            for: serverURL
+        )
         coordinator.transition(to: .authenticated(authenticatedSession))
 
         return await refreshSession(for: serverURL, fallbackMe: loginResponse.user)
@@ -111,6 +120,13 @@ public final class SessionManager: Sendable {
     // MARK: - Launch & Background Refresh
 
     public func loadCachedBootstrap(for serverURL: ServerURL) async -> CachedBootstrapSnapshot {
+        let existing = sessionStore.load()
+        let sessionUserId = (existing?.serverURL == serverURL) ? existing?.userId : nil
+        await offlineCache.bindAccount(
+            userId: sessionUserId,
+            previousUserId: sessionUserId,
+            for: serverURL
+        )
         let chats = (try? await offlineCache.loadChatList(for: serverURL)) ?? ChatList()
         let bots = (try? await offlineCache.loadBots(for: serverURL)) ?? []
         return CachedBootstrapSnapshot(chats: chats, bots: bots)
@@ -122,6 +138,8 @@ public final class SessionManager: Sendable {
         shouldCommitBots: (@Sendable () -> Bool)? = nil,
         shouldCommitChats: (@Sendable () -> Bool)? = nil
     ) async -> SessionBootstrapSnapshot {
+        let initialSession = sessionStore.load()
+        let previousUserId = (initialSession?.serverURL == serverURL) ? initialSession?.userId : nil
         async let serverInfoResult = capture { try await self.apiClient.getServer(at: serverURL) }
         async let meResult = capture { try await self.apiClient.getMe() }
         async let chatsResult = capture { try await self.apiClient.listChats() }
@@ -162,6 +180,14 @@ public final class SessionManager: Sendable {
             }
         case .failure(let error):
             if error.isOfflineError { isOffline = true }
+        }
+
+        if let effectiveUserId = resolvedMe?.id ?? previousUserId {
+            await offlineCache.bindAccount(
+                userId: effectiveUserId,
+                previousUserId: previousUserId,
+                for: serverURL
+            )
         }
 
         switch chatsRes {
@@ -238,6 +264,7 @@ public final class SessionManager: Sendable {
             }
 
             try? credentialStore.clearAllCredentials(for: serverURL)
+            await offlineCache.unbindAccount(for: serverURL)
             do {
                 try await offlineCache.clearAll(for: serverURL)
                 cacheCleared = true

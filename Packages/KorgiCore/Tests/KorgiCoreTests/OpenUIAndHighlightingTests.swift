@@ -212,4 +212,24 @@ struct OpenUIAndHighlightingTests {
         #expect(swiftTokens.contains { $0.kind == .type && $0.text == "Int" })
         #expect(swiftTokens.contains { $0.kind == .number && $0.text == "1" })
     }
+
+    @Test("OpenUIAnswerSnapshot preserves fine-grained 7- and 8-decimal slider step precision")
+    func sliderFineStepPrecisionPreservedInSnapshotSummaries() throws {
+        let source = """
+        root = Stack([ratio, micro])
+        ratio = Slider("x", "Ratio", 0, 1, step=0.0000001, default=0.0000004)
+        micro = Slider("y", "Micro", 0, 1, step=0.00000001, default=0.00000005, unit="mm")
+        """
+        let doc = try OpenUIParser.parse(source)
+        let draft = OpenUIFormDraft.seeded(from: doc)
+        let answerJSON = draft.buildAnswerJSON(for: doc, buttonLabel: "Apply", buttonValue: "apply")
+        let snapshot = try #require(OpenUIAnswerSnapshot.from(answerDict: answerJSON.objectValue))
+        let summaries = snapshot.summaries(for: doc)
+
+        let ratioSummary = try #require(summaries.first(where: { $0.fieldId == "x" }))
+        #expect(ratioSummary.displayValue == "0.0000004")
+
+        let microSummary = try #require(summaries.first(where: { $0.fieldId == "y" }))
+        #expect(microSummary.displayValue == "0.00000005 mm")
+    }
 }

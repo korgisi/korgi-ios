@@ -280,7 +280,7 @@ final class AppSessionController {
                 let previousServerURL = self.activeSession?.serverURL
                 self.route = newRoute
                 self.activeSession = self.sessionStore.load()
-                if case .login = newRoute {
+                if case .login(let loginServerURL, _) = newRoute {
                     self.authSessionGeneration += 1
                     self.chatMutationVersion += 1
                     self.chatListReloadSequence += 1
@@ -292,6 +292,7 @@ final class AppSessionController {
                     self.deleteAttemptEndSeqByBotId.removeAll()
                     self.stopRealtimeEvents()
                     await self.quiescePushRegistration()
+                    await self.offlineCache.unbindAccount(for: previousServerURL ?? loginServerURL)
                     self.me = nil
                     self.cachedChatList = ChatList()
                     self.cachedBots = []

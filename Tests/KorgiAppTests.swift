@@ -5635,4 +5635,126 @@ struct OpenUIInteractiveChatTests {
         let retrySeededDate = try #require(vm.openUIDraft(for: pendingSibling, document: docA).dateValues["when"])
         #expect(retrySeededDate == initialSeededDate)
     }
+
+    @Test("Unattached server-stored OpenUI receipts render and mid-wait refresh preserves native question/permission answer records")
+    @MainActor
+    func unattachedStoredOpenUIAndMidWaitNativeAnswerRetention() async throws {
+        let now = Date()
+        let dsl = """
+        root = Stack([btn])
+        btn = Button("Confirm", "confirm")
+        """
+        let storedUnattachedOpenUI = PendingRunRequest(
+            id: "req-unattached-openui",
+            runId: "run-no-assistant",
+            kind: .question,
+            status: .answered,
+            toolCallId: "tc-orphan",
+            toolName: "ui_prompt",
+            payload: ["prompt": .string("Confirm action"), "ui": .string(dsl)],
+            answer: ["via": .string("ui"), "button": .string("Confirm"), "value": .string("confirm")],
+            createdAt: now,
+            answeredAt: now.addingTimeInterval(1)
+        )
+        let userOnlyMsg = ChatMessage(
+            id: "m-user-only",
+            role: .user,
+            parts: [.text(.init(text: "Run it"))],
+            runId: "run-no-assistant",
+            createdAt: now
+        )
+
+        let answeredNativeQuestion = PendingRunRequest(
+            id: "req-native-q",
+            runId: "run-mixed-wait",
+            kind: .question,
+            status: .answered,
+            toolCallId: "tc-native-q",
+            toolName: "question",
+            payload: [
+                "questions": .array([
+                    .object([
+                        "header": .string("Environment"),
+                        "question": .string("Which environment?"),
+                        "options": .array([.object(["label": .string("Staging")])]),
+                    ]),
+                ]),
+            ],
+            answer: [
+                "via": .string("answer"),
+                "answers": .array([.array([.string("Staging")])]),
+            ],
+            createdAt: now,
+            answeredAt: now.addingTimeInterval(2)
+        )
+        let answeredNativePermission = PendingRunRequest(
+            id: "req-native-perm",
+            runId: "run-mixed-wait",
+            kind: .permission,
+            status: .answered,
+            toolCallId: "tc-native-perm",
+            toolName: "mcp_deploy",
+            payload: ["toolName": .string("mcp_deploy")],
+            answer: ["decision": .string("allow"), "approved": .bool(true)],
+            createdAt: now.addingTimeInterval(1),
+            answeredAt: now.addingTimeInterval(3)
+        )
+        let pendingSibling = PendingRunRequest(
+            id: "req-still-pending",
+            runId: "run-mixed-wait",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-still-pending",
+            toolName: "ui_prompt",
+            payload: ["prompt": .string("Final check"), "ui": .string(dsl)],
+            createdAt: now.addingTimeInterval(2)
+        )
+
+        let session = AppMockURLProtocol.makeSession { request in
+            KorgiAppTests.emptyOKResponse(for: request)
+        }
+        let (controller, cleanup) = try KorgiAppTests.makeMockController(urlSession: session)
+        defer { cleanup() }
+
+        // 1. Finished chat with a stored OpenUI answer that has no visible assistant host message
+        let orphanVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-unattached",
+                title: "Unattached OpenUI",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [userOnlyMsg],
+                pendingRequests: [],
+                answeredRequests: [storedUnattachedOpenUI]
+            )
+        )
+        defer { orphanVM.resetForNewChat() }
+        #expect(orphanVM.unattachedAnsweredOpenUIRequests.map(\.id) == ["req-unattached-openui"])
+        #expect(orphanVM.renderedRequestCardIds.contains("req-unattached-openui"))
+
+        // 2. Waiting chat where sibling native question & permission requests are already in storedAnsweredRequests
+        let mixedVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-mixed-wait",
+                title: "Mixed Wait",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [pendingSibling],
+                answeredRequests: [answeredNativeQuestion, answeredNativePermission]
+            )
+        )
+        defer { mixedVM.resetForNewChat() }
+        #expect(mixedVM.answeredDisplayRequests.map(\.id) == ["req-native-q", "req-native-perm"])
+        #expect(mixedVM.submissionState(for: "req-native-q").answeredRecord?.compactAnswerSummary == "Staging")
+        #expect(mixedVM.submissionState(for: "req-native-perm").answeredRecord?.permissionDecision == .allow)
+    }
 }

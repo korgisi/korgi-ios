@@ -226,4 +226,157 @@ struct OfflineCacheTests {
         #expect(try await store.loadChatDetail(id: "c2", for: server) != nil)
         #expect(try await store.loadChatDetail(id: "c3", for: server) != nil)
     }
+
+    @Test("Quarantine survives relaunch, blocks cross-account reads, throws distinguishable error, and avoids global wipe on scoped save")
+    func durableQuarantineAccountBindingAndScopedWriteIsolation() async throws {
+        let suiteName = "si.korgi.tests.offline_cache.\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        let metadataStore = UserDefaultsOfflineCacheMetadataStore(suiteName: suiteName)
+
+        let inner = InMemoryOfflineCacheBackend()
+        let flaky = FallibleOfflineCacheBackend(wrapping: inner)
+        let serverA = try ServerURL(rawValue: "https://a.example.com")
+        let serverB = try ServerURL(rawValue: "https://b.example.com")
+
+        // 1. User 1 populates server A
+        let store1 = OfflineCacheStore(backend: flaky, metadataStore: metadataStore)
+        await store1.bindAccount(userId: "user-1", forcePurgeIfUnowned: true, for: serverA)
+        try await store1.saveChatList(ChatList(today: [makeChatItem(id: "c-u1", title: "User 1 Chat")]), for: serverA)
+        try await store1.saveChatDetail(makeChatDetail(id: "c-u1", title: "User 1 Chat"), for: serverA)
+        try await store1.saveBots([BotSummary(id: "b-u1", name: "User 1 Bot")], for: serverA)
+
+        // 2. Sign-out purge fails -> serverA is durably quarantined across relaunches and throws OfflineCacheError.quarantined
+        await flaky.setFailClearAll(true)
+        await store1.unbindAccount(for: serverA)
+        await #expect(throws: TestBackendFailure.simulatedPurgeError) {
+            try await store1.clearAll(for: serverA)
+        }
+        #expect(await store1.isQuarantined(for: serverA))
+        await #expect(throws: OfflineCacheError.quarantined) {
+            _ = try await store1.loadChatList(for: serverA)
+        }
+        await #expect(throws: OfflineCacheError.quarantined) {
+            _ = try await store1.cachedChatDetailIDs(for: serverA)
+        }
+
+        // Simulate app relaunch with a fresh OfflineCacheStore backed by the same disk rows + metadataStore
+        let relaunchedStore = OfflineCacheStore(
+            backend: flaky,
+            metadataStore: UserDefaultsOfflineCacheMetadataStore(suiteName: suiteName)
+        )
+        #expect(await relaunchedStore.isQuarantined(for: serverA))
+        await #expect(throws: OfflineCacheError.quarantined) {
+            _ = try await relaunchedStore.loadChatList(for: serverA)
+        }
+        await #expect(throws: OfflineCacheError.quarantined) {
+            _ = try await relaunchedStore.loadChatDetail(id: "c-u1", for: serverA)
+        }
+
+        // User 2 signs in while purge still fails -> stays quarantined and never sees User 1's rows
+        await relaunchedStore.bindAccount(userId: "user-2", previousUserId: "user-1", forcePurgeIfUnowned: true, for: serverA)
+        await #expect(throws: OfflineCacheError.quarantined) {
+            _ = try await relaunchedStore.loadBots(for: serverA)
+        }
+
+        // Backend recovers -> User 2 re-binds / writes cleanly and User 1's rows are gone
+        await flaky.setFailClearAll(false)
+        await relaunchedStore.bindAccount(userId: "user-2", forcePurgeIfUnowned: true, for: serverA)
+        #expect(!(await relaunchedStore.isQuarantined(for: serverA)))
+        #expect(try await relaunchedStore.loadChatList(for: serverA).today.isEmpty)
+        #expect(try await relaunchedStore.loadChatDetail(id: "c-u1", for: serverA) == nil)
+
+        // 3. Global clearEverything failure must NOT trigger a global wipe during a scoped save on serverB
+        try await relaunchedStore.saveChatList(ChatList(today: [makeChatItem(id: "c-a2", title: "A2")]), for: serverA)
+        await flaky.setFailClearEverything(true)
+        await #expect(throws: TestBackendFailure.simulatedPurgeError) {
+            try await relaunchedStore.clearEverything()
+        }
+        await flaky.setFailClearEverything(false)
+
+        let clearEverythingCallsBeforeScopedSave = await flaky.clearEverythingCallCount()
+        await #expect(throws: OfflineCacheError.quarantined) {
+            try await relaunchedStore.saveChatList(ChatList(today: [makeChatItem(id: "c-b1", title: "B1")]), for: serverB)
+        }
+        #expect(await flaky.clearEverythingCallCount() == clearEverythingCallsBeforeScopedSave)
+        // Server A's underlying rows were NOT silently wiped by a scoped serverB save
+        #expect(try await inner.fetchChatSummaries(for: serverA.absoluteString).map(\.chatId) == ["c-a2"])
+
+        // Explicit global purge recovery clears global quarantine cleanly
+        #expect(await relaunchedStore.retryGlobalPurgeIfNeeded())
+        #expect(try await inner.fetchChatSummaries(for: serverA.absoluteString).isEmpty)
+    }
+}
+
+private enum TestBackendFailure: Error, Equatable {
+    case simulatedPurgeError
+}
+
+private actor FallibleOfflineCacheBackend: OfflineCacheBackend {
+    private let inner: InMemoryOfflineCacheBackend
+    private var failClearAll = false
+    private var failClearEverything = false
+    private var clearEverythingCalls = 0
+
+    init(wrapping inner: InMemoryOfflineCacheBackend) {
+        self.inner = inner
+    }
+
+    func setFailClearAll(_ value: Bool) {
+        failClearAll = value
+    }
+
+    func setFailClearEverything(_ value: Bool) {
+        failClearEverything = value
+    }
+
+    func clearEverythingCallCount() -> Int {
+        clearEverythingCalls
+    }
+
+    func replaceChatSummaries(_ records: [StoredChatSummaryRecord], for serverURL: String) async throws {
+        try await inner.replaceChatSummaries(records, for: serverURL)
+    }
+
+    func fetchChatSummaries(for serverURL: String) async throws -> [StoredChatSummaryRecord] {
+        try await inner.fetchChatSummaries(for: serverURL)
+    }
+
+    func upsertChatDetail(_ record: StoredChatDetailRecord, maxCachedChats: Int) async throws {
+        try await inner.upsertChatDetail(record, maxCachedChats: maxCachedChats)
+    }
+
+    func fetchChatDetail(chatId: String, for serverURL: String) async throws -> StoredChatDetailRecord? {
+        try await inner.fetchChatDetail(chatId: chatId, for: serverURL)
+    }
+
+    func fetchChatDetailIDs(for serverURL: String) async throws -> [String] {
+        try await inner.fetchChatDetailIDs(for: serverURL)
+    }
+
+    func deleteChat(chatId: String, for serverURL: String) async throws {
+        try await inner.deleteChat(chatId: chatId, for: serverURL)
+    }
+
+    func replaceBots(_ records: [StoredBotRecord], for serverURL: String) async throws {
+        try await inner.replaceBots(records, for: serverURL)
+    }
+
+    func fetchBots(for serverURL: String) async throws -> [StoredBotRecord] {
+        try await inner.fetchBots(for: serverURL)
+    }
+
+    func clearAll(for serverURL: String) async throws {
+        if failClearAll {
+            throw TestBackendFailure.simulatedPurgeError
+        }
+        try await inner.clearAll(for: serverURL)
+    }
+
+    func clearEverything() async throws {
+        clearEverythingCalls += 1
+        if failClearEverything {
+            throw TestBackendFailure.simulatedPurgeError
+        }
+        try await inner.clearEverything()
+    }
 }
