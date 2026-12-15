@@ -90,7 +90,7 @@ struct ChatScreenView: View {
 
     var body: some View {
         Group {
-            if viewModel.hasMessages || !viewModel.displayPendingRequests.isEmpty {
+            if viewModel.hasMessages || !viewModel.displayPendingRequests.isEmpty || !viewModel.unattachedAnsweredOpenUIRequests.isEmpty {
                 messagesScrollView
             } else if viewModel.isExistingChat && !viewModel.hasResolvedInitialMessages {
                 loadingChatView

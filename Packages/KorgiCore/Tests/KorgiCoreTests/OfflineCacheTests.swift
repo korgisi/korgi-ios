@@ -305,6 +305,139 @@ struct OfflineCacheTests {
         #expect(await relaunchedStore.retryGlobalPurgeIfNeeded())
         #expect(try await inner.fetchChatSummaries(for: serverA.absoluteString).isEmpty)
     }
+
+    @Test("Overlapping bindAccount purges do not let an older purge overwrite a newer owner, and quarantined scoped writes never call clearAll")
+    func overlappingBindGenerationAndNoBulkPurgeOnScopedWrites() async throws {
+        let server = try ServerURL(rawValue: "https://race.example.com")
+        let inner = InMemoryOfflineCacheBackend()
+        let backend = CoordinatedOfflineCacheBackend(wrapping: inner)
+        let store = OfflineCacheStore(backend: backend)
+
+        await store.bindAccount(userId: "user-A", forcePurgeIfUnowned: true, for: server)
+        try await store.saveChatList(ChatList(today: [makeChatItem(id: "c-a", title: "A")]), for: server)
+
+        // Scoped write while quarantined throws OfflineCacheError.quarantined without invoking clearAll
+        await backend.setFailClearAll(true)
+        await #expect(throws: TestBackendFailure.simulatedPurgeError) {
+            try await store.clearAll(for: server)
+        }
+        await backend.setFailClearAll(false)
+        let clearAllBeforeScopedWrite = await backend.clearAllCallCount()
+        await #expect(throws: OfflineCacheError.quarantined) {
+            try await store.saveChatList(ChatList(today: [makeChatItem(id: "c-x", title: "X")]), for: server)
+        }
+        #expect(await backend.clearAllCallCount() == clearAllBeforeScopedWrite)
+
+        // Recover to owner user-A, then race bindAccount(user-B) [suspended in clearAll] against bindAccount(user-C)
+        await store.bindAccount(userId: "user-A", forcePurgeIfUnowned: true, for: server)
+        await backend.suspendNextClearAll(true)
+        let bindB = Task {
+            await store.bindAccount(userId: "user-B", forcePurgeIfUnowned: true, for: server)
+        }
+        await backend.waitUntilFirstClearAllStarted()
+
+        let bindC = Task {
+            await store.bindAccount(userId: "user-C", forcePurgeIfUnowned: true, for: server)
+        }
+        await bindC.value
+        await backend.releaseSuspendedClearAll()
+        await bindB.value
+
+        // user-C bound last, so user-C must still own the server and never get overwritten by user-B's late completion
+        #expect(!(await store.isQuarantined(for: server)))
+        try await store.saveChatList(ChatList(today: [makeChatItem(id: "c-c", title: "C")]), for: server)
+        #expect(try await store.loadChatList(for: server).today.map(\.id) == ["c-c"])
+    }
+}
+
+private actor CoordinatedOfflineCacheBackend: OfflineCacheBackend {
+    private let inner: InMemoryOfflineCacheBackend
+    private var failClearAll = false
+    private var suspendFirstClearAll = false
+    private var clearAllCalls = 0
+    private var startedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+    private var clearAllStarted = false
+
+    init(wrapping inner: InMemoryOfflineCacheBackend) {
+        self.inner = inner
+    }
+
+    func setFailClearAll(_ value: Bool) { failClearAll = value }
+    func suspendNextClearAll(_ value: Bool) {
+        suspendFirstClearAll = value
+        clearAllStarted = false
+    }
+    func clearAllCallCount() -> Int { clearAllCalls }
+
+    func waitUntilFirstClearAllStarted() async {
+        if clearAllStarted { return }
+        await withCheckedContinuation { continuation in
+            startedWaiters.append(continuation)
+        }
+    }
+
+    func releaseSuspendedClearAll() {
+        for waiter in releaseWaiters {
+            waiter.resume()
+        }
+        releaseWaiters.removeAll()
+    }
+
+    func replaceChatSummaries(_ records: [StoredChatSummaryRecord], for serverURL: String) async throws {
+        try await inner.replaceChatSummaries(records, for: serverURL)
+    }
+
+    func fetchChatSummaries(for serverURL: String) async throws -> [StoredChatSummaryRecord] {
+        try await inner.fetchChatSummaries(for: serverURL)
+    }
+
+    func upsertChatDetail(_ record: StoredChatDetailRecord, maxCachedChats: Int) async throws {
+        try await inner.upsertChatDetail(record, maxCachedChats: maxCachedChats)
+    }
+
+    func fetchChatDetail(chatId: String, for serverURL: String) async throws -> StoredChatDetailRecord? {
+        try await inner.fetchChatDetail(chatId: chatId, for: serverURL)
+    }
+
+    func fetchChatDetailIDs(for serverURL: String) async throws -> [String] {
+        try await inner.fetchChatDetailIDs(for: serverURL)
+    }
+
+    func deleteChat(chatId: String, for serverURL: String) async throws {
+        try await inner.deleteChat(chatId: chatId, for: serverURL)
+    }
+
+    func replaceBots(_ records: [StoredBotRecord], for serverURL: String) async throws {
+        try await inner.replaceBots(records, for: serverURL)
+    }
+
+    func fetchBots(for serverURL: String) async throws -> [StoredBotRecord] {
+        try await inner.fetchBots(for: serverURL)
+    }
+
+    func clearAll(for serverURL: String) async throws {
+        clearAllCalls += 1
+        if failClearAll {
+            throw TestBackendFailure.simulatedPurgeError
+        }
+        if suspendFirstClearAll {
+            suspendFirstClearAll = false
+            clearAllStarted = true
+            for waiter in startedWaiters {
+                waiter.resume()
+            }
+            startedWaiters.removeAll()
+            await withCheckedContinuation { continuation in
+                releaseWaiters.append(continuation)
+            }
+        }
+        try await inner.clearAll(for: serverURL)
+    }
+
+    func clearEverything() async throws {
+        try await inner.clearEverything()
+    }
 }
 
 private enum TestBackendFailure: Error, Equatable {

@@ -93,6 +93,8 @@ public actor OfflineCacheStore {
     private var accountOwnersByServer: [String: String]
     /// In-memory mapping of normalized `serverURL -> opaque userId` currently authenticated.
     private var activeAccountsByServer: [String: String] = [:]
+    /// Per-server monotonic counter preventing stale async purges from overwriting newer bindings.
+    private var bindGenerationByServer: [String: UInt64] = [:]
 
     public init(
         backend: any OfflineCacheBackend = InMemoryOfflineCacheBackend(),
@@ -128,6 +130,7 @@ public actor OfflineCacheStore {
         for serverURL: ServerURL
     ) async {
         let serverKey = serverURL.absoluteString
+        let generation = advanceBindGeneration(for: serverKey)
         let normalizedUser = Self.normalizeUserId(userId)
         let normalizedPrev = Self.normalizeUserId(previousUserId)
         let previousOwner = accountOwnersByServer[serverKey] ?? normalizedPrev
@@ -151,6 +154,7 @@ public actor OfflineCacheStore {
             persistMetadata()
             do {
                 try await backend.clearAll(for: serverKey)
+                guard bindGenerationByServer[serverKey] == generation else { return }
                 quarantinedServers.remove(serverKey)
                 accountOwnersByServer[serverKey] = normalizedUser
                 persistMetadata()
@@ -169,6 +173,7 @@ public actor OfflineCacheStore {
         if quarantinedServers.contains(serverKey) && !isEverythingQuarantined {
             do {
                 try await backend.clearAll(for: serverKey)
+                guard bindGenerationByServer[serverKey] == generation else { return }
                 quarantinedServers.remove(serverKey)
                 accountOwnersByServer[serverKey] = normalizedUser
                 persistMetadata()
@@ -180,7 +185,9 @@ public actor OfflineCacheStore {
 
     /// Clears the in-memory active account binding for `serverURL` when a session signs out or expires.
     public func unbindAccount(for serverURL: ServerURL) {
-        activeAccountsByServer.removeValue(forKey: serverURL.absoluteString)
+        let serverKey = serverURL.absoluteString
+        _ = advanceBindGeneration(for: serverKey)
+        activeAccountsByServer.removeValue(forKey: serverKey)
     }
 
     /// Retries a previously failed global `clearEverything()` purge without running inside scoped writes.
@@ -203,7 +210,7 @@ public actor OfflineCacheStore {
 
     public func saveChatList(_ chatList: ChatList, for serverURL: ServerURL) async throws {
         let serverKey = serverURL.absoluteString
-        try await prepareScopedWrite(serverKey: serverKey)
+        try prepareScopedWrite(serverKey: serverKey)
         let buckets: [(OfflineChatBucket, [ChatListItem])] = [
             (.pinned, chatList.pinned),
             (.today, chatList.today),
@@ -295,7 +302,7 @@ public actor OfflineCacheStore {
         openedAt: Date = Date()
     ) async throws -> Bool {
         let serverKey = serverURL.absoluteString
-        try await prepareScopedWrite(serverKey: serverKey)
+        try prepareScopedWrite(serverKey: serverKey)
 
         if chat.isIncognito {
             try await backend.deleteChat(chatId: chat.id, for: serverKey)
@@ -347,7 +354,7 @@ public actor OfflineCacheStore {
 
     public func saveBots(_ bots: [BotSummary], for serverURL: ServerURL) async throws {
         let serverKey = serverURL.absoluteString
-        try await prepareScopedWrite(serverKey: serverKey)
+        try prepareScopedWrite(serverKey: serverKey)
         let records = bots.enumerated().map { index, bot in
             StoredBotRecord(
                 serverURL: serverKey,
@@ -398,16 +405,21 @@ public actor OfflineCacheStore {
 
     public func clearAll(for serverURL: ServerURL) async throws {
         let serverKey = serverURL.absoluteString
+        let generation = advanceBindGeneration(for: serverKey)
         activeAccountsByServer.removeValue(forKey: serverKey)
         quarantinedServers.insert(serverKey)
         persistMetadata()
         try await backend.clearAll(for: serverKey)
+        guard bindGenerationByServer[serverKey] == generation else { return }
         quarantinedServers.remove(serverKey)
         accountOwnersByServer.removeValue(forKey: serverKey)
         persistMetadata()
     }
 
     public func clearEverything() async throws {
+        for key in Array(bindGenerationByServer.keys) {
+            _ = advanceBindGeneration(for: key)
+        }
         activeAccountsByServer.removeAll()
         isEverythingQuarantined = true
         persistMetadata()
@@ -419,6 +431,12 @@ public actor OfflineCacheStore {
     }
 
     // MARK: - Internal Quarantine & Account Guards
+
+    private func advanceBindGeneration(for serverKey: String) -> UInt64 {
+        let next = (bindGenerationByServer[serverKey] ?? 0) &+ 1
+        bindGenerationByServer[serverKey] = next
+        return next
+    }
 
     private func isQuarantined(serverKey: String) -> Bool {
         isEverythingQuarantined || quarantinedServers.contains(serverKey)
@@ -438,33 +456,10 @@ public actor OfflineCacheStore {
         }
     }
 
-    /// Guards server-scoped writes without ever triggering a global `clearEverything()` wipe of other servers.
-    private func prepareScopedWrite(serverKey: String) async throws {
-        if isEverythingQuarantined {
-            throw OfflineCacheError.quarantined
-        }
-        if quarantinedServers.contains(serverKey) {
-            if accountOwnersByServer[serverKey] != nil,
-               let active = activeAccountsByServer[serverKey]
-            {
-                try await backend.clearAll(for: serverKey)
-                quarantinedServers.remove(serverKey)
-                accountOwnersByServer[serverKey] = active
-                persistMetadata()
-                return
-            } else if accountOwnersByServer[serverKey] != nil {
-                // Do not let an unbound caller unquarantine an account-owned server cache.
-                throw OfflineCacheError.quarantined
-            } else {
-                try await backend.clearAll(for: serverKey)
-                quarantinedServers.remove(serverKey)
-                persistMetadata()
-                return
-            }
-        }
-        if hasAccountMismatch(serverKey: serverKey) {
-            throw OfflineCacheError.accountMismatch
-        }
+    /// Guards server-scoped writes strictly: refuses writes while quarantined or account-mismatched
+    /// instead of running bulk deletes from a single-item write path.
+    private func prepareScopedWrite(serverKey: String) throws {
+        try ensureReadable(serverKey: serverKey)
     }
 
     private func recordOwnerAfterWriteIfBound(serverKey: String) {

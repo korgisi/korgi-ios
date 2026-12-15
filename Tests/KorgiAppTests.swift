@@ -6253,6 +6253,49 @@ struct OpenUIInteractiveChatTests {
         #expect(mixedVM.answeredDisplayRequests.map(\.id) == ["req-native-q", "req-native-perm"])
         #expect(mixedVM.submissionState(for: "req-native-q").answeredRecord?.compactAnswerSummary == "Staging")
         #expect(mixedVM.submissionState(for: "req-native-perm").answeredRecord?.permissionDecision == .allow)
+
+        // 3. Multi-message run: prose-only first assistant message must NOT steal an OpenUI receipt
+        // whose toolCallId matches a later assistant message in the same run.
+        let proseOnlyFirstMsg = ChatMessage(
+            id: "m-prose-first",
+            role: .assistant,
+            parts: [.text(.init(text: "Let me check that for you."))],
+            runId: "run-no-assistant",
+            createdAt: now.addingTimeInterval(1)
+        )
+        let toolCallSecondMsg = ChatMessage(
+            id: "m-tc-second",
+            role: .assistant,
+            parts: [.text(.init(text: "Confirmed action."))],
+            metadata: [
+                "toolCalls": .array([
+                    .object([
+                        "toolCallId": .string("tc-orphan"),
+                        "toolName": .string("ui_prompt"),
+                    ]),
+                ]),
+            ],
+            runId: "run-no-assistant",
+            createdAt: now.addingTimeInterval(2)
+        )
+        let splitRunVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-split-run",
+                title: "Split Run",
+                modelId: nil,
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [userOnlyMsg, proseOnlyFirstMsg, toolCallSecondMsg],
+                pendingRequests: [],
+                answeredRequests: [storedUnattachedOpenUI]
+            )
+        )
+        defer { splitRunVM.resetForNewChat() }
+        #expect(splitRunVM.answeredOpenUIRequests(for: proseOnlyFirstMsg).isEmpty)
+        #expect(splitRunVM.answeredOpenUIRequests(for: toolCallSecondMsg).map(\.id) == ["req-unattached-openui"])
     }
 }
 

@@ -395,6 +395,18 @@ final class ChatViewModel {
             guard let calls = message.metadata?["toolCalls"]?.arrayValue else { return [] }
             return Set(calls.compactMap { $0["toolCallId"]?.stringValue }.filter { !$0.isEmpty })
         }()
+        let matchedToolCallIdsInRun: Set<String> = {
+            guard let runId = message.runId, !runId.isEmpty else { return [] }
+            return Set(
+                visibleStoredMessages
+                    .filter { $0.role == .assistant && $0.runId == runId }
+                    .flatMap { msg in
+                        (msg.metadata?["toolCalls"]?.arrayValue ?? [])
+                            .compactMap { $0["toolCallId"]?.stringValue }
+                            .filter { !$0.isEmpty }
+                    }
+            )
+        }()
         let isFirstAssistantForRun: Bool = {
             guard let runId = message.runId, !runId.isEmpty else { return false }
             return visibleStoredMessages.first(where: { $0.role == .assistant && $0.runId == runId })?.id == message.id
@@ -415,7 +427,7 @@ final class ChatViewModel {
         }
 
         return candidates.filter { req in
-            if let callId = req.toolCallId, !callId.isEmpty, !toolCallIds.isEmpty {
+            if let callId = req.toolCallId, !callId.isEmpty, matchedToolCallIdsInRun.contains(callId) {
                 return toolCallIds.contains(callId)
             }
             if isFirstAssistantForRun, let runId = message.runId, !runId.isEmpty {

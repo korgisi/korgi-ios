@@ -523,6 +523,7 @@ final class AppSessionController {
         let botLock = botMutationLock
         let deletionLock = botDeletionLock
         let chatLock = chatMutationLock
+        let authLock = authGenerationLock
         isRefreshing = true
         defer { isRefreshing = false }
 
@@ -535,6 +536,9 @@ final class AppSessionController {
             shouldCommitChats: {
                 deletionLock.withLock { $0 == expectedDeletionVersion }
                     && chatLock.withLock { $0 == expectedChatVersion }
+            },
+            shouldCommitSession: {
+                authLock.withLock { $0 == generation }
             }
         )
         guard authSessionGeneration == generation else { return }

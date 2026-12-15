@@ -8,6 +8,7 @@ struct SessionManagerTests {
     private func makeHarness(
         appVersion: String = "0.1.0",
         initialSession: ActiveServerSession? = nil,
+        offlineCache: OfflineCacheStore? = nil,
         urlCacheCleared: OSAllocatedUnfairLock<Int>? = nil,
         handler: @escaping MockURLProtocol.Handler
     ) -> (
@@ -21,7 +22,7 @@ struct SessionManagerTests {
         let urlSession = MockURLProtocol.makeSession(handler: handler)
         let sessionStore = InMemoryServerSessionStore(initial: initialSession)
         let credentials = CredentialStore(keychain: InMemoryKeychainStore())
-        let cache = OfflineCacheStore(backend: InMemoryOfflineCacheBackend())
+        let cache = offlineCache ?? OfflineCacheStore(backend: InMemoryOfflineCacheBackend())
         let coordinator = SessionStateCoordinator()
         let http = KorgiHTTPClient(
             session: urlSession,
@@ -371,5 +372,178 @@ struct SessionManagerTests {
         #expect(sessionStore.load() == nil)
         #expect(urlCacheClears.withLock { $0 } == 1)
         #expect(coordinator.currentRoute == .onboarding)
+    }
+
+    @Test("signIn binds cache before saving session, loadCachedBootstrap retries global purge, and stale refresh does not rebind cache")
+    func signInOrderingGlobalPurgeRetryAndStaleRefreshGuard() async throws {
+        let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
+        let inner = InMemoryOfflineCacheBackend()
+        let toggle = ToggleGlobalPurgeBackend(wrapping: inner)
+        let suiteName = "si.korgi.tests.session_cache.\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        let cache = OfflineCacheStore(
+            backend: toggle,
+            metadataStore: UserDefaultsOfflineCacheMetadataStore(suiteName: suiteName)
+        )
+
+        // Seed legacy unowned row and trigger failed global clearEverything
+        let now = Date(timeIntervalSince1970: 1_796_372_000)
+        try await inner.replaceChatSummaries(
+            [
+                StoredChatSummaryRecord(
+                    serverURL: serverURL.absoluteString,
+                    chatId: "legacy-c1",
+                    botId: nil,
+                    bucket: .today,
+                    sortOrder: 0,
+                    title: "Legacy",
+                    modelId: nil,
+                    pinnedAt: nil,
+                    createdAt: now,
+                    updatedAt: now,
+                    unreadNotificationCount: 0,
+                    waitingRunId: nil,
+                    activeGoalStatus: nil
+                ),
+            ],
+            for: serverURL.absoluteString
+        )
+        await toggle.setFailClearEverything(true)
+        try? await cache.clearEverything()
+        await toggle.setFailClearEverything(false)
+
+        // 1. Relaunched bootstrap retries global purge once storage recovers
+        let relaunchedCache = OfflineCacheStore(
+            backend: toggle,
+            metadataStore: UserDefaultsOfflineCacheMetadataStore(suiteName: suiteName)
+        )
+        let (manager, urlSession, sessionStore, _, _, _) = makeHarness(
+            initialSession: ActiveServerSession(serverURL: serverURL, userId: "u-2", username: "bob"),
+            offlineCache: relaunchedCache
+        ) { request in
+            let path = request.url?.path ?? ""
+            if path == "/api/v1/server" {
+                let body = #"{"name":"Home Korgi","version":"0.2.0","minAppVersion":"0.1.0","features":{"push":false,"mcp":false}}"#
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+            }
+            if path == "/api/v1/me" {
+                let body = #"{"id":"u-old","username":"olduser"}"#
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+            }
+            if path == "/api/v1/chats" {
+                let body = #"{"pinned":[],"today":[],"thisWeek":[],"thisMonth":[],"older":[]}"#
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+            }
+            if path == "/api/v1/bots" {
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data("[]".utf8))
+            }
+            if path == "/api/v1/models" {
+                let body = #"{"defaultModel":"openai/gpt-5","models":[]}"#
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data("{}".utf8))
+        }
+
+        let boot = await manager.loadCachedBootstrap(for: serverURL)
+        #expect(boot.chats.allItems.isEmpty)
+        #expect(!(await relaunchedCache.isQuarantined(for: serverURL)))
+
+        // 2. Stale refresh (shouldCommitSession returns false) must NOT rebind owner to u-old or overwrite u-2 in sessionStore
+        try await relaunchedCache.saveBots([BotSummary(id: "b-u2", name: "BobBot")], for: serverURL)
+        _ = await manager.refreshSession(
+            for: serverURL,
+            fallbackMe: Me(id: "u-old", username: "olduser"),
+            shouldCommitSession: { false }
+        )
+        #expect(sessionStore.load()?.userId == "u-2")
+        #expect(try await relaunchedCache.loadBots(for: serverURL).map(\.id) == ["b-u2"])
+
+        // 3. Re-signing in as u-new binds/purges before sessionStore is committed (via unowned row removal check)
+        MockURLProtocol.setHandler({ request in
+            let path = request.url?.path ?? ""
+            if path == "/api/v1/auth/login" {
+                let body = #"{"token":"tok-new","expiresAt":"2026-12-31T00:00:00Z","user":{"id":"u-new","username":"carol"}}"#
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+            }
+            if path == "/api/v1/me" {
+                let body = #"{"id":"u-new","username":"carol"}"#
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+            }
+            if path == "/api/v1/server" {
+                let body = #"{"name":"Home Korgi","version":"0.2.0","minAppVersion":"0.1.0","features":{"push":false,"mcp":false}}"#
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+            }
+            if path == "/api/v1/chats" {
+                let body = #"{"pinned":[],"today":[],"thisWeek":[],"thisMonth":[],"older":[]}"#
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(body.utf8))
+            }
+            if path == "/api/v1/bots" {
+                return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data("[]".utf8))
+            }
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, Data(#"{"defaultModel":"openai/gpt-5","models":[]}"#.utf8))
+        }, for: urlSession)
+        _ = try await manager.signIn(username: "carol", password: "secret", to: serverURL)
+        #expect(sessionStore.load()?.userId == "u-new")
+        #expect(try await relaunchedCache.loadBots(for: serverURL).isEmpty)
+    }
+}
+
+private enum SessionCachePurgeError: Error {
+    case simulatedFailure
+}
+
+private actor ToggleGlobalPurgeBackend: OfflineCacheBackend {
+    private let inner: InMemoryOfflineCacheBackend
+    private var failClearEverything = false
+
+    init(wrapping inner: InMemoryOfflineCacheBackend) {
+        self.inner = inner
+    }
+
+    func setFailClearEverything(_ value: Bool) {
+        failClearEverything = value
+    }
+
+    func replaceChatSummaries(_ records: [StoredChatSummaryRecord], for serverURL: String) async throws {
+        try await inner.replaceChatSummaries(records, for: serverURL)
+    }
+
+    func fetchChatSummaries(for serverURL: String) async throws -> [StoredChatSummaryRecord] {
+        try await inner.fetchChatSummaries(for: serverURL)
+    }
+
+    func upsertChatDetail(_ record: StoredChatDetailRecord, maxCachedChats: Int) async throws {
+        try await inner.upsertChatDetail(record, maxCachedChats: maxCachedChats)
+    }
+
+    func fetchChatDetail(chatId: String, for serverURL: String) async throws -> StoredChatDetailRecord? {
+        try await inner.fetchChatDetail(chatId: chatId, for: serverURL)
+    }
+
+    func fetchChatDetailIDs(for serverURL: String) async throws -> [String] {
+        try await inner.fetchChatDetailIDs(for: serverURL)
+    }
+
+    func deleteChat(chatId: String, for serverURL: String) async throws {
+        try await inner.deleteChat(chatId: chatId, for: serverURL)
+    }
+
+    func replaceBots(_ records: [StoredBotRecord], for serverURL: String) async throws {
+        try await inner.replaceBots(records, for: serverURL)
+    }
+
+    func fetchBots(for serverURL: String) async throws -> [StoredBotRecord] {
+        try await inner.fetchBots(for: serverURL)
+    }
+
+    func clearAll(for serverURL: String) async throws {
+        try await inner.clearAll(for: serverURL)
+    }
+
+    func clearEverything() async throws {
+        if failClearEverything {
+            throw SessionCachePurgeError.simulatedFailure
+        }
+        try await inner.clearEverything()
     }
 }

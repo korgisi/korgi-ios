@@ -422,6 +422,69 @@ struct HumanInTheLoopTests {
         #expect(loaded.pendingRequests[1].payload["args"]?["signedUrl"] == nil)
     }
 
+    @Test("ReconstructedRequestAnswer parses stored permission, question matrix, and chat reply answers while ignoring OpenUI forms")
+    func reconstructsStoredAnswersInCore() throws {
+        let now = Date(timeIntervalSince1970: 1_796_370_900)
+        let perm = PendingRunRequest(
+            id: "req-p",
+            runId: "run-1",
+            kind: .permission,
+            status: .answered,
+            toolCallId: "tc-p",
+            toolName: "mcp_deploy",
+            payload: ["toolName": .string("mcp_deploy")],
+            answer: ["decision": .string("allow"), "approved": .bool(true)],
+            createdAt: now
+        )
+        #expect(ReconstructedRequestAnswer.parse(from: perm)?.permissionDecision == .allow)
+
+        let question = PendingRunRequest(
+            id: "req-q",
+            runId: "run-1",
+            kind: .question,
+            status: .answered,
+            toolCallId: "tc-q",
+            toolName: "question",
+            payload: [
+                "questions": .array([
+                    .object(["header": .string("Region"), "question": .string("Which region?")]),
+                ]),
+            ],
+            answer: ["via": .string("answer"), "answers": .array([.array([.string("eu-central-1")])])],
+            createdAt: now
+        )
+        #expect(
+            ReconstructedRequestAnswer.parse(from: question)?.entries
+                == [ReconstructedRequestAnswer.Entry(question: "Region", answer: "eu-central-1")]
+        )
+
+        let chatReply = PendingRunRequest(
+            id: "req-reply",
+            runId: "run-1",
+            kind: .question,
+            status: .answered,
+            toolCallId: "tc-reply",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": .string("Proceed?")])])],
+            answer: ["via": .string("message"), "text": .string("Go ahead")],
+            createdAt: now
+        )
+        #expect(ReconstructedRequestAnswer.parse(from: chatReply)?.repliedInChatText == "Go ahead")
+
+        let openUI = PendingRunRequest(
+            id: "req-ui",
+            runId: "run-1",
+            kind: .question,
+            status: .answered,
+            toolCallId: "tc-ui",
+            toolName: "ui_prompt",
+            payload: ["ui": .string("root = Stack([])")],
+            answer: ["button": .string("Go")],
+            createdAt: now
+        )
+        #expect(ReconstructedRequestAnswer.parse(from: openUI) == nil)
+    }
+
     private static func readBody(from request: URLRequest) -> Data {
         if let body = request.httpBody {
             return body

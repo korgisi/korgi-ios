@@ -458,3 +458,89 @@ public extension PendingRunRequest {
         return raw
     }
 }
+
+/// Pure representation reconstructed from a server-stored answered `question` or `permission` request.
+public struct ReconstructedRequestAnswer: Equatable, Hashable, Sendable {
+    public struct Entry: Equatable, Hashable, Sendable {
+        public let question: String
+        public let answer: String
+
+        public init(question: String, answer: String) {
+            self.question = question
+            self.answer = answer
+        }
+    }
+
+    public let entries: [Entry]
+    public let permissionDecision: PermissionDecision?
+    public let repliedInChatText: String?
+
+    public init(
+        entries: [Entry] = [],
+        permissionDecision: PermissionDecision? = nil,
+        repliedInChatText: String? = nil
+    ) {
+        self.entries = entries
+        self.permissionDecision = permissionDecision
+        self.repliedInChatText = repliedInChatText
+    }
+
+    public static func parse(from request: PendingRunRequest) -> ReconstructedRequestAnswer? {
+        guard request.openUISource == nil, let answer = request.answer else { return nil }
+        switch request.kind {
+        case .permission:
+            if let rawDecision = answer["decision"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+               let decision = PermissionDecision(rawValue: rawDecision)
+            {
+                return ReconstructedRequestAnswer(permissionDecision: decision)
+            }
+            if let approved = answer["approved"]?.boolValue {
+                return ReconstructedRequestAnswer(permissionDecision: approved ? .allow : .deny)
+            }
+            return nil
+
+        case .question:
+            if answer["via"]?.stringValue == "message" {
+                let text = answer["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return ReconstructedRequestAnswer(repliedInChatText: text)
+            }
+            let parsedPayload = QuestionRequestPayload.parse(from: request.payload)
+            if let rawMatrix = answer["answers"]?.arrayValue {
+                var entries: [Entry] = []
+                for (index, row) in rawMatrix.enumerated() {
+                    let values: [String]
+                    if let arr = row.arrayValue {
+                        values = arr
+                            .compactMap { $0.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                            .filter { !$0.isEmpty }
+                    } else if let single = row.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+                              !single.isEmpty
+                    {
+                        values = [single]
+                    } else {
+                        values = []
+                    }
+                    let joined = values.joined(separator: ", ")
+                    guard !joined.isEmpty else { continue }
+                    let label = parsedPayload.questions.indices.contains(index)
+                        ? (parsedPayload.questions[index].header ?? parsedPayload.questions[index].question)
+                        : ""
+                    entries.append(Entry(question: label, answer: joined))
+                }
+                if !entries.isEmpty {
+                    return ReconstructedRequestAnswer(entries: entries)
+                }
+            }
+            if let text = answer["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty
+            {
+                let label = parsedPayload.questions.first.map { $0.header ?? $0.question } ?? ""
+                return ReconstructedRequestAnswer(entries: [Entry(question: label, answer: text)])
+            }
+            return nil
+
+        case .unknown:
+            return nil
+        }
+    }
+}
