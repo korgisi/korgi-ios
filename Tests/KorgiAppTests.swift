@@ -7553,4 +7553,128 @@ struct ChatTruthAndReconciliationTests {
         await reopenedVM.openChat()
         #expect(reopenedVM.visibleStoredMessages.map(\.plainTextContent) == ["Confirmed prompt", "Confirmed answer"])
     }
+
+    @Test("Login route cleanup suspended on push quiescence does not unbind a newer same-server login")
+    @MainActor
+    func loginRouteCleanupDoesNotUnbindNewerSameServerLogin() async throws {
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/auth/login" {
+                let json = """
+                {
+                  "token": "tok-relogin-fresh",
+                  "expiresAt": "2027-02-15T00:00:00Z",
+                  "user": {"id": "u-relogin", "username": "alice"}
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/me" {
+                return Self.jsonResponse(
+                    url: request.url!,
+                    json: #"{"id":"u-relogin","username":"alice"}"#
+                )
+            }
+            if method == "GET", path == "/api/v1/chats" {
+                let json = """
+                {
+                  "pinned": [],
+                  "today": [
+                    {
+                      "id": "chat-after-relogin",
+                      "title": "Fresh Session Chat",
+                      "modelId": "qwen/qwen4",
+                      "isIncognito": false,
+                      "pinnedAt": null,
+                      "createdAt": "2026-12-15T10:00:00Z",
+                      "updatedAt": "2026-12-15T10:00:05Z",
+                      "unreadNotificationCount": 0
+                    }
+                  ],
+                  "thisWeek": [],
+                  "thisMonth": [],
+                  "older": []
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/bots" {
+                return Self.jsonResponse(url: request.url!, json: "[]")
+            }
+            if method == "GET", path == "/api/v1/models" {
+                return Self.jsonResponse(
+                    url: request.url!,
+                    json: #"{"defaultModelId":"qwen/qwen4","models":[]}"#
+                )
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let offlineCache = OfflineCacheStore(backend: InMemoryOfflineCacheBackend())
+        let (controller, serverURL, cleanup) = try Self.makeController(
+            urlSession: session,
+            offlineCache: offlineCache
+        )
+        let pushGateLock = OSAllocatedUnfairLock<CheckedContinuation<Void, Never>?>(initialState: nil)
+        let releasePush: @Sendable () -> Void = {
+            pushGateLock.withLock { cont in
+                let pending = cont
+                cont = nil
+                return pending
+            }?.resume()
+        }
+        let pushStarted = AsyncTestSignal()
+        defer {
+            releasePush()
+            cleanup()
+        }
+
+        await offlineCache.bindAccount(
+            userId: "u-old",
+            previousUserId: "u-old",
+            forcePurgeIfUnowned: false,
+            for: serverURL
+        )
+
+        // Simulate an in-flight push task that takes a moment to unwind after cancellation.
+        let slowPushTask = Task.detached {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                pushGateLock.withLock { $0 = cont }
+                pushStarted.signal()
+            }
+        }
+        controller.installPushRegistrationTaskForTesting(slowPushTask)
+        try await pushStarted.wait(timeout: .seconds(2))
+
+        // Trigger a 401 -> `.login` transition; cleanup unbinds the old session immediately and
+        // suspends inside `quiescePushRegistration()`.
+        try controller.credentialStore.deleteSessionToken(for: serverURL)
+        if let current = controller.sessionStore.load() {
+            try controller.sessionStore.save(current.clearingUserSession())
+        }
+        await controller.coordinator.handleUnauthorized(
+            serverURL: serverURL,
+            error: ErrorBody(code: .unauthorized, message: "Expired")
+        )
+        await Task.yield()
+        await Task.yield()
+
+        // While push cleanup is still suspended, complete a fresh login on the same server.
+        try await controller.signIn(username: "alice", password: "secret", to: serverURL)
+        #expect(controller.me?.id == "u-relogin")
+
+        // Let the old push task finish so the `.login` handler resumes after `quiescePushRegistration()`.
+        releasePush()
+        await slowPushTask.value
+        await Task.yield()
+        await Task.yield()
+
+        // Newer login state and offline-cache account binding must remain intact.
+        #expect(controller.me?.id == "u-relogin")
+        #expect(controller.cachedChatList.today.map(\.id) == ["chat-after-relogin"])
+        let loadedCached = try await offlineCache.loadChatList(for: serverURL)
+        #expect(loadedCached.today.map(\.id) == ["chat-after-relogin"])
+    }
 }
