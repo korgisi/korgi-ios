@@ -1424,7 +1424,7 @@ public enum OpenUIParser {
             var pairs: [OpenUIKeyValuePair] = []
             for (idx, item) in rawItems.enumerated() {
                 if let map = item.objectMap {
-                    let k = map["key"]?.stringValue ?? map["label"]?.stringValue ?? map["name"]?.stringValue ?? ""
+                    let k = firstString(in: map, fallbackKeys: ["key", "label", "name"]) ?? ""
                     let v = map["value"]?.stringValue ?? ""
                     pairs.append(OpenUIKeyValuePair(index: idx, key: k, value: v))
                 } else if let arr = item.arrayValue, arr.count >= 2 {
@@ -1620,17 +1620,17 @@ public enum OpenUIParser {
         var points: [OpenUIChartPoint] = []
         for (idx, entry) in rawData.enumerated() {
             if let map = entry.objectMap {
-                let resolvedLabel = (xKey.flatMap { map[$0]?.stringValue })
-                    ?? map["label"]?.stringValue
-                    ?? map["x"]?.stringValue
-                    ?? map["name"]?.stringValue
-                    ?? map["date"]?.stringValue
-                    ?? "\(idx + 1)"
-                let resolvedValue = (yKey.flatMap { map[$0]?.doubleValue })
-                    ?? map["value"]?.doubleValue
-                    ?? map["y"]?.doubleValue
-                    ?? map["count"]?.doubleValue
-                let series = map["series"]?.stringValue ?? map["group"]?.stringValue
+                let resolvedLabel = firstString(
+                    in: map,
+                    preferredKey: xKey,
+                    fallbackKeys: ["label", "x", "name", "date"]
+                ) ?? "\(idx + 1)"
+                let resolvedValue = firstDouble(
+                    in: map,
+                    preferredKey: yKey,
+                    fallbackKeys: ["value", "y", "count"]
+                )
+                let series = firstString(in: map, fallbackKeys: ["series", "group"])
                 if let resolvedValue {
                     points.append(
                         OpenUIChartPoint(index: idx, label: resolvedLabel, value: resolvedValue, series: series)
@@ -1647,5 +1647,39 @@ public enum OpenUIParser {
             }
         }
         return points
+    }
+
+    /// Returns the first non-nil string value matching `preferredKey` or one of `fallbackKeys`.
+    private static func firstString(
+        in map: [String: ASTValue],
+        preferredKey: String? = nil,
+        fallbackKeys: [String]
+    ) -> String? {
+        if let preferredKey, let value = map[preferredKey]?.stringValue {
+            return value
+        }
+        for key in fallbackKeys {
+            if let value = map[key]?.stringValue {
+                return value
+            }
+        }
+        return nil
+    }
+
+    /// Returns the first non-nil numeric value matching `preferredKey` or one of `fallbackKeys`.
+    private static func firstDouble(
+        in map: [String: ASTValue],
+        preferredKey: String? = nil,
+        fallbackKeys: [String]
+    ) -> Double? {
+        if let preferredKey, let value = map[preferredKey]?.doubleValue {
+            return value
+        }
+        for key in fallbackKeys {
+            if let value = map[key]?.doubleValue {
+                return value
+            }
+        }
+        return nil
     }
 }
