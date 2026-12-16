@@ -145,7 +145,7 @@ public final class UserDefaultsAppPreferencesStore: AppPreferencesStorage, @unch
     private let lock = OSAllocatedUnfairLock()
 
     public init(
-        suiteName: String? = AppConstants.appGroupIdentifier,
+        suiteName: String? = AppConstants.resolvedAppGroupIdentifier(),
         fallbackLanguageProvider: @escaping @Sendable () -> AppLanguage = {
             AppLanguage.fromPreferredLanguages()
         }

@@ -7,6 +7,6 @@ ENABLE_TESTABILITY = YES
 DEBUG_INFORMATION_FORMAT = dwarf
 APS_ENVIRONMENT = development
 
-// Optional Debug-only default server URL to prefill onboarding during local development.
-// Leave empty by default; override in Config/Local.xcconfig if desired.
-KORGI_DEBUG_DEFAULT_SERVER_URL =
+// KORGI_DEBUG_DEFAULT_SERVER_URL defaults to empty in Base.xcconfig and may be
+// overridden in untracked Config/Local.xcconfig for Debug builds (Release.xcconfig
+// clears it so Release builds never embed a hardcoded server URL).

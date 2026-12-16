@@ -26,6 +26,16 @@ public enum AppConstants {
         return "1"
     }
 
+    public static func resolvedAppGroupIdentifier(bundle: Bundle = .main) -> String {
+        if let value = bundle.object(forInfoDictionaryKey: "KorgiAppGroup") as? String {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, !trimmed.contains("$(") {
+                return trimmed
+            }
+        }
+        return appGroupIdentifier
+    }
+
     public static func resolvedKeychainAccessGroup(bundle: Bundle = .main) -> String? {
         if let value = bundle.object(forInfoDictionaryKey: "KorgiKeychainAccessGroup") as? String {
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)

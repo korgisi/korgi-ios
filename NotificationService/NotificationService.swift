@@ -23,7 +23,7 @@ final class NotificationService: UNNotificationServiceExtension {
             contentHandler(mutableContent)
         }
 
-        let sessionStore = UserDefaultsServerSessionStore(suiteName: AppConstants.appGroupIdentifier)
+        let sessionStore = UserDefaultsServerSessionStore(suiteName: AppConstants.resolvedAppGroupIdentifier())
         let credentials = CredentialStore(
             keychain: SystemKeychainStore(
                 service: AppConstants.keychainService,

@@ -228,10 +228,10 @@ final class AppSessionController {
 
     init(
         sessionStore: UserDefaultsServerSessionStore = UserDefaultsServerSessionStore(
-            suiteName: AppConstants.appGroupIdentifier
+            suiteName: AppConstants.resolvedAppGroupIdentifier()
         ),
         preferencesStore: any AppPreferencesStorage = UserDefaultsAppPreferencesStore(
-            suiteName: AppConstants.appGroupIdentifier
+            suiteName: AppConstants.resolvedAppGroupIdentifier()
         ),
         credentialStore: CredentialStore = CredentialStore(
             keychain: SystemKeychainStore(
@@ -278,7 +278,7 @@ final class AppSessionController {
             relayClient: PushRelayClient(),
             deviceAPI: apiClient,
             credentialStore: credentialStore,
-            metadataStore: UserDefaultsPushRegistrationMetadataStore(suiteName: AppConstants.appGroupIdentifier)
+            metadataStore: UserDefaultsPushRegistrationMetadataStore(suiteName: AppConstants.resolvedAppGroupIdentifier())
         )
         let signedURLCache = SignedURLCache(signer: apiClient)
         self.signedURLCache = signedURLCache

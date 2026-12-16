@@ -42,8 +42,9 @@ struct KorgiApp: App {
         if let bundleId = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: bundleId)
         }
-        UserDefaults(suiteName: AppConstants.appGroupIdentifier)?
-            .removePersistentDomain(forName: AppConstants.appGroupIdentifier)
+        let appGroup = AppConstants.resolvedAppGroupIdentifier()
+        UserDefaults(suiteName: appGroup)?
+            .removePersistentDomain(forName: appGroup)
         URLCache.shared.removeAllCachedResponses()
         let keychain = SystemKeychainStore(
             service: AppConstants.keychainService,

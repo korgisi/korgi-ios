@@ -103,4 +103,30 @@ struct KeychainAndServerURLTests {
         let other = try #require(URL(string: "https://korgi.si/mcp-auth"))
         #expect(KorgiURLRouter.parse(other) == nil)
     }
+
+    @Test("AppConstants.resolvedAppGroupIdentifier reads KorgiAppGroup from bundle with safe fallback")
+    func resolvedAppGroupIdentifier() {
+        final class StubBundle: Bundle, @unchecked Sendable {
+            private let stubInfo: [String: Any]
+            init(info: [String: Any]) {
+                self.stubInfo = info
+                super.init()
+            }
+            override func object(forInfoDictionaryKey key: String) -> Any? {
+                stubInfo[key]
+            }
+        }
+
+        let forkBundle = StubBundle(info: ["KorgiAppGroup": "  group.com.example.korgi  "])
+        #expect(AppConstants.resolvedAppGroupIdentifier(bundle: forkBundle) == "group.com.example.korgi")
+
+        let unresolvedBundle = StubBundle(info: ["KorgiAppGroup": "$(KORGI_APP_GROUP)"])
+        #expect(AppConstants.resolvedAppGroupIdentifier(bundle: unresolvedBundle) == AppConstants.appGroupIdentifier)
+
+        let emptyBundle = StubBundle(info: ["KorgiAppGroup": "   "])
+        #expect(AppConstants.resolvedAppGroupIdentifier(bundle: emptyBundle) == AppConstants.appGroupIdentifier)
+
+        let missingBundle = StubBundle(info: [:])
+        #expect(AppConstants.resolvedAppGroupIdentifier(bundle: missingBundle) == AppConstants.appGroupIdentifier)
+    }
 }

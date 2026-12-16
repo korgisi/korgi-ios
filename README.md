@@ -29,8 +29,9 @@ Native SwiftUI iOS client (`si.korgi.app`, iOS 17+) for a self-hosted [Korgi](ht
 ```bash
 cat > Config/Local.xcconfig <<'EOF'
 DEVELOPMENT_TEAM = YOUR_APPLE_TEAM_ID
-// Optional: prefill the onboarding URL in Debug builds only (never applied to Release)
-KORGI_DEBUG_DEFAULT_SERVER_URL = http://127.0.0.1:8080
+// Optional: prefill the onboarding URL in Debug builds only (never applied to Release).
+// Note: `//` starts a comment in xcconfig files, so `$()` is required to escape `//`.
+KORGI_DEBUG_DEFAULT_SERVER_URL = http:/$()/127.0.0.1:8080
 EOF
 ```
 
@@ -46,7 +47,7 @@ EOF
 Apple requires bundle IDs and App Groups to be unique per Apple Developer account. If you are building your own signed copy for a physical device:
 
 1. Update `bundleIdPrefix` and the `PRODUCT_BUNDLE_IDENTIFIER` values in `project.yml` (e.g. `com.example.korgi` and `com.example.korgi.notification-service`).
-2. Override `KORGI_APP_GROUP` in `Config/Local.xcconfig` (e.g. `group.com.example.korgi`).
+2. Override `KORGI_APP_GROUP` in `Config/Local.xcconfig` (e.g. `group.com.example.korgi`). `KORGI_KEYCHAIN_ACCESS_GROUP`, the entitlements, and the runtime `KorgiAppGroup` / `KorgiKeychainAccessGroup` Info.plist keys automatically follow this override for both the main app and the Notification Service Extension.
 3. Regenerate the Xcode project:
    ```bash
    xcodegen generate
@@ -88,6 +89,7 @@ Releases are automated via [`.github/workflows/release.yml`](.github/workflows/r
 
 You can also archive and upload locally without CI:
 
-1. Set `DEVELOPMENT_TEAM` in `Config/Local.xcconfig` and bump `CURRENT_PROJECT_VERSION` in `Config/Base.xcconfig`.
+1. Set `DEVELOPMENT_TEAM` in `Config/Local.xcconfig` and set `CURRENT_PROJECT_VERSION` in `Config/Base.xcconfig` to a build number that will not collide with CI.
+   - CI defaults `CURRENT_PROJECT_VERSION` to `github.run_number` (not `Config/Base.xcconfig`). If you upload manually with a number that CI would pick next, App Store Connect will reject the duplicate — either reserve a distinct higher build number for manual uploads or pass the `build_number` input override when triggering `workflow_dispatch` in GitHub Actions.
 2. In Xcode, select **Any iOS Device (arm64)** and choose **Product → Archive**.
 3. In the Organizer window, click **Distribute App → App Store Connect → Upload**.
