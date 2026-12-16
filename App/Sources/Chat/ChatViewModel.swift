@@ -561,7 +561,8 @@ final class ChatViewModel {
 
     private let controller: AppSessionController
     private var streamTask: Task<Void, Never>?
-    private var goalLifecycleTask: Task<Void, Never>?
+    private var goalAttachTask: Task<Void, Never>?
+    private var goalTranscriptTask: Task<Void, Never>?
     private var goalMetadataTask: Task<Void, Never>?
     private var titlePollTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
@@ -572,6 +573,7 @@ final class ChatViewModel {
     private var bookmarkMutationVersion: Int = 0
     private var requestMutationVersion: Int = 0
     private var goalMutationVersion: Int = 0
+    private var sendOwnershipGeneration: Int = 0
     private var streamAttachGeneration: Int = 0
     private var chatGeneration: Int = 0
     private var suppressedStoredRunId: String?
@@ -719,8 +721,10 @@ final class ChatViewModel {
     func disconnectStream() {
         streamTask?.cancel()
         streamTask = nil
-        goalLifecycleTask?.cancel()
-        goalLifecycleTask = nil
+        goalAttachTask?.cancel()
+        goalAttachTask = nil
+        goalTranscriptTask?.cancel()
+        goalTranscriptTask = nil
         goalMetadataTask?.cancel()
         goalMetadataTask = nil
         streamAttachGeneration += 1
@@ -786,6 +790,7 @@ final class ChatViewModel {
         bookmarkMutationVersion += 1
         requestMutationVersion += 1
         goalMutationVersion += 1
+        sendOwnershipGeneration += 1
         streamAttachGeneration += 1
         chatGeneration += 1
     }
@@ -861,8 +866,8 @@ final class ChatViewModel {
                 && isExistingChat
             applyLiveGoalDetail(goal)
             if shouldAttachNextSegment {
-                goalLifecycleTask?.cancel()
-                goalLifecycleTask = Task { @MainActor [weak self] in
+                goalAttachTask?.cancel()
+                goalAttachTask = Task { @MainActor [weak self] in
                     guard let self,
                           !Task.isCancelled,
                           self.chatGeneration == expectedGeneration,
@@ -873,8 +878,8 @@ final class ChatViewModel {
                     await self.attachIfActiveRun()
                 }
             } else if shouldRefreshCompletedTurn {
-                goalLifecycleTask?.cancel()
-                goalLifecycleTask = Task { @MainActor [weak self] in
+                goalTranscriptTask?.cancel()
+                goalTranscriptTask = Task { @MainActor [weak self] in
                     guard let self,
                           !Task.isCancelled,
                           self.chatGeneration == expectedGeneration,
@@ -1021,6 +1026,7 @@ final class ChatViewModel {
         bookmarkMutationVersion += 1
         requestMutationVersion += 1
         goalMutationVersion += 1
+        sendOwnershipGeneration += 1
         streamAttachGeneration += 1
         chatGeneration += 1
         showToast(
@@ -1772,6 +1778,9 @@ final class ChatViewModel {
             return
         }
 
+        sendOwnershipGeneration += 1
+        let startSendGeneration = sendOwnershipGeneration
+
         if let replacingPendingUserMessageId {
             pendingUserMessageEntries.removeAll { $0.message.id == replacingPendingUserMessageId }
             controller.removePendingUserMessage(chatId: chatId, messageId: replacingPendingUserMessageId)
@@ -1870,6 +1879,7 @@ final class ChatViewModel {
                 controller.updateLocalChatWaitingState(chatId: chatId, waitingRunId: nil)
             }
         }
+        let expectedRequestVersionAfterSend = requestMutationVersion
 
         // Optimistically render user message in pendingUserMessageEntries (in-memory only until server confirms)
         let optimisticUser = ChatMessage(
@@ -1991,9 +2001,16 @@ final class ChatViewModel {
                 )
             } catch let error as KorgiAPIError {
                 let wasAnsweringWaitingRun = !pendingQuestionsToAnswer.isEmpty && previousWaitingRunId != nil
+                let stillOwnsSendState = self.chatGeneration == startChatGeneration
+                    && self.chatId == initiatingChatId
+                    && self.sendOwnershipGeneration == startSendGeneration
+                let stillOwnsRequestSnapshot = stillOwnsSendState
+                    && self.requestMutationVersion == expectedRequestVersionAfterSend
                 if self.controller.currentAuthSessionGeneration == startSessionGeneration {
                     if wasAnsweringWaitingRun {
-                        self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
+                        if !Task.isCancelled || stillOwnsRequestSnapshot {
+                            self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
+                        }
                     } else if error.isOfflineError && (!insertedOptimisticChat || serverAcceptedNewChat) {
                         self.controller.recordRunTransportDrop(
                             chatId: initiatingChatId,
@@ -2026,32 +2043,34 @@ final class ChatViewModel {
                 }
                 if Task.isCancelled {
                     if !serverAcceptedNewChat {
-                        if insertedOptimisticChat && !self.hasLoadedChatFromServer && !self.isStreaming {
-                            self.isExistingChat = false
-                        }
-                        if !pendingQuestionsToAnswer.isEmpty {
-                            self.requestMutationVersion += 1
-                            self.pendingRequests = previousPendingRequests
-                            self.locallyAnsweredRequests = previousLocallyAnswered
-                            self.requestSubmissionStates = previousSubmissionStates
-                            self.questionDrafts = previousQuestionDrafts
-                            self.openUIDrafts = previousOpenUIDrafts
-                            if !wasAnsweringWaitingRun {
-                                self.controller.updateLocalChatWaitingState(
-                                    chatId: initiatingChatId,
-                                    waitingRunId: previousWaitingRunId
-                                )
-                            }
-                        }
                         self.pendingUserMessageEntries.removeAll { $0.message.id == freshMessageId }
-                        if self.composerText.isEmpty && !text.isEmpty {
-                            self.composerText = text
-                        }
-                        if !self.isStreaming && self.streamTask == nil {
-                            let expectedRunId = previousWaitingRunId ?? freshMessageId
-                            if self.streamingTurn?.runId == expectedRunId {
-                                self.streamingTurn = nil
-                                self.activeRunId = nil
+                        if stillOwnsSendState {
+                            if insertedOptimisticChat && !self.hasLoadedChatFromServer && !self.isStreaming {
+                                self.isExistingChat = false
+                            }
+                            if !pendingQuestionsToAnswer.isEmpty && stillOwnsRequestSnapshot {
+                                self.requestMutationVersion += 1
+                                self.pendingRequests = previousPendingRequests
+                                self.locallyAnsweredRequests = previousLocallyAnswered
+                                self.requestSubmissionStates = previousSubmissionStates
+                                self.questionDrafts = previousQuestionDrafts
+                                self.openUIDrafts = previousOpenUIDrafts
+                                if !wasAnsweringWaitingRun {
+                                    self.controller.updateLocalChatWaitingState(
+                                        chatId: initiatingChatId,
+                                        waitingRunId: previousWaitingRunId
+                                    )
+                                }
+                            }
+                            if self.composerText.isEmpty && !text.isEmpty {
+                                self.composerText = text
+                            }
+                            if !self.isStreaming && self.streamTask == nil {
+                                let expectedRunId = previousWaitingRunId ?? freshMessageId
+                                if self.streamingTurn?.runId == expectedRunId {
+                                    self.streamingTurn = nil
+                                    self.activeRunId = nil
+                                }
                             }
                         }
                     }
@@ -2080,9 +2099,16 @@ final class ChatViewModel {
                 )
             } catch {
                 let wasAnsweringWaitingRun = !pendingQuestionsToAnswer.isEmpty && previousWaitingRunId != nil
+                let stillOwnsSendState = self.chatGeneration == startChatGeneration
+                    && self.chatId == initiatingChatId
+                    && self.sendOwnershipGeneration == startSendGeneration
+                let stillOwnsRequestSnapshot = stillOwnsSendState
+                    && self.requestMutationVersion == expectedRequestVersionAfterSend
                 if self.controller.currentAuthSessionGeneration == startSessionGeneration {
                     if wasAnsweringWaitingRun {
-                        self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
+                        if !Task.isCancelled || stillOwnsRequestSnapshot {
+                            self.controller.updateLocalChatWaitingState(chatId: initiatingChatId, waitingRunId: previousWaitingRunId)
+                        }
                     } else {
                         self.controller.recordRunTransportDrop(
                             chatId: initiatingChatId,
@@ -2109,32 +2135,34 @@ final class ChatViewModel {
                 }
                 if Task.isCancelled {
                     if !serverAcceptedNewChat {
-                        if insertedOptimisticChat && !self.hasLoadedChatFromServer && !self.isStreaming {
-                            self.isExistingChat = false
-                        }
-                        if !pendingQuestionsToAnswer.isEmpty {
-                            self.requestMutationVersion += 1
-                            self.pendingRequests = previousPendingRequests
-                            self.locallyAnsweredRequests = previousLocallyAnswered
-                            self.requestSubmissionStates = previousSubmissionStates
-                            self.questionDrafts = previousQuestionDrafts
-                            self.openUIDrafts = previousOpenUIDrafts
-                            if !wasAnsweringWaitingRun {
-                                self.controller.updateLocalChatWaitingState(
-                                    chatId: initiatingChatId,
-                                    waitingRunId: previousWaitingRunId
-                                )
-                            }
-                        }
                         self.pendingUserMessageEntries.removeAll { $0.message.id == freshMessageId }
-                        if self.composerText.isEmpty && !text.isEmpty {
-                            self.composerText = text
-                        }
-                        if !self.isStreaming && self.streamTask == nil {
-                            let expectedRunId = previousWaitingRunId ?? freshMessageId
-                            if self.streamingTurn?.runId == expectedRunId {
-                                self.streamingTurn = nil
-                                self.activeRunId = nil
+                        if stillOwnsSendState {
+                            if insertedOptimisticChat && !self.hasLoadedChatFromServer && !self.isStreaming {
+                                self.isExistingChat = false
+                            }
+                            if !pendingQuestionsToAnswer.isEmpty && stillOwnsRequestSnapshot {
+                                self.requestMutationVersion += 1
+                                self.pendingRequests = previousPendingRequests
+                                self.locallyAnsweredRequests = previousLocallyAnswered
+                                self.requestSubmissionStates = previousSubmissionStates
+                                self.questionDrafts = previousQuestionDrafts
+                                self.openUIDrafts = previousOpenUIDrafts
+                                if !wasAnsweringWaitingRun {
+                                    self.controller.updateLocalChatWaitingState(
+                                        chatId: initiatingChatId,
+                                        waitingRunId: previousWaitingRunId
+                                    )
+                                }
+                            }
+                            if self.composerText.isEmpty && !text.isEmpty {
+                                self.composerText = text
+                            }
+                            if !self.isStreaming && self.streamTask == nil {
+                                let expectedRunId = previousWaitingRunId ?? freshMessageId
+                                if self.streamingTurn?.runId == expectedRunId {
+                                    self.streamingTurn = nil
+                                    self.activeRunId = nil
+                                }
                             }
                         }
                     }

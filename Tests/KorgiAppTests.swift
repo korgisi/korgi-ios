@@ -7843,11 +7843,24 @@ struct ChatTruthAndReconciliationTests {
     func preDispatchCancellationRollbackAndGoalTaskSeparation() async throws {
         let postAttempts = OSAllocatedUnfairLock<Int>(initialState: 0)
         let streamAttachAttempts = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let chatDetailFetches = OSAllocatedUnfairLock<Int>(initialState: 0)
         let goalDetailFetches = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let allowPostSuccess = OSAllocatedUnfairLock<Bool>(initialState: false)
 
         let session = AppMockURLProtocol.makeSession { request in
             if request.httpMethod == "POST", request.url?.path.hasSuffix("/messages") == true {
                 postAttempts.withLock { $0 += 1 }
+                if allowPostSuccess.withLock({ $0 }) {
+                    return (
+                        HTTPURLResponse(
+                            url: request.url!,
+                            statusCode: 200,
+                            httpVersion: nil,
+                            headerFields: ["Content-Type": "text/event-stream"]
+                        )!,
+                        Data("data: [DONE]\n\n".utf8)
+                    )
+                }
             }
             if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-goal-sep/stream" {
                 streamAttachAttempts.withLock { $0 += 1 }
@@ -7862,6 +7875,7 @@ struct ChatTruthAndReconciliationTests {
                 )
             }
             if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-goal-sep" {
+                chatDetailFetches.withLock { $0 += 1 }
                 let json = """
                 {
                   "id": "chat-goal-sep",
@@ -7947,23 +7961,23 @@ struct ChatTruthAndReconciliationTests {
         #expect(newChatVM.streamingTurn == nil)
         #expect(newChatVM.composerText == "Draft before backgrounding")
 
-        // 2. Rapid metadata-only goal.updated right after active goal transition does not cancel lifecycle attach
-        let now = Date(timeIntervalSince1970: 1_797_424_800)
-        let goalVM = ChatViewModel(
-            controller: controller,
-            initialDetail: ChatDetail(
-                id: "chat-goal-sep",
-                title: "Goal Chat",
-                modelId: "moonshotai/kimi-k2",
-                isIncognito: false,
-                pinnedAt: nil,
-                createdAt: now,
-                updatedAt: now,
-                messages: []
-            )
-        )
-        defer { goalVM.resetForNewChat() }
+        // 1b. If Send A is cancelled and Send B immediately starts before Send A settles,
+        // Send A cleans up only its own pending message without refilling composerText over Send B.
+        allowPostSuccess.withLock { $0 = true }
+        newChatVM.composerText = "Obsolete Send A"
+        await newChatVM.sendCurrentMessage()
+        let sendATask = newChatVM.activeStreamTaskForTesting
+        newChatVM.disconnectStream()
+        newChatVM.composerText = "Active Send B"
+        await newChatVM.sendCurrentMessage()
+        await sendATask?.value
+        await newChatVM.waitForActiveStream()
+        #expect(newChatVM.composerText.isEmpty)
+        newChatVM.resetForNewChat()
 
+        // 2. Rapid goal.updated transitions (completed turn + active next segment + metadata-only)
+        // execute transcript fetch, stream attach, and goal detail refresh independently.
+        let now = Date(timeIntervalSince1970: 1_797_424_800)
         let activeGoal = GoalDetail(
             id: "goal-sep-1",
             chatId: "chat-goal-sep",
@@ -7976,6 +7990,45 @@ struct ChatTruthAndReconciliationTests {
             createdAt: now,
             updatedAt: now
         )
+        let completedGoal = GoalDetail(
+            id: "goal-sep-1",
+            chatId: "chat-goal-sep",
+            objective: "Verify separation",
+            status: .completed,
+            maxCostUsd: 5.0,
+            maxSteps: 100,
+            maxDurationSeconds: 3600,
+            startedAt: now,
+            completedAt: now.addingTimeInterval(20),
+            createdAt: now,
+            updatedAt: now.addingTimeInterval(20)
+        )
+        let goalVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-goal-sep",
+                title: "Goal Chat",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                activeGoal: activeGoal
+            )
+        )
+        defer { goalVM.resetForNewChat() }
+
+        // Transition active -> completed (schedules transcript fetch), then immediately active + metadata-only
+        goalVM.applyGoalUpdated(
+            RealtimeGoalUpdatedSignal(
+                chatId: "chat-goal-sep",
+                goalId: "goal-sep-1",
+                status: "completed",
+                goal: completedGoal,
+                nonce: UUID()
+            )
+        )
         goalVM.applyGoalUpdated(
             RealtimeGoalUpdatedSignal(
                 chatId: "chat-goal-sep",
@@ -7985,7 +8038,6 @@ struct ChatTruthAndReconciliationTests {
                 nonce: UUID()
             )
         )
-        // Immediately fire metadata-only goal.updated before the deferred attach task runs
         goalVM.applyGoalUpdated(
             RealtimeGoalUpdatedSignal(
                 chatId: "chat-goal-sep",
@@ -7997,13 +8049,17 @@ struct ChatTruthAndReconciliationTests {
         )
 
         for _ in 0..<50 {
-            if streamAttachAttempts.withLock({ $0 }) >= 1 && goalDetailFetches.withLock({ $0 }) >= 1 {
+            if chatDetailFetches.withLock({ $0 }) >= 1
+                && streamAttachAttempts.withLock({ $0 }) >= 1
+                && goalDetailFetches.withLock({ $0 }) >= 1
+            {
                 break
             }
             try await Task.sleep(for: .milliseconds(10))
         }
         await goalVM.waitForActiveStream()
 
+        #expect(chatDetailFetches.withLock { $0 } >= 1)
         #expect(streamAttachAttempts.withLock { $0 } >= 1)
         #expect(goalDetailFetches.withLock { $0 } >= 1)
     }

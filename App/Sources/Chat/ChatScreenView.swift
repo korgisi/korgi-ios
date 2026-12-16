@@ -971,10 +971,10 @@ struct ChatScreenView: View {
                 }
                 .onChange(of: viewModel.activeDisplayPendingRequests.map(\.id)) { oldIds, newIds in
                     guard newIds.count < oldIds.count, viewModel.pendingScrollTarget == nil else { return }
-                    if newIds.isEmpty && (isNearBottom || isOverscrolledPastBottom || viewModel.isStreaming) {
+                    if newIds.isEmpty && !hasConsumedCustomScrollTarget && (isNearBottom || isOverscrolledPastBottom || viewModel.isStreaming) {
                         shouldAutoFollowStream = true
                     }
-                    if shouldAutoFollowStream || isOverscrolledPastBottom || !isContentOverflowing {
+                    if (shouldAutoFollowStream && !hasConsumedCustomScrollTarget) || isOverscrolledPastBottom || !isContentOverflowing {
                         scheduleOverscrollClamp(proxy: proxy, animated: true)
                     }
                 }

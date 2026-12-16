@@ -315,5 +315,10 @@ struct OpenUIAndHighlightingTests {
                 spacing: nil
             )
         )
+
+        // Distinguish incomplete streaming syntax from hard parser limit rejections
+        #expect(OpenUIParser.parseStreamingOutcome("root = Text(") == .incomplete)
+        let oversized = "root = Text(\"" + String(repeating: "x", count: OpenUIParser.maxSourceUTF8Bytes + 16) + "\""
+        #expect(OpenUIParser.parseStreamingOutcome(oversized) == .rejected)
     }
 }

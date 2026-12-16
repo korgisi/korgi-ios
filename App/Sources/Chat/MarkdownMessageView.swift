@@ -334,16 +334,28 @@ private struct OpenUIFencedBlockView: View {
         !isComplete && isActivelyStreaming
     }
 
-    private func resolveDocument(for source: String) -> OpenUIDocument? {
-        if isLiveIncompleteFence {
-            return OpenUIParser.parseStreaming(source) ?? (try? OpenUIParser.parse(source))
+    private func resolveLiveOutcome(for source: String) -> (document: OpenUIDocument?, isRejected: Bool) {
+        switch OpenUIParser.parseStreamingOutcome(source) {
+        case .document(let doc):
+            return (doc, false)
+        case .rejected:
+            return (nil, true)
+        case .incomplete:
+            do {
+                return (try OpenUIParser.parse(source), false)
+            } catch let error as OpenUIParseError where error.isHardLimit {
+                return (nil, true)
+            } catch {
+                return (nil, false)
+            }
         }
-        return try? OpenUIParser.parse(source)
     }
 
     var body: some View {
-        let parsed = resolveDocument(for: code)
-        let retainedSnapshot = (isLiveIncompleteFence && code.hasPrefix(lastValidCodePrefix))
+        let liveOutcome = isLiveIncompleteFence ? resolveLiveOutcome(for: code) : nil
+        let parsed = isLiveIncompleteFence ? liveOutcome?.document : (try? OpenUIParser.parse(code))
+        let isRejected = liveOutcome?.isRejected == true
+        let retainedSnapshot = (isLiveIncompleteFence && !isRejected && code.hasPrefix(lastValidCodePrefix))
             ? lastValidStreamingDocument
             : nil
         let effectiveDocument = isLiveIncompleteFence ? (parsed ?? retainedSnapshot) : parsed
@@ -398,7 +410,11 @@ private struct OpenUIFencedBlockView: View {
                 lastValidCodePrefix = ""
             }
             guard isLiveIncompleteFence else { return }
-            if let nextDoc = OpenUIParser.parseStreaming(newCode) ?? (try? OpenUIParser.parse(newCode)) {
+            let outcome = resolveLiveOutcome(for: newCode)
+            if outcome.isRejected {
+                lastValidStreamingDocument = nil
+                lastValidCodePrefix = ""
+            } else if let nextDoc = outcome.document {
                 lastValidStreamingDocument = nextDoc
                 lastValidCodePrefix = newCode
             }

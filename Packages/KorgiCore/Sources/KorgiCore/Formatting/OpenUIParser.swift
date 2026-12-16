@@ -3,10 +3,12 @@ import Foundation
 public struct OpenUIParseError: Error, Equatable, Sendable, LocalizedError {
     public let message: String
     public let line: Int?
+    public let isHardLimit: Bool
 
-    public init(_ message: String, line: Int? = nil) {
+    public init(_ message: String, line: Int? = nil, isHardLimit: Bool = false) {
         self.message = message
         self.line = line
+        self.isHardLimit = isHardLimit
     }
 
     public var errorDescription: String? {
@@ -754,11 +756,11 @@ public enum OpenUIParser {
 
         mutating func consumeNode(depth: Int, line: Int? = nil) throws {
             if depth > maxDepth {
-                throw OpenUIParseError("openui-lang exceeds maximum nesting depth (\(maxDepth))", line: line)
+                throw OpenUIParseError("openui-lang exceeds maximum nesting depth (\(maxDepth))", line: line, isHardLimit: true)
             }
             remainingNodes -= 1
             if remainingNodes < 0 {
-                throw OpenUIParseError("openui-lang exceeds maximum expanded element count (\(OpenUIParser.maxExpandedNodeCount))", line: line)
+                throw OpenUIParseError("openui-lang exceeds maximum expanded element count (\(OpenUIParser.maxExpandedNodeCount))", line: line, isHardLimit: true)
             }
         }
     }
@@ -772,7 +774,7 @@ public enum OpenUIParser {
 
     public static func parse(_ rawSource: String) throws -> OpenUIDocument {
         if rawSource.utf8.count > maxSourceUTF8Bytes {
-            throw OpenUIParseError("openui-lang block exceeds maximum size (\(maxSourceUTF8Bytes) bytes)")
+            throw OpenUIParseError("openui-lang block exceeds maximum size (\(maxSourceUTF8Bytes) bytes)", isHardLimit: true)
         }
         let cleaned = stripOuterFence(rawSource)
         guard !cleaned.isEmpty else {
@@ -783,7 +785,7 @@ public enum OpenUIParser {
             throw OpenUIParseError("openui-lang block contains no statements")
         }
         if tokens.count > maxTokenCount {
-            throw OpenUIParseError("openui-lang block exceeds maximum token count (\(maxTokenCount))")
+            throw OpenUIParseError("openui-lang block exceeds maximum token count (\(maxTokenCount))", isHardLimit: true)
         }
 
         var cursor = TokenCursor(tokens: tokens)
@@ -811,57 +813,82 @@ public enum OpenUIParser {
         return OpenUIDocument(root: rootElement)
     }
 
+    public enum StreamingParseOutcome: Equatable, Sendable {
+        case document(OpenUIDocument)
+        case incomplete
+        case rejected
+    }
+
     /// Best-effort progressive parser for live-streaming `openui-lang` fences.
     /// Ignores an incomplete trailing statement or token, skips not-yet-defined child
     /// references inside containers, and synthesizes a temporary vertical stack when
     /// top-level bindings arrive before `root = ...` so completed blocks render
     /// incrementally without flashing back to a loading placeholder.
     public static func parseStreaming(_ rawSource: String) -> OpenUIDocument? {
-        guard rawSource.utf8.count <= maxSourceUTF8Bytes else { return nil }
-        let cleaned = stripOuterFence(rawSource)
-        guard !cleaned.isEmpty else { return nil }
-        guard let tokens = try? tokenize(cleaned, allowIncompleteTail: true),
-              !tokens.isEmpty,
-              tokens.count <= maxTokenCount
-        else {
-            return nil
+        if case .document(let doc) = parseStreamingOutcome(rawSource) {
+            return doc
         }
+        return nil
+    }
+
+    public static func parseStreamingOutcome(_ rawSource: String) -> StreamingParseOutcome {
+        guard rawSource.utf8.count <= maxSourceUTF8Bytes else { return .rejected }
+        let cleaned = stripOuterFence(rawSource)
+        guard !cleaned.isEmpty else { return .incomplete }
+        guard let tokens = try? tokenize(cleaned, allowIncompleteTail: true),
+              !tokens.isEmpty
+        else {
+            return .incomplete
+        }
+        guard tokens.count <= maxTokenCount else { return .rejected }
 
         var cursor = TokenCursor(tokens: tokens)
-        guard var (bindings, order) = try? cursor.parseBindings(allowIncompleteTail: true) else {
-            return nil
+        var bindings: [String: ASTNode]
+        var order: [String]
+        do {
+            (bindings, order) = try cursor.parseBindings(allowIncompleteTail: true)
+        } catch let error as OpenUIParseError where error.isHardLimit {
+            return .rejected
+        } catch {
+            return .incomplete
         }
 
-        if cursor.pos < tokens.count,
-           bindings.count < maxBindingCount,
-           let (tailName, tailNode) = recoverTrailingIncompleteBinding(
-               tailTokens: Array(tokens[cursor.pos...]),
-               endsMidWord: rawSource.last.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" } ?? false
-           )
-        {
-            bindings[tailName] = tailNode
-            if !order.contains(tailName) {
-                order.append(tailName)
+        if cursor.pos < tokens.count {
+            guard bindings.count < maxBindingCount else { return .rejected }
+            if let (tailName, tailNode) = recoverTrailingIncompleteBinding(
+                tailTokens: Array(tokens[cursor.pos...]),
+                endsMidWord: rawSource.last.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" } ?? false
+            ) {
+                bindings[tailName] = tailNode
+                if !order.contains(tailName) {
+                    order.append(tailName)
+                }
             }
         }
 
-        guard !bindings.isEmpty else { return nil }
+        guard !bindings.isEmpty else { return .incomplete }
 
         if let rootNode = bindings["root"] {
             var budget = ExpansionBudget()
-            guard let rootElement = try? buildElement(
-                from: .node(rootNode),
-                bindings: bindings,
-                activeStack: ["root"],
-                depth: 1,
-                budget: &budget,
-                allowMissingReferences: true
-            ),
-            isRenderableDuringStreaming(rootElement)
-            else {
-                return nil
+            do {
+                guard let rootElement = try buildElement(
+                    from: .node(rootNode),
+                    bindings: bindings,
+                    activeStack: ["root"],
+                    depth: 1,
+                    budget: &budget,
+                    allowMissingReferences: true
+                ),
+                isRenderableDuringStreaming(rootElement)
+                else {
+                    return .incomplete
+                }
+                return .document(OpenUIDocument(root: rootElement))
+            } catch let error as OpenUIParseError where error.isHardLimit {
+                return .rejected
+            } catch {
+                return .incomplete
             }
-            return OpenUIDocument(root: rootElement)
         }
 
         // Bottom-up streaming (`a = Card(...)\nb = Table(...)\nroot = Stack([a, b])`):
@@ -874,24 +901,30 @@ public enum OpenUIParser {
         var elements: [OpenUIElement] = []
         for name in candidateNames {
             guard let node = bindings[name] else { continue }
-            if let built = try? buildElement(
-                from: .node(node),
-                bindings: bindings,
-                activeStack: [name],
-                depth: 2,
-                budget: &budget,
-                allowMissingReferences: true
-            ),
-            isRenderableDuringStreaming(built) {
-                elements.append(built)
+            do {
+                if let built = try buildElement(
+                    from: .node(node),
+                    bindings: bindings,
+                    activeStack: [name],
+                    depth: 2,
+                    budget: &budget,
+                    allowMissingReferences: true
+                ),
+                isRenderableDuringStreaming(built) {
+                    elements.append(built)
+                }
+            } catch let error as OpenUIParseError where error.isHardLimit {
+                return .rejected
+            } catch {
+                continue
             }
         }
 
-        guard !elements.isEmpty else { return nil }
+        guard !elements.isEmpty else { return .incomplete }
         if elements.count == 1 {
-            return OpenUIDocument(root: elements[0])
+            return .document(OpenUIDocument(root: elements[0]))
         }
-        return OpenUIDocument(root: .stack(children: elements, spacing: nil))
+        return .document(OpenUIDocument(root: .stack(children: elements, spacing: nil)))
     }
 
     private static func isRenderableDuringStreaming(_ element: OpenUIElement) -> Bool {
@@ -1270,7 +1303,7 @@ public enum OpenUIParser {
         mutating func enter(line: Int) throws {
             depth += 1
             if depth > OpenUIParser.maxNestingDepth {
-                throw OpenUIParseError("openui-lang exceeds maximum nesting depth (\(OpenUIParser.maxNestingDepth))", line: line)
+                throw OpenUIParseError("openui-lang exceeds maximum nesting depth (\(OpenUIParser.maxNestingDepth))", line: line, isHardLimit: true)
             }
         }
 
@@ -1321,7 +1354,7 @@ public enum OpenUIParser {
                     let (name, line) = try consumeIdent()
                     count += 1
                     if count > OpenUIParser.maxBindingCount {
-                        throw OpenUIParseError("openui-lang exceeds maximum binding count (\(OpenUIParser.maxBindingCount))", line: line)
+                        throw OpenUIParseError("openui-lang exceeds maximum binding count (\(OpenUIParser.maxBindingCount))", line: line, isHardLimit: true)
                     }
                     try expect(.equals, description: "'='")
                     let node = try parseComponentCall()
@@ -1330,7 +1363,7 @@ public enum OpenUIParser {
                         order.append(name)
                     }
                 } catch {
-                    if allowIncompleteTail {
+                    if allowIncompleteTail, (error as? OpenUIParseError)?.isHardLimit != true {
                         pos = savedPos
                         depth = savedDepth
                         break
@@ -1563,7 +1596,7 @@ public enum OpenUIParser {
     ) throws -> OpenUIElement? {
         if case .ref(let name, let line) = value {
             if activeStack.contains(name) {
-                throw OpenUIParseError("Cyclic reference '\(name)'", line: line)
+                throw OpenUIParseError("Cyclic reference '\(name)'", line: line, isHardLimit: true)
             }
             guard let target = bindings[name] else {
                 if allowMissingReferences {
