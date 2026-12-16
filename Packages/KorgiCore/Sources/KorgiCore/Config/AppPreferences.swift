@@ -145,7 +145,7 @@ public final class UserDefaultsAppPreferencesStore: AppPreferencesStorage, @unch
     private let lock = OSAllocatedUnfairLock()
 
     public init(
-        suiteName: String? = AppConstants.appGroupIdentifier,
+        suiteName: String? = AppConstants.resolvedAppGroupIdentifier(),
         fallbackLanguageProvider: @escaping @Sendable () -> AppLanguage = {
             AppLanguage.fromPreferredLanguages()
         }
@@ -202,6 +202,13 @@ public final class UserDefaultsAppPreferencesStore: AppPreferencesStorage, @unch
             if let raw = defaults.string(forKey: Self.languageKey),
                let parsed = AppLanguage(rawValue: raw)
             {
+                return parsed
+            }
+            if mirrorToStandardDefaults,
+               let legacy = UserDefaults.standard.string(forKey: Self.languageKey),
+               let parsed = AppLanguage(rawValue: legacy)
+            {
+                defaults.set(parsed.rawValue, forKey: Self.languageKey)
                 return parsed
             }
             return nil

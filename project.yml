@@ -45,6 +45,7 @@ targets:
     platform: iOS
     sources:
       - path: NotificationService/NotificationService.swift
+      - path: NotificationService/PrivacyInfo.xcprivacy
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: si.korgi.app.notification-service

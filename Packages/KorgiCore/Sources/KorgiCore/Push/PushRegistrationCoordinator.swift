@@ -49,7 +49,7 @@ public final class UserDefaultsPushRegistrationMetadataStore: PushRegistrationMe
     private let defaults: UserDefaults
     private let lock = OSAllocatedUnfairLock()
 
-    public init(suiteName: String? = AppConstants.appGroupIdentifier) {
+    public init(suiteName: String? = AppConstants.resolvedAppGroupIdentifier()) {
         if let suiteName, let suite = UserDefaults(suiteName: suiteName) {
             self.defaults = suite
         } else {

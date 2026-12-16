@@ -37,6 +37,7 @@
 		640D4F1916531C5CB90BAC5A /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B617F81851BCD289FCFD8334 /* NotificationService.swift */; };
 		64D7CA977C2921B3434BDE89 /* GoalLimitsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8FF1F39D09878AFBB7E1C66 /* GoalLimitsSettingsView.swift */; };
 		6597F7F3CEAE5074A4E3E24C /* BotEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D6A92941A1F03EFBCD5BB5D /* BotEditorSheet.swift */; };
+		6664181A3F150F612C0B63B1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3DB1413B66927D62C079C46A /* PrivacyInfo.xcprivacy */; };
 		71F3746D61EA897E1698170C /* McpDiscoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C7C3912DFD4D3CC63439A51 /* McpDiscoverView.swift */; };
 		727694DC33B53C77F22335B8 /* BotsDirectoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24B3B2312D03A8CAA967331A /* BotsDirectoryView.swift */; };
 		7626E0BF97E42FF14C5AE4EB /* HighlightedCodeBlockView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2115693CC2846EA9F70CFA3D /* HighlightedCodeBlockView.swift */; };
@@ -82,6 +83,7 @@
 		E6AF9D990C18684B7C650E50 /* BotComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C6F2AFD46BAB1AAAD37ED98 /* BotComponents.swift */; };
 		ED574249B2F4323952458CFC /* mermaid.min.js in Resources */ = {isa = PBXBuildFile; fileRef = 9813F77D1040C2F3529CD4F8 /* mermaid.min.js */; };
 		EE4E223B2C5BB68CF9D87766 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED65F3A780722F36E8C6AAF2 /* LoginView.swift */; };
+		F0D851CCEA29F188427CE285 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 7721C85EAD1E5040F8A3180A /* PrivacyInfo.xcprivacy */; };
 		F7B5C93CB57259703E258AF2 /* KorgiApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0EAB18878848668ED2986B1 /* KorgiApp.swift */; };
 		FC4E40F4156191DA281BCEEE /* MarkdownMessageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE98A2F9270E6A5E8055569B /* MarkdownMessageView.swift */; };
 		FDCD1ACD4BD677B58D010F39 /* AvatarPixelGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 164F2FEC3C108D3CA62E8483 /* AvatarPixelGrid.swift */; };
@@ -149,6 +151,7 @@
 		3882CBAA7356825B634CFB0D /* KorgiPersistence */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KorgiPersistence; path = Packages/KorgiPersistence; sourceTree = SOURCE_ROOT; };
 		3A67F8E742247B74A10983AC /* McpServersViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpServersViewModel.swift; sourceTree = "<group>"; };
 		3D5C673A2060FC8ED0597064 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		3DB1413B66927D62C079C46A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		3EFBA350A2F3C7261A17A898 /* OpenUIBlockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenUIBlockView.swift; sourceTree = "<group>"; };
 		462545F8D6F9DA6B85E60245 /* AuthenticatedHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticatedHomeView.swift; sourceTree = "<group>"; };
 		479976CA21122B7D3C9C4FD1 /* AttachmentPreprocessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentPreprocessor.swift; sourceTree = "<group>"; };
@@ -164,6 +167,7 @@
 		6CA1B448A3E73C588EEA28D4 /* KorgiLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KorgiLocalization.swift; sourceTree = "<group>"; };
 		6D6A92941A1F03EFBCD5BB5D /* BotEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotEditorSheet.swift; sourceTree = "<group>"; };
 		73452AD077C6AD5FCBC287A9 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		7721C85EAD1E5040F8A3180A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		79B375DDBBD5ED6C3B8421A2 /* RichToolCardsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichToolCardsView.swift; sourceTree = "<group>"; };
 		7CF2F4793F57290BA3EE8AB9 /* KorgiUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KorgiUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7EE674A7E962CD0439E61580 /* UpdateRequiredView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateRequiredView.swift; sourceTree = "<group>"; };
@@ -455,6 +459,7 @@
 			isa = PBXGroup;
 			children = (
 				B617F81851BCD289FCFD8334 /* NotificationService.swift */,
+				3DB1413B66927D62C079C46A /* PrivacyInfo.xcprivacy */,
 			);
 			path = NotificationService;
 			sourceTree = "<group>";
@@ -473,6 +478,7 @@
 			children = (
 				27FE8901773C4C5C67A724C8 /* Localizable.xcstrings */,
 				9813F77D1040C2F3529CD4F8 /* mermaid.min.js */,
+				7721C85EAD1E5040F8A3180A /* PrivacyInfo.xcprivacy */,
 			);
 			name = Resources;
 			path = App/Resources;
@@ -486,6 +492,7 @@
 			buildConfigurationList = 4B0E1818AC76B7B2DB25C9A3 /* Build configuration list for PBXNativeTarget "KorgiNotificationService" */;
 			buildPhases = (
 				9E24C0F45C1B509406BCD612 /* Sources */,
+				50F792F0E4B9413147BFD149 /* Resources */,
 				EEB2BAC02E598772F81B6DA8 /* Frameworks */,
 			);
 			buildRules = (
@@ -614,12 +621,21 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		50F792F0E4B9413147BFD149 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6664181A3F150F612C0B63B1 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		621E072CF457244489921957 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				DD888853E3C0608B7C46DC68 /* Assets.xcassets in Resources */,
 				BB212902951E7FBD199CCA73 /* Localizable.xcstrings in Resources */,
+				F0D851CCEA29F188427CE285 /* PrivacyInfo.xcprivacy in Resources */,
 				ED574249B2F4323952458CFC /* mermaid.min.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
