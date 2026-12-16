@@ -171,7 +171,7 @@ private struct OpenUIElementView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         if let title, !title.isEmpty {
-                            Text(title)
+                            MarkdownInlineFormatter.text(title, codeFont: .system(.footnote, design: .monospaced))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(KorgiTheme.textPrimary)
                         }
@@ -181,7 +181,7 @@ private struct OpenUIElementView: View {
                         }
                     }
                     if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
+                        MarkdownInlineFormatter.text(subtitle, codeFont: .system(.caption, design: .monospaced))
                             .font(.caption)
                             .foregroundStyle(KorgiTheme.textSecondary)
                     }
@@ -208,13 +208,10 @@ private struct OpenUIElementView: View {
     // MARK: - Display Views
 
     private func styledTextView(content: String, style: OpenUITextStyle) -> some View {
-        let parsed = (try? AttributedString(
-            markdown: content,
-            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(content)
-
-        return Text(parsed)
+        let codeFont: Font = style == .caption ? .system(.caption, design: .monospaced) : .system(.footnote, design: .monospaced)
+        return MarkdownInlineFormatter.text(content, codeFont: codeFont)
             .font(font(for: style))
+            .lineSpacing(1.5)
             .foregroundStyle(textColor(for: style))
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -251,7 +248,7 @@ private struct OpenUIElementView: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 if let title, !title.isEmpty {
-                    Text(title)
+                    MarkdownInlineFormatter.text(title, codeFont: .system(.caption, design: .monospaced))
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(KorgiTheme.textPrimary)
                 }
@@ -278,11 +275,11 @@ private struct OpenUIElementView: View {
                         .overlay(KorgiTheme.border.opacity(0.5))
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(pair.key)
+                    MarkdownInlineFormatter.text(pair.key, codeFont: .system(.caption2, design: .monospaced))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(KorgiTheme.textSecondary)
                     Spacer(minLength: 8)
-                    Text(pair.value)
+                    MarkdownInlineFormatter.text(pair.value, codeFont: .system(.caption, design: .monospaced))
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(KorgiTheme.textPrimary)
                         .multilineTextAlignment(.trailing)
@@ -394,13 +391,13 @@ private struct OpenUIElementView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title)
+                        MarkdownInlineFormatter.text(item.title, codeFont: .system(.caption, design: .monospaced))
                             .font(.footnote.weight(item.status == .current ? .semibold : .medium))
                             .foregroundStyle(
                                 item.status == .pending ? KorgiTheme.textSecondary : KorgiTheme.textPrimary
                             )
                         if let desc = item.description, !desc.isEmpty {
-                            Text(desc)
+                            MarkdownInlineFormatter.text(desc, codeFont: .system(.caption2, design: .monospaced))
                                 .font(.caption)
                                 .foregroundStyle(KorgiTheme.textMuted)
                         }
@@ -824,7 +821,7 @@ private struct OpenUIDetailsView: View {
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Text(summary)
+                    MarkdownInlineFormatter.text(summary, codeFont: .system(.caption, design: .monospaced))
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(KorgiTheme.textPrimary)
                         .multilineTextAlignment(.leading)
@@ -884,40 +881,65 @@ private struct OpenUITableView: View {
     let rows: [[String]]
     let caption: String?
 
+    private var columnCount: Int {
+        max(headers.count, rows.map(\.count).max() ?? 0)
+    }
+
+    private var maxCellWidth: CGFloat {
+        columnCount <= 2 ? 265 : 215
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let caption, !caption.isEmpty {
-                Text(caption)
+                MarkdownInlineFormatter.text(caption, codeFont: .system(.caption2, design: .monospaced))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(KorgiTheme.textSecondary)
             }
 
             ScrollView(.horizontal, showsIndicators: true) {
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
                     if !headers.isEmpty {
-                        GridRow {
+                        GridRow(alignment: .top) {
                             ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-                                Text(header)
-                                    .font(.caption.bold())
+                                CappedWidthCellLayout(maxWidth: maxCellWidth) {
+                                    MarkdownInlineFormatter.text(
+                                        header,
+                                        codeFont: .system(.caption2, design: .monospaced)
+                                    )
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(KorgiTheme.textSecondary)
+                                }
                             }
                         }
                         Divider()
+                            .overlay(KorgiTheme.border.opacity(0.75))
                             .gridCellUnsizedAxes(.horizontal)
                     }
 
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        GridRow {
-                            let colCount = max(headers.count, row.count)
-                            ForEach(0..<colCount, id: \.self) { col in
-                                Text(col < row.count ? row[col] : "")
+                    ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
+                        if rowIdx > 0 {
+                            Divider()
+                                .overlay(KorgiTheme.border.opacity(0.4))
+                                .gridCellUnsizedAxes(.horizontal)
+                        }
+                        GridRow(alignment: .top) {
+                            ForEach(0..<columnCount, id: \.self) { col in
+                                let rawCell = col < row.count ? row[col] : ""
+                                CappedWidthCellLayout(maxWidth: maxCellWidth) {
+                                    MarkdownInlineFormatter.text(
+                                        rawCell,
+                                        codeFont: .system(.caption, design: .monospaced)
+                                    )
                                     .font(.footnote)
+                                    .lineSpacing(1.5)
                                     .foregroundStyle(KorgiTheme.textPrimary)
+                                }
                             }
                         }
                     }
                 }
-                .padding(11)
+                .padding(12)
             }
             .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(

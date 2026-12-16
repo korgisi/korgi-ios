@@ -2,8 +2,55 @@ import KorgiCore
 import SwiftUI
 import UIKit
 
+/// Shared inline Markdown parser for chat prose, Markdown table cells, and OpenUI text surfaces.
+enum MarkdownInlineFormatter {
+    static func normalizeInlineSource(_ raw: String) -> String {
+        guard raw.contains("<") else { return raw }
+        return raw
+            .replacingOccurrences(of: "<br />", with: "\n", options: .caseInsensitive)
+            .replacingOccurrences(of: "<br/>", with: "\n", options: .caseInsensitive)
+            .replacingOccurrences(of: "<br>", with: "\n", options: .caseInsensitive)
+    }
+
+    static func parse(
+        _ raw: String,
+        codeFont: Font = .system(.callout, design: .monospaced)
+    ) -> AttributedString {
+        let normalized = normalizeInlineSource(raw)
+        var attributed: AttributedString
+        if let parsed = try? AttributedString(
+            markdown: normalized,
+            options: AttributedString.MarkdownParsingOptions(
+                interpretedSyntax: .inlineOnlyPreservingWhitespace
+            )
+        ) {
+            attributed = parsed
+        } else {
+            attributed = AttributedString(normalized)
+        }
+
+        for run in attributed.runs {
+            if run.inlinePresentationIntent?.contains(.code) == true {
+                attributed[run.range].font = codeFont
+                attributed[run.range].backgroundColor = KorgiTheme.surfaceSubtle
+            }
+            if run.link != nil {
+                attributed[run.range].foregroundColor = KorgiTheme.primary
+            }
+        }
+        return attributed
+    }
+
+    static func text(
+        _ raw: String,
+        codeFont: Font = .system(.callout, design: .monospaced)
+    ) -> Text {
+        Text(parse(raw, codeFont: codeFont))
+    }
+}
+
 /// Native SwiftUI Markdown renderer for assistant messages (headings, bold/italic,
-/// inline code, links, blockquotes, lists, horizontally scrollable tables, and fenced code blocks with Copy).
+/// inline code, links, blockquotes, nested/ordered/task lists, tables, and fenced blocks).
 struct MarkdownMessageView: View {
     let markdown: String
     var isStreaming: Bool = false
@@ -31,26 +78,34 @@ struct MarkdownMessageView: View {
         let parsedBlocks = blocks
         let lastIndex = parsedBlocks.count - 1
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 11) {
             ForEach(Array(parsedBlocks.enumerated()), id: \.offset) { idx, block in
-                blockView(block, fadeTail: isStreaming && streamingFadeStrength > 0.01 && idx == lastIndex)
+                blockView(
+                    block,
+                    isFirstBlock: idx == 0,
+                    fadeTail: isStreaming && streamingFadeStrength > 0.01 && idx == lastIndex
+                )
             }
         }
         .foregroundStyle(KorgiTheme.textPrimary)
-        .animation(isStreaming ? .easeOut(duration: 0.16) : nil, value: parsedBlocks.count)
     }
 
     @ViewBuilder
-    private func blockView(_ block: MarkdownBlock, fadeTail: Bool) -> some View {
+    private func blockView(_ block: MarkdownBlock, isFirstBlock: Bool, fadeTail: Bool) -> some View {
         switch block {
         case .heading(let level, let text):
-            inlineText(text, fadeTail: fadeTail)
-                .font(headingFont(for: level))
-                .padding(.top, level <= 2 ? 4 : 2)
+            if !text.isEmpty {
+                inlineText(text, fadeTail: fadeTail)
+                    .font(headingFont(for: level))
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, isFirstBlock ? 0 : headingTopPadding(for: level))
+            }
 
         case .paragraph(let text):
             inlineText(text, fadeTail: fadeTail)
                 .font(.body)
+                .lineSpacing(2.5)
                 .fixedSize(horizontal: false, vertical: true)
 
         case .codeBlock(let language, let code, let isComplete):
@@ -59,39 +114,21 @@ struct MarkdownMessageView: View {
         case .blockquote(let text):
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.accentColor.opacity(0.6))
+                    .fill(KorgiTheme.primary.opacity(0.65))
                     .frame(width: 3)
                 inlineText(text, fadeTail: fadeTail, baseColor: KorgiTheme.textSecondary)
                     .font(.body)
-                    .foregroundStyle(.secondary)
+                    .lineSpacing(2.5)
+                    .foregroundStyle(KorgiTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.leading, 2)
             .padding(.vertical, 2)
 
-        case .bulletList(let items):
-            VStack(alignment: .leading, spacing: 4) {
+        case .list(let items):
+            VStack(alignment: .leading, spacing: 7) {
                 ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("•")
-                            .foregroundStyle(.secondary)
-                        inlineText(item, fadeTail: fadeTail && idx == items.count - 1)
-                            .font(.body)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-
-        case .orderedList(let items):
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(idx + 1).")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        inlineText(item, fadeTail: fadeTail && idx == items.count - 1)
-                            .font(.body)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    listItemRow(item, fadeTail: fadeTail && idx == items.count - 1)
                 }
             }
 
@@ -100,23 +137,63 @@ struct MarkdownMessageView: View {
 
         case .thematicBreak:
             Divider()
+                .overlay(KorgiTheme.border.opacity(0.75))
                 .padding(.vertical, 4)
         }
     }
 
-    private func inlineText(_ raw: String, fadeTail: Bool = false, baseColor: Color = KorgiTheme.textPrimary) -> Text {
-        let baseAttributed: AttributedString
-        if let attributed = try? AttributedString(
-            markdown: raw,
-            options: AttributedString.MarkdownParsingOptions(
-                interpretedSyntax: .inlineOnlyPreservingWhitespace
-            )
-        ) {
-            baseAttributed = attributed
-        } else {
-            baseAttributed = AttributedString(raw)
-        }
+    @ViewBuilder
+    private func listItemRow(_ item: MarkdownListItem, fadeTail: Bool) -> some View {
+        let leadingIndent: CGFloat = 10 + CGFloat(item.indentLevel) * 18
 
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            listMarkerView(for: item)
+
+            inlineText(item.text, fadeTail: fadeTail)
+                .font(.body)
+                .lineSpacing(2.5)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.leading, leadingIndent)
+    }
+
+    @ViewBuilder
+    private func listMarkerView(for item: MarkdownListItem) -> some View {
+        switch item.marker {
+        case .bullet:
+            let glyph: String = switch item.indentLevel {
+            case 0: "•"
+            case 1: "◦"
+            default: "▪"
+            }
+            Text(glyph)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(KorgiTheme.textSecondary)
+                .frame(minWidth: 14, alignment: .center)
+                .accessibilityHidden(true)
+
+        case .ordered(let number):
+            Text("\(number).")
+                .font(.body.monospacedDigit().weight(.medium))
+                .foregroundStyle(KorgiTheme.textSecondary)
+                .frame(minWidth: 20, alignment: .trailing)
+
+        case .task(let isChecked):
+            Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(isChecked ? KorgiTheme.primary : KorgiTheme.textMuted)
+                .frame(minWidth: 18, alignment: .center)
+                .accessibilityLabel(isChecked ? "Completed" : "Incomplete")
+        }
+    }
+
+    private func inlineText(
+        _ raw: String,
+        fadeTail: Bool = false,
+        baseColor: Color = KorgiTheme.textPrimary,
+        codeFont: Font = .system(.callout, design: .monospaced)
+    ) -> Text {
+        let baseAttributed = MarkdownInlineFormatter.parse(raw, codeFont: codeFont)
         if fadeTail {
             return Text(applyStreamingTrailFade(to: baseAttributed, baseColor: baseColor))
         }
@@ -153,7 +230,60 @@ struct MarkdownMessageView: View {
         let normalizedLanguage = language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         if OpenUIParser.isOpenUILanguageTag(normalizedLanguage) {
-            if let document = try? OpenUIParser.parse(code) {
+            OpenUIFencedBlockView(
+                code: code,
+                isComplete: isComplete,
+                isActivelyStreaming: isActivelyStreaming
+            )
+        } else if normalizedLanguage == "mermaid" {
+            MermaidDiagramView(source: code, isStreaming: !isComplete && isActivelyStreaming)
+        } else {
+            HighlightedCodeBlockView(language: language, code: code)
+        }
+    }
+
+    private func headingFont(for level: Int) -> Font {
+        switch level {
+        case 1: .title2.bold()
+        case 2: .title3.bold()
+        case 3: .headline
+        default: .subheadline.bold()
+        }
+    }
+
+    private func headingTopPadding(for level: Int) -> CGFloat {
+        switch level {
+        case 1: 10
+        case 2: 8
+        case 3: 5
+        default: 3
+        }
+    }
+}
+
+/// Stateful streaming wrapper for `openui-lang` blocks that renders progressive
+/// snapshots and retains the last valid document across intermediate token boundaries
+/// so the view never flashes back to the loading spinner once any component renders.
+private struct OpenUIFencedBlockView: View {
+    let code: String
+    let isComplete: Bool
+    let isActivelyStreaming: Bool
+
+    @State private var lastValidStreamingDocument: OpenUIDocument?
+
+    private var currentParsedDocument: OpenUIDocument? {
+        if isComplete {
+            return try? OpenUIParser.parse(code)
+        }
+        return (try? OpenUIParser.parse(code)) ?? OpenUIParser.parseStreaming(code)
+    }
+
+    var body: some View {
+        let parsed = currentParsedDocument
+        let effectiveDocument = isComplete ? parsed : (parsed ?? lastValidStreamingDocument)
+
+        Group {
+            if let document = effectiveDocument {
                 OpenUIBlockView(document: document)
             } else if !isComplete && isActivelyStreaming {
                 HStack(spacing: 8) {
@@ -184,19 +314,22 @@ struct MarkdownMessageView: View {
                             .stroke(KorgiTheme.border.opacity(0.8), lineWidth: 0.75)
                     )
             }
-        } else if normalizedLanguage == "mermaid" {
-            MermaidDiagramView(source: code, isStreaming: !isComplete && isActivelyStreaming)
-        } else {
-            HighlightedCodeBlockView(language: language, code: code)
         }
-    }
-
-    private func headingFont(for level: Int) -> Font {
-        switch level {
-        case 1: .title2.bold()
-        case 2: .title3.bold()
-        case 3: .headline
-        default: .subheadline.bold()
+        .transaction { transaction in
+            if !isComplete && isActivelyStreaming {
+                transaction.animation = nil
+            }
+        }
+        .onAppear {
+            if !isComplete, let parsed {
+                lastValidStreamingDocument = parsed
+            }
+        }
+        .onChange(of: code) { _, newCode in
+            guard !isComplete else { return }
+            if let nextDoc = (try? OpenUIParser.parse(newCode)) ?? OpenUIParser.parseStreaming(newCode) {
+                lastValidStreamingDocument = nextDoc
+            }
         }
     }
 }
@@ -309,38 +442,91 @@ struct StreamingMarkdownMessageView: View {
     }
 }
 
+/// Measures a table cell at its natural single-line width up to `maxWidth`, and
+/// wraps cleanly across multiple lines with accurate height once `maxWidth` is exceeded
+/// (even inside an unconstrained horizontal `ScrollView`).
+struct CappedWidthCellLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let natural = subview.sizeThatFits(.unspecified)
+        let cap = min(proposal.width ?? maxWidth, maxWidth)
+        if natural.width <= cap {
+            return natural
+        }
+        return subview.sizeThatFits(ProposedViewSize(width: cap, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: bounds.origin,
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
 private struct MarkdownTableView: View {
     let headers: [String]
     let rows: [[String]]
 
+    private var columnCount: Int {
+        max(headers.count, rows.map(\.count).max() ?? 0)
+    }
+
+    private var maxCellWidth: CGFloat {
+        columnCount <= 2 ? 265 : 215
+    }
+
     var body: some View {
         ScrollView(.horizontal, showsIndicators: true) {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-                GridRow {
+            Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
+                GridRow(alignment: .top) {
                     ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-                        Text(header)
-                            .font(.caption.bold())
-                            .foregroundStyle(.secondary)
+                        CappedWidthCellLayout(maxWidth: maxCellWidth) {
+                            MarkdownInlineFormatter.text(
+                                header,
+                                codeFont: .system(.caption2, design: .monospaced)
+                            )
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textSecondary)
+                        }
                     }
                 }
 
                 Divider()
+                    .overlay(KorgiTheme.border.opacity(0.75))
                     .gridCellUnsizedAxes(.horizontal)
 
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    GridRow {
-                        ForEach(0..<max(headers.count, row.count), id: \.self) { col in
-                            Text(col < row.count ? row[col] : "")
+                ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
+                    if rowIdx > 0 {
+                        Divider()
+                            .overlay(KorgiTheme.border.opacity(0.4))
+                            .gridCellUnsizedAxes(.horizontal)
+                    }
+                    GridRow(alignment: .top) {
+                        ForEach(0..<columnCount, id: \.self) { col in
+                            let rawCell = col < row.count ? row[col] : ""
+                            CappedWidthCellLayout(maxWidth: maxCellWidth) {
+                                MarkdownInlineFormatter.text(
+                                    rawCell,
+                                    codeFont: .system(.caption, design: .monospaced)
+                                )
                                 .font(.footnote)
+                                .lineSpacing(1.5)
+                                .foregroundStyle(KorgiTheme.textPrimary)
+                            }
                         }
                     }
                 }
             }
-            .padding(10)
+            .padding(12)
         }
-        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(KorgiTheme.border.opacity(0.8), lineWidth: 0.75)
         )
     }

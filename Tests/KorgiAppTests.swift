@@ -7677,4 +7677,156 @@ struct ChatTruthAndReconciliationTests {
         let loadedCached = try await offlineCache.loadChatList(for: serverURL)
         #expect(loadedCached.today.map(\.id) == ["chat-after-relogin"])
     }
+
+    @Test("Reopening a running chat anchors to bottom while bookmark openSourceChat targets the bookmarked message")
+    @MainActor
+    func reopenRunningChatAnchorsBottomWhileBookmarkTargetsMessage() async throws {
+        let detailJSON = """
+        {
+          "id": "chat-scroll-1",
+          "title": "Meal Plan",
+          "modelId": "moonshotai/kimi-k2",
+          "isIncognito": false,
+          "pinnedAt": null,
+          "createdAt": "2026-12-16T10:00:00Z",
+          "updatedAt": "2026-12-16T10:05:00Z",
+          "messages": [
+            {
+              "id": "u-1",
+              "role": "user",
+              "parts": [{"type": "text", "text": "Plan dinners"}],
+              "runId": "u-1",
+              "isForked": false
+            },
+            {
+              "id": "a-bookmarked",
+              "role": "assistant",
+              "parts": [{"type": "text", "text": "Here is Tuesday's dinner."}],
+              "runId": "u-1",
+              "isForked": false,
+              "bookmarkedAt": "2026-12-16T10:06:00Z"
+            }
+          ]
+        }
+        """
+
+        let session = AppMockURLProtocol.makeSession { request in
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-scroll-1" {
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(detailJSON.utf8)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/runs/u-1" {
+                let runJSON = """
+                {
+                  "id": "u-1",
+                  "chatId": "chat-scroll-1",
+                  "status": "completed",
+                  "trigger": "user",
+                  "model": "moonshotai/kimi-k2",
+                  "inputTokens": 10,
+                  "outputTokens": 20,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 30,
+                  "createdAt": "2026-12-16T10:00:00Z"
+                }
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(runJSON.utf8)
+                )
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let seededDetail = try KorgiCoding.makeDecoder().decode(ChatDetail.self, from: Data(detailJSON.utf8))
+        let fetchVersion = controller.beginChatDetailFetch(for: "chat-scroll-1")
+        await controller.commitConfirmedChatDetail(
+            seededDetail,
+            fetchedAtVersion: fetchVersion,
+            expectedSessionGeneration: controller.currentAuthSessionGeneration,
+            persistToOfflineCache: false
+        )
+
+        // Simulate sending a new user message and switching away while it is processing.
+        let pendingMsg = ChatMessage(
+            id: "u-processing",
+            role: .user,
+            parts: [.text(.init(text: "Add a shopping list"))],
+            runId: "u-processing"
+        )
+        controller.recordPendingUserMessage(
+            chatId: "chat-scroll-1",
+            entry: PendingUserMessageEntry(
+                message: pendingMsg,
+                afterStoredMessageId: "a-bookmarked",
+                runId: "u-processing"
+            )
+        )
+        controller.recordLocalRunStarted(
+            chatId: "chat-scroll-1",
+            runId: "u-processing",
+            source: .localSend
+        )
+
+        let reopenedVM = ChatViewModel(
+            controller: controller,
+            chatId: "chat-scroll-1",
+            initialTitle: "Meal Plan",
+            initialDetail: controller.seedableChatDetail(for: "chat-scroll-1")
+        )
+        #expect(!reopenedVM.startedWithCustomScrollTarget)
+        #expect(reopenedVM.pendingScrollTarget == nil)
+        #expect(reopenedVM.isStreaming)
+        #expect(reopenedVM.streamingTurn != nil)
+        #expect(reopenedVM.visibleStoredMessages.last?.id == "u-processing")
+
+        // Now verify opening the source chat from a bookmark targets that bookmarked message instead of bottom.
+        let bookmarksVM = BookmarksViewModel(controller: controller)
+        let bookmark = ChatMessage(
+            id: "a-bookmarked",
+            role: .assistant,
+            parts: [.text(.init(text: "Here is Tuesday's dinner."))],
+            metadata: ["chatId": .string("chat-scroll-1")],
+            runId: "u-1",
+            bookmarkedAt: Date()
+        )
+        var openedTargetMessageId: String?
+        var openedDetail: ChatDetail?
+        await bookmarksVM.openSourceChat(for: bookmark, hapticsEnabled: false) { detail, messageId in
+            openedDetail = detail
+            openedTargetMessageId = messageId
+        }
+
+        let resolvedDetail = try #require(openedDetail)
+        #expect(openedTargetMessageId == "a-bookmarked")
+
+        let bookmarkedVM = ChatViewModel(
+            controller: controller,
+            initialDetail: resolvedDetail,
+            initialScrollTarget: .message(messageId: "a-bookmarked")
+        )
+        bookmarkedVM.applyScrollTarget(.message(messageId: "a-bookmarked"))
+        #expect(bookmarkedVM.startedWithCustomScrollTarget)
+        #expect(bookmarkedVM.pendingScrollTarget == .message(messageId: "a-bookmarked"))
+        #expect(bookmarkedVM.highlightedMessageId == "a-bookmarked")
+        #expect(bookmarkedVM.consumePendingScrollTarget() == .message(messageId: "a-bookmarked"))
+        // Latched initial anchor stays true even after consuming pendingScrollTarget.
+        #expect(bookmarkedVM.startedWithCustomScrollTarget)
+    }
 }

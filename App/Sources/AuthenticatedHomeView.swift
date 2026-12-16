@@ -402,8 +402,8 @@ struct AuthenticatedHomeView: View {
             showDrawerButton: showDrawerButton,
             onOpenDrawer: { setDrawer(open: true) },
             onOpenNotifications: { isNotificationsPresented = true },
-            onOpenSourceChat: { detail in
-                openSourceChat(detail)
+            onOpenSourceChat: { detail, targetMessageId in
+                openSourceChat(detail, targetMessageId: targetMessageId)
             }
         )
     }
@@ -681,7 +681,7 @@ struct AuthenticatedHomeView: View {
         setDrawer(open: false)
     }
 
-    private func openSourceChat(_ detail: ChatDetail) {
+    private func openSourceChat(_ detail: ChatDetail, targetMessageId: String? = nil) {
         bookmarksViewModel.cancelPendingNavigation()
         activeChatViewModel.disconnectStream()
         let bot = detail.botId.flatMap { botId in
@@ -694,13 +694,20 @@ struct AuthenticatedHomeView: View {
                 .first(where: { $0.id == detail.id })
                 .flatMap { controller.effectiveGoalStatus(for: $0) }
         }
+        let scrollTarget: ChatScrollTarget? = targetMessageId.flatMap { id in
+            id.isEmpty ? nil : .message(messageId: id)
+        }
         activeChatViewModel = ChatViewModel(
             controller: controller,
             bot: bot,
             initialDetail: detail,
             initialGoalDetail: controller.liveGoalStatusByChatId[detail.id]?.goal,
-            initialGoalStatus: goalStatus
+            initialGoalStatus: goalStatus,
+            initialScrollTarget: scrollTarget
         )
+        if let scrollTarget {
+            activeChatViewModel.applyScrollTarget(scrollTarget)
+        }
         activeDestination = .chat
         syncActiveChatId()
         setDrawer(open: false)

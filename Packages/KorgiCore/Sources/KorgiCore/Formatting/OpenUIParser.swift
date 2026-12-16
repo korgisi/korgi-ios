@@ -778,7 +778,7 @@ public enum OpenUIParser {
         guard !cleaned.isEmpty else {
             throw OpenUIParseError("Empty openui-lang block")
         }
-        let tokens = try tokenize(cleaned)
+        let tokens = try tokenize(cleaned, allowIncompleteTail: false)
         guard !tokens.isEmpty else {
             throw OpenUIParseError("openui-lang block contains no statements")
         }
@@ -787,7 +787,7 @@ public enum OpenUIParser {
         }
 
         var cursor = TokenCursor(tokens: tokens)
-        let (bindings, order) = try cursor.parseBindings()
+        let (bindings, order) = try cursor.parseBindings(allowIncompleteTail: false)
         guard !bindings.isEmpty else {
             throw OpenUIParseError("openui-lang block defines no components")
         }
@@ -798,14 +798,220 @@ public enum OpenUIParser {
         }
 
         var budget = ExpansionBudget()
-        let rootElement = try buildElement(
+        guard let rootElement = try buildElement(
             from: .node(rootNode),
             bindings: bindings,
             activeStack: [rootName],
             depth: 1,
-            budget: &budget
-        )
+            budget: &budget,
+            allowMissingReferences: false
+        ) else {
+            throw OpenUIParseError("Missing root component")
+        }
         return OpenUIDocument(root: rootElement)
+    }
+
+    /// Best-effort progressive parser for live-streaming `openui-lang` fences.
+    /// Ignores an incomplete trailing statement or token, skips not-yet-defined child
+    /// references inside containers, and synthesizes a temporary vertical stack when
+    /// top-level bindings arrive before `root = ...` so completed blocks render
+    /// incrementally without flashing back to a loading placeholder.
+    public static func parseStreaming(_ rawSource: String) -> OpenUIDocument? {
+        guard rawSource.utf8.count <= maxSourceUTF8Bytes else { return nil }
+        let cleaned = stripOuterFence(rawSource)
+        guard !cleaned.isEmpty else { return nil }
+        guard let tokens = try? tokenize(cleaned, allowIncompleteTail: true),
+              !tokens.isEmpty,
+              tokens.count <= maxTokenCount
+        else {
+            return nil
+        }
+
+        var cursor = TokenCursor(tokens: tokens)
+        guard var (bindings, order) = try? cursor.parseBindings(allowIncompleteTail: true) else {
+            return nil
+        }
+
+        if cursor.pos < tokens.count,
+           bindings.count < maxBindingCount,
+           let (tailName, tailNode) = recoverTrailingIncompleteBinding(
+               tailTokens: Array(tokens[cursor.pos...]),
+               endsMidWord: rawSource.last.map { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" } ?? false
+           )
+        {
+            bindings[tailName] = tailNode
+            if !order.contains(tailName) {
+                order.append(tailName)
+            }
+        }
+
+        guard !bindings.isEmpty else { return nil }
+
+        if let rootNode = bindings["root"] {
+            var budget = ExpansionBudget()
+            guard let rootElement = try? buildElement(
+                from: .node(rootNode),
+                bindings: bindings,
+                activeStack: ["root"],
+                depth: 1,
+                budget: &budget,
+                allowMissingReferences: true
+            ),
+            isRenderableDuringStreaming(rootElement)
+            else {
+                return nil
+            }
+            return OpenUIDocument(root: rootElement)
+        }
+
+        // Bottom-up streaming (`a = Card(...)\nb = Table(...)\nroot = Stack([a, b])`):
+        // render completed top-level bindings not already referenced inside another binding.
+        let referenced = collectReferencedBindingNames(in: bindings)
+        let topLevelNames = order.filter { !referenced.contains($0) }
+        let candidateNames = topLevelNames.isEmpty ? [order[order.count - 1]] : topLevelNames
+
+        var budget = ExpansionBudget()
+        var elements: [OpenUIElement] = []
+        for name in candidateNames {
+            guard let node = bindings[name] else { continue }
+            if let built = try? buildElement(
+                from: .node(node),
+                bindings: bindings,
+                activeStack: [name],
+                depth: 2,
+                budget: &budget,
+                allowMissingReferences: true
+            ),
+            isRenderableDuringStreaming(built) {
+                elements.append(built)
+            }
+        }
+
+        guard !elements.isEmpty else { return nil }
+        if elements.count == 1 {
+            return OpenUIDocument(root: elements[0])
+        }
+        return OpenUIDocument(root: .stack(children: elements, spacing: nil))
+    }
+
+    private static func isRenderableDuringStreaming(_ element: OpenUIElement) -> Bool {
+        switch element {
+        case .stack(let children, _), .row(let children, _), .card(_, _, _, let children), .details(_, let children, _):
+            return children.contains(where: isRenderableDuringStreaming)
+        case .tabs(let items):
+            return items.contains { isRenderableDuringStreaming($0.content) }
+        case .text(let content, _):
+            return !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .badge(let label, _):
+            return !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .callout(let title, let message, _):
+            return (title?.isEmpty == false) || !message.isEmpty
+        case .keyValue(let items):
+            return !items.isEmpty
+        case .table(_, let rows, _):
+            return !rows.isEmpty
+        case .stat(let label, let value, _, _):
+            return !label.isEmpty && !value.isEmpty
+        case .progress(let label, _, _, _):
+            return !label.isEmpty
+        case .steps(let items):
+            return !items.isEmpty
+        case .barChart(_, let points), .lineChart(_, let points):
+            return !points.isEmpty
+        case .choice(_, _, let options, _, _):
+            return !options.isEmpty
+        case .input, .dateInput, .slider, .button:
+            return true
+        }
+    }
+
+    private static func collectReferencedBindingNames(in bindings: [String: ASTNode]) -> Set<String> {
+        var names: Set<String> = []
+        func visit(_ value: ASTValue) {
+            switch value {
+            case .ref(let refName, _):
+                if bindings[refName] != nil {
+                    names.insert(refName)
+                }
+            case .array(let list):
+                for item in list { visit(item) }
+            case .object(let pairs):
+                for (_, val) in pairs { visit(val) }
+            case .node(let childNode):
+                for arg in childNode.args { visit(arg) }
+                for (_, val) in childNode.kwargs { visit(val) }
+            case .string, .number, .bool, .null:
+                break
+            }
+        }
+        for (_, node) in bindings {
+            for arg in node.args { visit(arg) }
+            for (_, val) in node.kwargs { visit(val) }
+        }
+        return names
+    }
+
+    private static func recoverTrailingIncompleteBinding(
+        tailTokens: [Token],
+        endsMidWord: Bool
+    ) -> (String, ASTNode)? {
+        guard tailTokens.count >= 4,
+              case .ident = tailTokens[0].kind,
+              tailTokens[1].kind == .equals,
+              case .ident = tailTokens[2].kind,
+              tailTokens[3].kind == .lParen
+        else {
+            return nil
+        }
+
+        var openClosers: [TokenKind] = []
+        var checkpoints: [(endIndex: Int, closers: [TokenKind])] = []
+
+        for idx in 2..<tailTokens.count {
+            let kind = tailTokens[idx].kind
+            switch kind {
+            case .lParen:
+                openClosers.append(.rParen)
+            case .lBracket:
+                openClosers.append(.rBracket)
+            case .lBrace:
+                openClosers.append(.rBrace)
+            case .rParen, .rBracket, .rBrace:
+                guard openClosers.last == kind else { return nil }
+                openClosers.removeLast()
+                if !openClosers.isEmpty {
+                    checkpoints.append((idx, Array(openClosers.reversed())))
+                }
+            case .string, .number, .bool, .null:
+                if !openClosers.isEmpty {
+                    checkpoints.append((idx, Array(openClosers.reversed())))
+                }
+            case .ident:
+                let isFinalMidWordToken = endsMidWord && idx == tailTokens.count - 1
+                let nextKind = idx + 1 < tailTokens.count ? tailTokens[idx + 1].kind : nil
+                let followedByCallOrAssign = nextKind == .lParen || nextKind == .equals || nextKind == .colon
+                if !openClosers.isEmpty && !isFinalMidWordToken && !followedByCallOrAssign {
+                    checkpoints.append((idx, Array(openClosers.reversed())))
+                }
+            case .comma, .equals, .colon:
+                break
+            }
+        }
+
+        for checkpoint in checkpoints.suffix(12).reversed() {
+            let line = tailTokens[checkpoint.endIndex].line
+            let candidate = Array(tailTokens[0...checkpoint.endIndex])
+                + checkpoint.closers.map { Token(kind: $0, line: line) }
+            var subCursor = TokenCursor(tokens: candidate)
+            if let (parsed, order) = try? subCursor.parseBindings(allowIncompleteTail: false),
+               subCursor.isAtEnd,
+               let name = order.first,
+               let node = parsed[name]
+            {
+                return (name, node)
+            }
+        }
+        return nil
     }
 
     private static func stripOuterFence(_ raw: String) -> String {
@@ -913,7 +1119,7 @@ public enum OpenUIParser {
         let line: Int
     }
 
-    private static func tokenize(_ source: String) throws -> [Token] {
+    private static func tokenize(_ source: String, allowIncompleteTail: Bool = false) throws -> [Token] {
         let chars = Array(source)
         let count = chars.count
         var i = 0
@@ -958,6 +1164,7 @@ public enum OpenUIParser {
                     let c = chars[i]
                     if c == "\\" {
                         guard i + 1 < count else {
+                            if allowIncompleteTail { return tokens }
                             throw OpenUIParseError("Unterminated string escape", line: startLine)
                         }
                         let esc = chars[i + 1]
@@ -981,6 +1188,7 @@ public enum OpenUIParser {
                     i += 1
                 }
                 guard closed else {
+                    if allowIncompleteTail { return tokens }
                     throw OpenUIParseError("Unterminated string literal", line: startLine)
                 }
                 tokens.append(Token(kind: .string(buf), line: startLine))
@@ -996,9 +1204,12 @@ public enum OpenUIParser {
                     isFloat = true
                     i += 1
                     while i < count && chars[i].isNumber { i += 1 }
+                } else if allowIncompleteTail && i < count && chars[i] == "." && i + 1 == count {
+                    return tokens
                 }
                 let raw = String(chars[start..<i])
                 guard let num = Double(raw) else {
+                    if allowIncompleteTail { return tokens }
                     throw OpenUIParseError("Invalid number '\(raw)'", line: line)
                 }
                 tokens.append(Token(kind: .number(num, isInt: !isFloat), line: line))
@@ -1020,6 +1231,9 @@ public enum OpenUIParser {
                 continue
             }
 
+            if allowIncompleteTail && i + 1 == count && (ch == "-" || ch == "/") {
+                return tokens
+            }
             throw OpenUIParseError("Unexpected character '\(ch)'", line: line)
         }
 
@@ -1078,21 +1292,32 @@ public enum OpenUIParser {
             pos += 1
         }
 
-        mutating func parseBindings() throws -> ([String: ASTNode], [String]) {
+        mutating func parseBindings(allowIncompleteTail: Bool = false) throws -> ([String: ASTNode], [String]) {
             var bindings: [String: ASTNode] = [:]
             var order: [String] = []
             var count = 0
             while !isAtEnd {
-                let (name, line) = try consumeIdent()
-                count += 1
-                if count > OpenUIParser.maxBindingCount {
-                    throw OpenUIParseError("openui-lang exceeds maximum binding count (\(OpenUIParser.maxBindingCount))", line: line)
-                }
-                try expect(.equals, description: "'='")
-                let node = try parseComponentCall()
-                bindings[name] = node
-                if !order.contains(name) {
-                    order.append(name)
+                let savedPos = pos
+                let savedDepth = depth
+                do {
+                    let (name, line) = try consumeIdent()
+                    count += 1
+                    if count > OpenUIParser.maxBindingCount {
+                        throw OpenUIParseError("openui-lang exceeds maximum binding count (\(OpenUIParser.maxBindingCount))", line: line)
+                    }
+                    try expect(.equals, description: "'='")
+                    let node = try parseComponentCall()
+                    bindings[name] = node
+                    if !order.contains(name) {
+                        order.append(name)
+                    }
+                } catch {
+                    if allowIncompleteTail {
+                        pos = savedPos
+                        depth = savedDepth
+                        break
+                    }
+                    throw error
                 }
             }
             return (bindings, order)
@@ -1252,21 +1477,53 @@ public enum OpenUIParser {
         bindings: [String: ASTNode],
         activeStack: [String],
         depth: Int,
-        budget: inout ExpansionBudget
+        budget: inout ExpansionBudget,
+        allowMissingReferences: Bool
     ) throws -> [OpenUIElement] {
         guard let raw else { return [] }
         switch raw {
         case .ref:
-            return [try buildElement(from: raw, bindings: bindings, activeStack: activeStack, depth: depth, budget: &budget)]
-        case .array(let list):
-            return try list.map { item in
-                try buildElement(from: item, bindings: bindings, activeStack: activeStack, depth: depth, budget: &budget)
+            if let child = try buildElement(
+                from: raw,
+                bindings: bindings,
+                activeStack: activeStack,
+                depth: depth,
+                budget: &budget,
+                allowMissingReferences: allowMissingReferences
+            ) {
+                return [child]
             }
+            return []
+        case .array(let list):
+            var built: [OpenUIElement] = []
+            for item in list {
+                if let child = try buildElement(
+                    from: item,
+                    bindings: bindings,
+                    activeStack: activeStack,
+                    depth: depth,
+                    budget: &budget,
+                    allowMissingReferences: allowMissingReferences
+                ) {
+                    built.append(child)
+                }
+            }
+            return built
         case .string(let text):
             try budget.consumeNode(depth: depth)
             return [.text(content: text, style: .body)]
         case .node:
-            return [try buildElement(from: raw, bindings: bindings, activeStack: activeStack, depth: depth, budget: &budget)]
+            if let child = try buildElement(
+                from: raw,
+                bindings: bindings,
+                activeStack: activeStack,
+                depth: depth,
+                budget: &budget,
+                allowMissingReferences: allowMissingReferences
+            ) {
+                return [child]
+            }
+            return []
         case .null:
             return []
         default:
@@ -1283,19 +1540,37 @@ public enum OpenUIParser {
         bindings: [String: ASTNode],
         activeStack: [String],
         depth: Int,
-        budget: inout ExpansionBudget
-    ) throws -> OpenUIElement {
+        budget: inout ExpansionBudget,
+        allowMissingReferences: Bool
+    ) throws -> OpenUIElement? {
         if case .ref(let name, let line) = value {
             if activeStack.contains(name) {
                 throw OpenUIParseError("Cyclic reference '\(name)'", line: line)
             }
             guard let target = bindings[name] else {
+                if allowMissingReferences {
+                    return nil
+                }
                 throw OpenUIParseError("Undefined reference '\(name)'", line: line)
             }
-            return try buildNode(target, bindings: bindings, activeStack: activeStack + [name], depth: depth, budget: &budget)
+            return try buildNode(
+                target,
+                bindings: bindings,
+                activeStack: activeStack + [name],
+                depth: depth,
+                budget: &budget,
+                allowMissingReferences: allowMissingReferences
+            )
         }
         if case .node(let node) = value {
-            return try buildNode(node, bindings: bindings, activeStack: activeStack, depth: depth, budget: &budget)
+            return try buildNode(
+                node,
+                bindings: bindings,
+                activeStack: activeStack,
+                depth: depth,
+                budget: &budget,
+                allowMissingReferences: allowMissingReferences
+            )
         }
         if let str = value.stringValue {
             try budget.consumeNode(depth: depth)
@@ -1320,7 +1595,8 @@ public enum OpenUIParser {
         bindings: [String: ASTNode],
         activeStack: [String],
         depth: Int,
-        budget: inout ExpansionBudget
+        budget: inout ExpansionBudget,
+        allowMissingReferences: Bool
     ) throws -> OpenUIElement {
         try budget.consumeNode(depth: depth, line: node.line)
         switch node.component {
@@ -1328,7 +1604,7 @@ public enum OpenUIParser {
             let childrenVal = arg(node, index: 0, keys: ["children", "items"])
             let gap = arg(node, index: 1, keys: ["gap", "spacing"])?.doubleValue
             return .stack(
-                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget),
+                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget, allowMissingReferences: allowMissingReferences),
                 spacing: gap
             )
 
@@ -1336,7 +1612,7 @@ public enum OpenUIParser {
             let childrenVal = arg(node, index: 0, keys: ["children", "items"])
             let gap = arg(node, index: 1, keys: ["gap", "spacing"])?.doubleValue
             return .row(
-                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget),
+                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget, allowMissingReferences: allowMissingReferences),
                 spacing: gap
             )
 
@@ -1366,7 +1642,7 @@ public enum OpenUIParser {
                 title: title,
                 subtitle: subtitle,
                 badge: badge,
-                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget)
+                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget, allowMissingReferences: allowMissingReferences)
             )
 
         case "Tabs":
@@ -1375,15 +1651,21 @@ public enum OpenUIParser {
             for item in rawItems {
                 if let map = item.objectMap {
                     let tabIndex = tabs.count
-                    let label = map["label"]?.stringValue ?? map["title"]?.stringValue ?? "Tab \(tabIndex + 1)"
+                    let label = firstString(in: map, fallbackKeys: ["label", "title"]) ?? "Tab \(tabIndex + 1)"
                     let contentRaw = map["content"] ?? map["children"] ?? map["view"]
-                    let children = try buildChildren(from: contentRaw, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget)
+                    let children = try buildChildren(from: contentRaw, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget, allowMissingReferences: allowMissingReferences)
+                    if allowMissingReferences && children.isEmpty && contentRaw != nil {
+                        continue
+                    }
                     let content: OpenUIElement = children.count == 1 ? children[0] : .stack(children: children, spacing: nil)
                     tabs.append(OpenUITabItem(index: tabIndex, label: label, content: content))
                 } else if let arr = item.arrayValue, arr.count >= 2 {
                     let tabIndex = tabs.count
                     let label = arr[0].stringValue ?? "Tab \(tabIndex + 1)"
-                    let children = try buildChildren(from: arr[1], bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget)
+                    let children = try buildChildren(from: arr[1], bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget, allowMissingReferences: allowMissingReferences)
+                    if allowMissingReferences && children.isEmpty {
+                        continue
+                    }
                     let content: OpenUIElement = children.count == 1 ? children[0] : .stack(children: children, spacing: nil)
                     tabs.append(OpenUITabItem(index: tabIndex, label: label, content: content))
                 }
@@ -1396,7 +1678,7 @@ public enum OpenUIParser {
             let open = arg(node, index: 2, keys: ["open", "expanded"])?.boolValue ?? false
             return .details(
                 summary: summary,
-                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget),
+                children: try buildChildren(from: childrenVal, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget, allowMissingReferences: allowMissingReferences),
                 initiallyOpen: open
             )
 

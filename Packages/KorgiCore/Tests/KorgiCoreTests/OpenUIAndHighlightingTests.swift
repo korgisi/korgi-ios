@@ -232,4 +232,58 @@ struct OpenUIAndHighlightingTests {
         let microSummary = try #require(summaries.first(where: { $0.fieldId == "y" }))
         #expect(microSummary.displayValue == "0.00000005 mm")
     }
+
+    @Test("OpenUIParser.parseStreaming renders progressively without dropping to nil across character-by-character top-down, bottom-up, and inline streams")
+    func parseStreamingMonotonicAcrossEveryCharacterBoundary() throws {
+        let topDown = """
+        root = Stack([summary, schedule, chart])
+        summary = Card("Basket Summary", [Stat("Estimated Total", "£158", delta="-4.2%", trend="down")])
+        schedule = Table(["Day", "Breakfast"], [["**Tue**", "Scrambled eggs"], ["**Wed**", "Porridge"]])
+        chart = BarChart("Protein (g)", [{ label: "Tue", value: 142.5 }, { label: "Wed", value: 138 }])
+        """
+
+        let bottomUp = """
+        s1 = Stat("Estimated Total", "£158", delta="+3.5%", trend="up")
+        c1 = Card("Overview", [s1], subtitle="Verified")
+        t1 = Table(["Day", "Dinner"], [["**Tue**", "Salmon traybake"], ["**Wed**", "Turkey chilli"]])
+        root = Stack([c1, t1])
+        """
+
+        let inlineNested = """
+        root = Stack([
+          Card("Highlights", [
+            Callout("Tip", "Batch-cook Sunday's mince\\", save 25m", tone="tip"),
+            KeyValue([{ key: "Adults", value: "2" }, { key: "Children", value: "2" }])
+          ]),
+          Table(["Item", "Qty"], [["Salmon", "900g"], ["Oats", "1.5kg"]])
+        ])
+        """
+
+        for program in [topDown, bottomUp, inlineNested] {
+            var sawFirstRenderable = false
+            var midStreamRenderedSnapshots = 0
+
+            for length in 1...program.count {
+                let endIdx = program.index(program.startIndex, offsetBy: length)
+                let prefix = String(program[..<endIdx])
+                let streamed = OpenUIParser.parseStreaming(prefix)
+
+                if streamed != nil {
+                    if sawFirstRenderable && length < program.count {
+                        midStreamRenderedSnapshots += 1
+                    }
+                    sawFirstRenderable = true
+                } else if sawFirstRenderable {
+                    Issue.record("parseStreaming regressed to nil at prefix length \(length): \(prefix)")
+                    return
+                }
+            }
+
+            #expect(sawFirstRenderable)
+            #expect(midStreamRenderedSnapshots > 20)
+            let finalStrict = try OpenUIParser.parse(program)
+            let finalStreamed = try #require(OpenUIParser.parseStreaming(program))
+            #expect(finalStreamed == finalStrict)
+        }
+    }
 }

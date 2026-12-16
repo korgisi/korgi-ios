@@ -28,7 +28,7 @@ struct BookmarksView: View {
     let showDrawerButton: Bool
     let onOpenDrawer: () -> Void
     let onOpenNotifications: () -> Void
-    let onOpenSourceChat: (ChatDetail) -> Void
+    let onOpenSourceChat: (ChatDetail, String) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true

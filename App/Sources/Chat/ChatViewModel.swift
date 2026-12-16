@@ -6,6 +6,7 @@ import UIKit
 enum ChatScrollTarget: Equatable {
     case goalBanner(goalId: String?, status: String?)
     case pendingRequest(requestId: String?)
+    case message(messageId: String)
 }
 
 /// Drives a single chat screen: ~30 fps throttled SSE streaming, steering/queueing,
@@ -39,7 +40,9 @@ final class ChatViewModel {
     private(set) var goalActionError: String?
     private(set) var dismissedTerminalGoalId: String?
     var pendingScrollTarget: ChatScrollTarget?
+    private(set) var startedWithCustomScrollTarget: Bool = false
     private(set) var highlightedRequestId: String?
+    private(set) var highlightedMessageId: String?
     private(set) var isGoalBannerHighlighted: Bool = false
 
     // MARK: - Messages & Live Stream State
@@ -645,6 +648,7 @@ final class ChatViewModel {
         self.activeGoalId = self.activeGoal?.id ?? initialGoalId
         self.activeGoalStatus = self.activeGoal?.status.rawValue ?? initialGoalStatus
         self.pendingScrollTarget = initialScrollTarget
+        self.startedWithCustomScrollTarget = (initialScrollTarget != nil)
         self.isOffline = controller.isOffline
     }
 
@@ -732,7 +736,9 @@ final class ChatViewModel {
         goalActionError = nil
         dismissedTerminalGoalId = nil
         pendingScrollTarget = nil
+        startedWithCustomScrollTarget = false
         highlightedRequestId = nil
+        highlightedMessageId = nil
         isGoalBannerHighlighted = false
         storedMessages = []
         pendingUserMessageEntries = []
@@ -785,8 +791,14 @@ final class ChatViewModel {
             }
             isGoalBannerHighlighted = true
             highlightedRequestId = nil
+            highlightedMessageId = nil
         case .pendingRequest(let requestId):
             highlightedRequestId = requestId
+            highlightedMessageId = nil
+            isGoalBannerHighlighted = false
+        case .message(let messageId):
+            highlightedMessageId = messageId
+            highlightedRequestId = nil
             isGoalBannerHighlighted = false
         }
         pendingScrollTarget = target
@@ -795,6 +807,14 @@ final class ChatViewModel {
 
     func highlightPendingRequest(_ requestId: String) {
         highlightedRequestId = requestId
+        highlightedMessageId = nil
+        isGoalBannerHighlighted = false
+        restartHighlightClearTimer()
+    }
+
+    func highlightMessage(_ messageId: String) {
+        highlightedMessageId = messageId
+        highlightedRequestId = nil
         isGoalBannerHighlighted = false
         restartHighlightClearTimer()
     }
@@ -806,6 +826,7 @@ final class ChatViewModel {
             guard let self, !Task.isCancelled else { return }
             self.isGoalBannerHighlighted = false
             self.highlightedRequestId = nil
+            self.highlightedMessageId = nil
         }
     }
 
@@ -925,7 +946,9 @@ final class ChatViewModel {
         goalActionError = nil
         dismissedTerminalGoalId = nil
         pendingScrollTarget = nil
+        startedWithCustomScrollTarget = false
         highlightedRequestId = nil
+        highlightedMessageId = nil
         isGoalBannerHighlighted = false
         storedMessages = []
         pendingUserMessageEntries = []
