@@ -32,7 +32,13 @@ final class ChatViewModel {
     var selectedModelId: String?
     var activeBot: BotSummary?
     private(set) var activeBotId: String?
-    var goalModeEnabled: Bool = false
+    var goalModeEnabled: Bool = false {
+        didSet {
+            if goalModeEnabled != oldValue, !isApplyingComposerRestoration {
+                composerDraftVersion += 1
+            }
+        }
+    }
     private(set) var activeGoal: GoalDetail?
     private(set) var activeGoalId: String?
     private(set) var activeGoalStatus: String?
@@ -83,20 +89,41 @@ final class ChatViewModel {
     private(set) var isOffline: Bool = false
     private(set) var inlineError: String?
     private(set) var toast: KorgiToast?
-    private(set) var lastFailedPrompt: String?
-    private var lastFailedFileParts: [MessagePart] = []
-    private var lastFailedGoalMode: Bool = false
-    private var lastFailedUserMessageId: String?
+    private var streamFailedPrompt: String?
+    private var streamFailedFileParts: [MessagePart] = []
+    private var streamFailedGoalMode: Bool = false
+    private var streamFailedUserMessageId: String?
     private var pendingFailedRunReconciliationId: String?
+    var lastFailedPrompt: String? {
+        if let streamFailedPrompt {
+            return streamFailedPrompt
+        }
+        if streamFailedFileParts.isEmpty, let cancelled = cancelledSendRetry {
+            return cancelled.prompt
+        }
+        return nil
+    }
     private(set) var streamingTurnStartedAt: Date?
     private(set) var thoughtDurationByRunId: [String: Int] = [:]
     private(set) var thoughtDurationByMessageId: [String: Int] = [:]
 
     // MARK: - Composer & Attachments
 
-    var composerText: String = ""
+    var composerText: String = "" {
+        didSet {
+            if composerText != oldValue, !isApplyingComposerRestoration {
+                composerDraftVersion += 1
+            }
+        }
+    }
     var queueMode: QueueMode = .steer
-    private(set) var pendingAttachments: [PendingAttachment] = []
+    private(set) var pendingAttachments: [PendingAttachment] = [] {
+        didSet {
+            if !isApplyingComposerRestoration {
+                composerDraftVersion += 1
+            }
+        }
+    }
     var attachmentError: String?
 
     // MARK: - Computed Properties
@@ -589,10 +616,25 @@ final class ChatViewModel {
         let text: String
         let attachmentIds: Set<String>
         let restoredGoalMode: Bool
+        let restoredAtDraftVersion: Int
+    }
+
+    private struct CancelledSendRetryState {
+        let messageId: String
+        let prompt: String
+        let fileParts: [MessagePart]
+        let goalMode: Bool
+        let errorMessage: String
+    }
+
+    private enum CancelledSendRecoveryMode {
+        case restoreComposerOrRecordRetry
+        case preserveSeparatelyFromSuccessorSend
+        case discardLocal
     }
 
     private enum UnacceptedSendFailureOutcome {
-        case cancelled(restoreComposerIntent: Bool)
+        case cancelled(mode: CancelledSendRecoveryMode)
         case korgiError(KorgiAPIError)
         case unknownError(Error)
     }
@@ -608,9 +650,14 @@ final class ChatViewModel {
     private var uploadTasks: [String: Task<Void, Never>] = [:]
     private var pendingModelOverride: String?
     private var pendingBookmarkMessageIds: Set<String> = []
+    private var speculativeRowOwnerByRequestId: [String: UUID] = [:]
     private var requestSubmissionOwnerByRequestId: [String: UUID] = [:]
     private var activeUnacceptedSend: UnacceptedSendRollback?
     private var lastCancelledRestoredSend: CancelledRestoredSend?
+    private var cancelledSendRetry: CancelledSendRetryState?
+    private var pendingTerminalGoalHydrationId: String?
+    private var isApplyingComposerRestoration: Bool = false
+    private var composerDraftVersion: Int = 0
     private var bookmarkMutationVersion: Int = 0
     private var requestMutationVersion: Int = 0
     private var goalMutationVersion: Int = 0
@@ -774,7 +821,7 @@ final class ChatViewModel {
 
     func resetForNewChat(bot: BotSummary? = nil, isIncognito: Bool = false) {
         disconnectStream()
-        settleSupersededUnacceptedSendIfAny()
+        settleSupersededUnacceptedSendIfAny(mode: .discardLocal)
         titlePollTask?.cancel()
         toastDismissTask?.cancel()
         highlightClearTask?.cancel()
@@ -813,16 +860,19 @@ final class ChatViewModel {
         openUIDrafts = [:]
         seededOpenUIReferenceDates = [:]
         requestSubmissionStates = [:]
+        speculativeRowOwnerByRequestId = [:]
         requestSubmissionOwnerByRequestId = [:]
         activeUnacceptedSend = nil
         lastCancelledRestoredSend = nil
+        cancelledSendRetry = nil
+        pendingTerminalGoalHydrationId = nil
         activeRunId = nil
         inlineError = nil
         toast = nil
-        lastFailedPrompt = nil
-        lastFailedFileParts = []
-        lastFailedGoalMode = false
-        lastFailedUserMessageId = nil
+        streamFailedPrompt = nil
+        streamFailedFileParts = []
+        streamFailedGoalMode = false
+        streamFailedUserMessageId = nil
         pendingFailedRunReconciliationId = nil
         isBranching = false
         streamingTurnStartedAt = nil
@@ -940,6 +990,9 @@ final class ChatViewModel {
 
         goalMutationVersion += 1
         if let goalId = signal.goalId, !goalId.isEmpty {
+            if pendingTerminalGoalHydrationId != nil, pendingTerminalGoalHydrationId != goalId {
+                pendingTerminalGoalHydrationId = nil
+            }
             activeGoalId = goalId
         }
         if let status = signal.status, !status.isEmpty {
@@ -1012,7 +1065,7 @@ final class ChatViewModel {
         let matchesChat = bot.chatId.map { $0 == chatId } ?? false
         guard matchesChat || activeBotId == bot.id else { return }
         disconnectStream()
-        settleSupersededUnacceptedSendIfAny()
+        settleSupersededUnacceptedSendIfAny(mode: .discardLocal)
         titlePollTask?.cancel()
         highlightClearTask?.cancel()
         cancelAllPendingUploads()
@@ -1054,15 +1107,18 @@ final class ChatViewModel {
         openUIDrafts = [:]
         seededOpenUIReferenceDates = [:]
         requestSubmissionStates = [:]
+        speculativeRowOwnerByRequestId = [:]
         requestSubmissionOwnerByRequestId = [:]
         activeUnacceptedSend = nil
         lastCancelledRestoredSend = nil
+        cancelledSendRetry = nil
+        pendingTerminalGoalHydrationId = nil
         activeRunId = nil
         inlineError = nil
-        lastFailedPrompt = nil
-        lastFailedFileParts = []
-        lastFailedGoalMode = false
-        lastFailedUserMessageId = nil
+        streamFailedPrompt = nil
+        streamFailedFileParts = []
+        streamFailedGoalMode = false
+        streamFailedUserMessageId = nil
         pendingFailedRunReconciliationId = nil
         isBranching = false
         streamingTurnStartedAt = nil
@@ -1253,6 +1309,7 @@ final class ChatViewModel {
     private func applyLiveGoalDetail(_ goal: GoalDetail) {
         guard goal.chatId == chatId else { return }
         goalMutationVersion += 1
+        pendingTerminalGoalHydrationId = nil
         if activeGoal?.id != goal.id || !goal.status.isTerminal {
             dismissedTerminalGoalId = nil
         }
@@ -1285,8 +1342,14 @@ final class ChatViewModel {
                 return
             }
             applyLiveGoalDetail(fetched)
-        } catch {
-            // Best-effort hydration; leave existing state intact on transient failures.
+        } catch let error {
+            if error.errorCode == .notFound,
+               chatGeneration == startGeneration,
+               chatId == targetChatId,
+               pendingTerminalGoalHydrationId == goalId
+            {
+                pendingTerminalGoalHydrationId = nil
+            }
         }
     }
 
@@ -1633,17 +1696,30 @@ final class ChatViewModel {
 
     func retryLastPrompt() async {
         guard !isOffline else { return }
-        guard lastFailedPrompt != nil || !lastFailedFileParts.isEmpty else { return }
-        let prompt = lastFailedPrompt ?? ""
-        let files = lastFailedFileParts
-        let retryAsGoal = lastFailedGoalMode
-        let replacingId = lastFailedUserMessageId
-        // Retry always generates a fresh message.id
+        if streamFailedPrompt != nil || !streamFailedFileParts.isEmpty {
+            let prompt = streamFailedPrompt ?? ""
+            let files = streamFailedFileParts
+            let retryAsGoal = streamFailedGoalMode
+            let replacingId = streamFailedUserMessageId
+            // Retry always generates a fresh message.id
+            await sendPrompt(
+                prompt,
+                fileParts: files,
+                startAsGoal: retryAsGoal,
+                replacingPendingUserMessageId: replacingId
+            )
+            return
+        }
+        guard let cancelled = cancelledSendRetry else { return }
+        cancelledSendRetry = nil
+        if inlineError == cancelled.errorMessage {
+            inlineError = nil
+        }
         await sendPrompt(
-            prompt,
-            fileParts: files,
-            startAsGoal: retryAsGoal,
-            replacingPendingUserMessageId: replacingId
+            cancelled.prompt,
+            fileParts: cancelled.fileParts,
+            startAsGoal: cancelled.goalMode,
+            replacingPendingUserMessageId: cancelled.messageId
         )
     }
 
@@ -1824,7 +1900,14 @@ final class ChatViewModel {
         originatedFromComposer: Bool = false
     ) async {
         if !isStreaming {
-            settleSupersededUnacceptedSendIfAny()
+            let predecessorMode: CancelledSendRecoveryMode = if let replacingPendingUserMessageId,
+                                                                activeUnacceptedSend?.messageId == replacingPendingUserMessageId
+            {
+                .discardLocal
+            } else {
+                .preserveSeparatelyFromSuccessorSend
+            }
+            settleSupersededUnacceptedSendIfAny(mode: predecessorMode)
         }
         let trimmedObjective = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let isGoalEligible = !isStreaming
@@ -1846,13 +1929,16 @@ final class ChatViewModel {
         if let replacingPendingUserMessageId {
             pendingUserMessageEntries.removeAll { $0.message.id == replacingPendingUserMessageId }
             controller.removePendingUserMessage(chatId: chatId, messageId: replacingPendingUserMessageId)
+            if cancelledSendRetry?.messageId == replacingPendingUserMessageId {
+                cancelledSendRetry = nil
+            }
         }
 
         inlineError = nil
-        lastFailedPrompt = nil
-        lastFailedFileParts = []
-        lastFailedGoalMode = false
-        lastFailedUserMessageId = nil
+        streamFailedPrompt = nil
+        streamFailedFileParts = []
+        streamFailedGoalMode = false
+        streamFailedUserMessageId = nil
         pendingFailedRunReconciliationId = nil
 
         let resolvedMode = mode ?? queueMode
@@ -2046,6 +2132,9 @@ final class ChatViewModel {
                 }
                 self.isOffline = false
                 for answeredQuestion in pendingQuestionsToAnswer {
+                    if self.speculativeRowOwnerByRequestId[answeredQuestion.id] == sendTransactionId {
+                        self.speculativeRowOwnerByRequestId.removeValue(forKey: answeredQuestion.id)
+                    }
                     if self.requestSubmissionOwnerByRequestId[answeredQuestion.id] == sendTransactionId {
                         self.requestSubmissionOwnerByRequestId.removeValue(forKey: answeredQuestion.id)
                     }
@@ -2058,6 +2147,7 @@ final class ChatViewModel {
                     self.streamingTurn?.runId = effectiveRunId
                 }
                 if let goalId = connection.metadata.goalId, !goalId.isEmpty {
+                    self.pendingTerminalGoalHydrationId = nil
                     if self.activeGoal?.id != goalId {
                         self.goalMutationVersion += 1
                         self.activeGoal = nil
@@ -2098,18 +2188,22 @@ final class ChatViewModel {
                 guard let rollback = self.consumeActiveUnacceptedSend(id: sendTransactionId) else {
                     return
                 }
-                let isOwnedCurrentSend = self.sendOwnershipGeneration == startSendGeneration
+                let cancelMode: CancelledSendRecoveryMode = (self.sendOwnershipGeneration == startSendGeneration)
+                    ? .restoreComposerOrRecordRetry
+                    : .preserveSeparatelyFromSuccessorSend
                 let outcome: UnacceptedSendFailureOutcome = Task.isCancelled
-                    ? .cancelled(restoreComposerIntent: isOwnedCurrentSend)
+                    ? .cancelled(mode: cancelMode)
                     : .korgiError(error)
                 self.settleUnacceptedSend(rollback, outcome: outcome)
             } catch {
                 guard let rollback = self.consumeActiveUnacceptedSend(id: sendTransactionId) else {
                     return
                 }
-                let isOwnedCurrentSend = self.sendOwnershipGeneration == startSendGeneration
+                let cancelMode: CancelledSendRecoveryMode = (self.sendOwnershipGeneration == startSendGeneration)
+                    ? .restoreComposerOrRecordRetry
+                    : .preserveSeparatelyFromSuccessorSend
                 let outcome: UnacceptedSendFailureOutcome = Task.isCancelled
-                    ? .cancelled(restoreComposerIntent: isOwnedCurrentSend)
+                    ? .cancelled(mode: cancelMode)
                     : .unknownError(error)
                 self.settleUnacceptedSend(rollback, outcome: outcome)
             }
@@ -2122,10 +2216,12 @@ final class ChatViewModel {
         return current
     }
 
-    private func settleSupersededUnacceptedSendIfAny() {
+    private func settleSupersededUnacceptedSendIfAny(
+        mode: CancelledSendRecoveryMode = .restoreComposerOrRecordRetry
+    ) {
         guard let pending = activeUnacceptedSend else { return }
         activeUnacceptedSend = nil
-        settleUnacceptedSend(pending, outcome: .cancelled(restoreComposerIntent: false))
+        settleUnacceptedSend(pending, outcome: .cancelled(mode: mode))
     }
 
     @discardableResult
@@ -2133,29 +2229,36 @@ final class ChatViewModel {
         guard !rollback.answeredQuestions.isEmpty else { return false }
         var didRollbackAny = false
         for entry in rollback.answeredQuestions {
-            guard requestSubmissionOwnerByRequestId[entry.requestId] == rollback.id else {
+            let ownsRow = speculativeRowOwnerByRequestId[entry.requestId] == rollback.id
+            let ownsSubmissionState = requestSubmissionOwnerByRequestId[entry.requestId] == rollback.id
+            guard ownsRow || ownsSubmissionState else {
                 continue
             }
             didRollbackAny = true
-            requestSubmissionOwnerByRequestId.removeValue(forKey: entry.requestId)
-            if let previousState = entry.previousSubmissionState {
-                requestSubmissionStates[entry.requestId] = previousState
-            } else {
-                requestSubmissionStates.removeValue(forKey: entry.requestId)
-            }
-            if let idx = pendingRequests.firstIndex(where: { $0.id == entry.requestId }),
-               pendingRequests[idx].status == .answered
-            {
-                pendingRequests[idx] = pendingRequests[idx].withStatus(.pending)
-            }
-            if let previousLocal = entry.previousLocallyAnsweredEntry {
-                if let idx = locallyAnsweredRequests.firstIndex(where: { $0.id == entry.requestId }) {
-                    locallyAnsweredRequests[idx] = previousLocal
+            if ownsSubmissionState {
+                requestSubmissionOwnerByRequestId.removeValue(forKey: entry.requestId)
+                if let previousState = entry.previousSubmissionState {
+                    requestSubmissionStates[entry.requestId] = previousState
                 } else {
-                    locallyAnsweredRequests.append(previousLocal)
+                    requestSubmissionStates.removeValue(forKey: entry.requestId)
                 }
-            } else {
-                locallyAnsweredRequests.removeAll { $0.id == entry.requestId }
+            }
+            if ownsRow {
+                speculativeRowOwnerByRequestId.removeValue(forKey: entry.requestId)
+                if let idx = pendingRequests.firstIndex(where: { $0.id == entry.requestId }),
+                   pendingRequests[idx].status == .answered
+                {
+                    pendingRequests[idx] = pendingRequests[idx].withStatus(.pending)
+                }
+                if let previousLocal = entry.previousLocallyAnsweredEntry {
+                    if let idx = locallyAnsweredRequests.firstIndex(where: { $0.id == entry.requestId }) {
+                        locallyAnsweredRequests[idx] = previousLocal
+                    } else {
+                        locallyAnsweredRequests.append(previousLocal)
+                    }
+                } else {
+                    locallyAnsweredRequests.removeAll { $0.id == entry.requestId }
+                }
             }
         }
         if didRollbackAny {
@@ -2264,7 +2367,7 @@ final class ChatViewModel {
         }
 
         switch outcome {
-        case .cancelled(let restoreComposerIntent):
+        case .cancelled(let mode):
             if rollback.insertedOptimisticChat && !hasLoadedChatFromServer && !isStreaming {
                 isExistingChat = false
             }
@@ -2273,9 +2376,16 @@ final class ChatViewModel {
                 activeRunId = nil
             }
             let alreadyConfirmed = storedMessages.contains { $0.id == rollback.messageId }
-            if alreadyConfirmed {
+            if alreadyConfirmed || mode == .discardLocal {
                 pendingUserMessageEntries.removeAll { $0.message.id == rollback.messageId }
-            } else if restoreComposerIntent && rollback.originatedFromComposer {
+                if cancelledSendRetry?.messageId == rollback.messageId {
+                    let previousError = cancelledSendRetry?.errorMessage
+                    cancelledSendRetry = nil
+                    if streamFailedPrompt == nil && inlineError == previousError {
+                        inlineError = nil
+                    }
+                }
+            } else if mode == .restoreComposerOrRecordRetry && rollback.originatedFromComposer {
                 let existingAttachmentIds = Set(pendingAttachments.map(\.id))
                 let missingAttachments = rollback.consumedAttachments.filter { !existingAttachmentIds.contains($0.id) }
                 let canFitAttachments = pendingAttachments.count + missingAttachments.count <= AttachmentPolicy.maxUploadFiles
@@ -2283,6 +2393,7 @@ final class ChatViewModel {
                     || (!isIncognito && waitingInputRunId == nil && !hasActiveOrWaitingGoal)
                 if composerText.isEmpty && canFitAttachments && canRestoreGoal {
                     pendingUserMessageEntries.removeAll { $0.message.id == rollback.messageId }
+                    isApplyingComposerRestoration = true
                     composerText = rollback.text
                     if !missingAttachments.isEmpty {
                         pendingAttachments.insert(contentsOf: missingAttachments, at: 0)
@@ -2290,23 +2401,39 @@ final class ChatViewModel {
                     if rollback.clearedGoalModeOnSend {
                         goalModeEnabled = true
                     }
+                    isApplyingComposerRestoration = false
                     lastCancelledRestoredSend = CancelledRestoredSend(
                         messageId: rollback.messageId,
                         text: rollback.text,
                         attachmentIds: Set(missingAttachments.map(\.id)),
-                        restoredGoalMode: rollback.clearedGoalModeOnSend
+                        restoredGoalMode: rollback.clearedGoalModeOnSend,
+                        restoredAtDraftVersion: composerDraftVersion
                     )
                 } else {
-                    lastFailedPrompt = rollback.text
-                    lastFailedFileParts = rollback.fileParts
-                    lastFailedGoalMode = rollback.shouldStartGoal
-                    lastFailedUserMessageId = rollback.messageId
-                    if !isStreaming && streamTask == nil {
-                        inlineError = NSLocalizedString("chat.error.generic", comment: "")
+                    let errorMessage = NSLocalizedString("chat.error.generic", comment: "")
+                    cancelledSendRetry = CancelledSendRetryState(
+                        messageId: rollback.messageId,
+                        prompt: rollback.text,
+                        fileParts: rollback.fileParts,
+                        goalMode: rollback.shouldStartGoal,
+                        errorMessage: errorMessage
+                    )
+                    if !isStreaming && streamTask == nil && inlineError == nil {
+                        inlineError = errorMessage
                     }
                 }
             } else {
-                pendingUserMessageEntries.removeAll { $0.message.id == rollback.messageId }
+                let errorMessage = NSLocalizedString("chat.error.generic", comment: "")
+                cancelledSendRetry = CancelledSendRetryState(
+                    messageId: rollback.messageId,
+                    prompt: rollback.text,
+                    fileParts: rollback.fileParts,
+                    goalMode: rollback.shouldStartGoal,
+                    errorMessage: errorMessage
+                )
+                if !isStreaming && streamTask == nil && inlineError == nil {
+                    inlineError = errorMessage
+                }
             }
 
         case .korgiError(let error):
@@ -2326,10 +2453,10 @@ final class ChatViewModel {
                 isExistingChat = false
             }
             inlineError = error.localizedDescription
-            lastFailedPrompt = rollback.text
-            lastFailedFileParts = rollback.fileParts
-            lastFailedGoalMode = rollback.shouldStartGoal
-            lastFailedUserMessageId = rollback.messageId
+            streamFailedPrompt = rollback.text
+            streamFailedFileParts = rollback.fileParts
+            streamFailedGoalMode = rollback.shouldStartGoal
+            streamFailedUserMessageId = rollback.messageId
             isStreaming = false
             streamTask = nil
             if streamingTurn?.combinedText.isEmpty == true {
@@ -2338,21 +2465,36 @@ final class ChatViewModel {
         }
     }
 
-    private func clearRestoredComposerIfConfirmed(confirmedMessageIds: Set<String>) {
-        guard let restored = lastCancelledRestoredSend,
-              confirmedMessageIds.contains(restored.messageId)
-        else {
-            return
+    private func reconcileConfirmedCancelledSends(confirmedMessageIds: Set<String>) {
+        if let restored = lastCancelledRestoredSend,
+           confirmedMessageIds.contains(restored.messageId)
+        {
+            lastCancelledRestoredSend = nil
+            if composerDraftVersion == restored.restoredAtDraftVersion {
+                isApplyingComposerRestoration = true
+                if composerText == restored.text {
+                    composerText = ""
+                }
+                if !restored.attachmentIds.isEmpty {
+                    pendingAttachments.removeAll { restored.attachmentIds.contains($0.id) }
+                }
+                if restored.restoredGoalMode {
+                    goalModeEnabled = false
+                }
+                isApplyingComposerRestoration = false
+            }
         }
-        lastCancelledRestoredSend = nil
-        if composerText == restored.text {
-            composerText = ""
-        }
-        if !restored.attachmentIds.isEmpty {
-            pendingAttachments.removeAll { restored.attachmentIds.contains($0.id) }
-        }
-        if restored.restoredGoalMode {
-            goalModeEnabled = false
+
+        if let cancelled = cancelledSendRetry,
+           confirmedMessageIds.contains(cancelled.messageId)
+        {
+            cancelledSendRetry = nil
+            if streamFailedPrompt == nil,
+               streamFailedFileParts.isEmpty,
+               inlineError == cancelled.errorMessage
+            {
+                inlineError = nil
+            }
         }
     }
 
@@ -2747,8 +2889,10 @@ final class ChatViewModel {
         let answered = request.withStatus(.answered)
         requestSubmissionStates[request.id] = .answered(record)
         if let ownerToken {
+            speculativeRowOwnerByRequestId[request.id] = ownerToken
             requestSubmissionOwnerByRequestId[request.id] = ownerToken
         } else {
+            speculativeRowOwnerByRequestId.removeValue(forKey: request.id)
             requestSubmissionOwnerByRequestId.removeValue(forKey: request.id)
         }
         if clearDrafts {
@@ -2790,6 +2934,12 @@ final class ChatViewModel {
             activePendingIds.contains(requestId)
         }
 
+        for (ownedRequestId, _) in Array(speculativeRowOwnerByRequestId)
+            where !activePendingIds.contains(ownedRequestId)
+        {
+            speculativeRowOwnerByRequestId.removeValue(forKey: ownedRequestId)
+            locallyAnsweredRequests.removeAll { $0.id == ownedRequestId }
+        }
         for (ownedRequestId, _) in Array(requestSubmissionOwnerByRequestId)
             where !activePendingIds.contains(ownedRequestId)
         {
@@ -2799,6 +2949,10 @@ final class ChatViewModel {
         }
 
         if !isStreaming {
+            for (ownedRequestId, _) in Array(speculativeRowOwnerByRequestId) {
+                locallyAnsweredRequests.removeAll { $0.id == ownedRequestId }
+            }
+            speculativeRowOwnerByRequestId.removeAll()
             for (ownedRequestId, _) in Array(requestSubmissionOwnerByRequestId) {
                 requestSubmissionStates.removeValue(forKey: ownedRequestId)
                 locallyAnsweredRequests.removeAll { $0.id == ownedRequestId }
@@ -3089,10 +3243,10 @@ final class ChatViewModel {
             pendingFailedRunReconciliationId = finishedRunId
             inlineError = resolvedErrorText
             if sentPrompt != nil || !sentFileParts.isEmpty {
-                lastFailedPrompt = sentPrompt
-                lastFailedFileParts = sentFileParts
-                lastFailedGoalMode = sentAsGoal
-                lastFailedUserMessageId = sentUserMessageId
+                streamFailedPrompt = sentPrompt
+                streamFailedFileParts = sentFileParts
+                streamFailedGoalMode = sentAsGoal
+                streamFailedUserMessageId = sentUserMessageId
             }
             let isConfirmedServerFailure = streamErrorMessage != nil || isServerFailedRun
             if isConfirmedServerFailure {
@@ -3139,6 +3293,9 @@ final class ChatViewModel {
                 keepStreamingErrorOnFailure: false,
                 expectedFailedRunId: didRunFail ? finishedRunId : nil
             )
+        }
+        if !Task.isCancelled, inlineError == nil, !isStreaming, let cancelled = cancelledSendRetry {
+            inlineError = cancelled.errorMessage
         }
 
         if Task.isCancelled { return }
@@ -3469,7 +3626,7 @@ final class ChatViewModel {
         if !pendingUserMessageEntries.isEmpty {
             pendingUserMessageEntries.removeAll { confirmedIds.contains($0.message.id) }
         }
-        clearRestoredComposerIfConfirmed(confirmedMessageIds: confirmedIds)
+        reconcileConfirmedCancelledSends(confirmedMessageIds: confirmedIds)
         queuedMessages = detail.queuedMessages
         todos = detail.todos
         pendingRequests = detail.pendingRequests
@@ -3541,17 +3698,17 @@ final class ChatViewModel {
                 if !pendingUserMessageEntries.isEmpty {
                     pendingUserMessageEntries.removeAll { confirmedIds.contains($0.message.id) }
                 }
-                clearRestoredComposerIfConfirmed(confirmedMessageIds: confirmedIds)
+                reconcileConfirmedCancelledSends(confirmedMessageIds: confirmedIds)
                 let reconcileRunId = expectedFailedRunId ?? pendingFailedRunReconciliationId
                 if let reconcileRunId,
                    storedMessages.last?.runId == reconcileRunId,
                    storedMessages.last?.isFailedAssistantTurn == true
                 {
-                    inlineError = nil
-                    lastFailedPrompt = nil
-                    lastFailedFileParts = []
-                    lastFailedGoalMode = false
-                    lastFailedUserMessageId = nil
+                    inlineError = cancelledSendRetry?.errorMessage
+                    streamFailedPrompt = nil
+                    streamFailedFileParts = []
+                    streamFailedGoalMode = false
+                    streamFailedUserMessageId = nil
                     pendingFailedRunReconciliationId = nil
                 }
                 queuedMessages = detail.queuedMessages
@@ -3652,6 +3809,7 @@ final class ChatViewModel {
     private func reconcileGoal(with serverGoal: GoalDetail?) {
         goalMutationVersion += 1
         if let serverGoal {
+            pendingTerminalGoalHydrationId = nil
             if activeGoal?.id != serverGoal.id || !serverGoal.status.isTerminal {
                 dismissedTerminalGoalId = nil
             }
@@ -3668,17 +3826,20 @@ final class ChatViewModel {
         // `ChatDetail.activeGoal` only returns non-terminal goals (`active`, `waiting_input`, `paused`).
         // If we already have a terminal goal detail on screen, keep it visible until dismissed.
         if let current = activeGoal, current.status.isTerminal {
+            pendingTerminalGoalHydrationId = nil
             controller.updateLocalChatGoalStatus(chatId: chatId, goal: current)
             return
         }
 
         // Server no longer reports a non-terminal goal: clear live status/controls immediately so
-        // stale Pause/Cancel buttons cannot linger if terminal hydration fails, while still fetching
-        // the known goal ID to display its completion summary when available.
-        let knownGoalId = activeGoal?.id ?? activeGoalId
+        // stale Pause/Cancel buttons cannot linger if terminal hydration fails, while retaining
+        // `pendingTerminalGoalHydrationId` across background/foreground task cancellation until
+        // terminal hydration finishes or a newer goal supersedes it.
+        let knownGoalId = activeGoal?.id ?? activeGoalId ?? pendingTerminalGoalHydrationId
         activeGoal = nil
         activeGoalId = nil
         activeGoalStatus = nil
+        pendingTerminalGoalHydrationId = (knownGoalId?.isEmpty == false) ? knownGoalId : nil
         controller.updateLocalChatGoalStatus(chatId: chatId, goal: nil)
 
         if let knownGoalId, !knownGoalId.isEmpty {
@@ -3773,10 +3934,10 @@ final class ChatViewModel {
             isOffline = true
         }
         inlineError = localizedError(for: error)
-        lastFailedPrompt = failedPrompt
-        lastFailedFileParts = failedFileParts
-        lastFailedGoalMode = failedGoalMode
-        lastFailedUserMessageId = failedUserMessageId
+        streamFailedPrompt = failedPrompt
+        streamFailedFileParts = failedFileParts
+        streamFailedGoalMode = failedGoalMode
+        streamFailedUserMessageId = failedUserMessageId
         if streamingTurn?.combinedText.isEmpty == true {
             streamingTurn = nil
         }

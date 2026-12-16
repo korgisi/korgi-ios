@@ -320,5 +320,17 @@ struct OpenUIAndHighlightingTests {
         #expect(OpenUIParser.parseStreamingOutcome("root = Text(") == .incomplete)
         let oversized = "root = Text(\"" + String(repeating: "x", count: OpenUIParser.maxSourceUTF8Bytes + 16) + "\""
         #expect(OpenUIParser.parseStreamingOutcome(oversized) == .rejected)
+
+        // Single-root 32-deep chain renders without counting an absent synthetic Stack wrapper,
+        // while adding a second top-level sibling (requiring a synthetic Stack wrapper -> depth 33) rejects.
+        var chainLines = ["n0 = Text(\"leaf\")"]
+        for idx in 1..<OpenUIParser.maxNestingDepth {
+            chainLines.append("n\(idx) = Stack([n\(idx - 1)])")
+        }
+        let maxDepthSingleRoot = chainLines.joined(separator: "\n")
+        let strictSingleRoot = try OpenUIParser.parse(maxDepthSingleRoot)
+        #expect(OpenUIParser.parseStreamingOutcome(maxDepthSingleRoot) == .document(strictSingleRoot))
+        let wrappedOverDepth = maxDepthSingleRoot + "\nextra = Text(\"sibling\")"
+        #expect(OpenUIParser.parseStreamingOutcome(wrappedOverDepth) == .rejected)
     }
 }

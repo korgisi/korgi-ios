@@ -753,10 +753,14 @@ public enum OpenUIParser {
     private struct ExpansionBudget {
         var remainingNodes: Int = OpenUIParser.maxExpandedNodeCount
         let maxDepth: Int = OpenUIParser.maxNestingDepth
+        var maxUsedDepth: Int = 0
 
         mutating func consumeNode(depth: Int, line: Int? = nil) throws {
             if depth > maxDepth {
                 throw OpenUIParseError("openui-lang exceeds maximum nesting depth (\(maxDepth))", line: line, isHardLimit: true)
+            }
+            if depth > maxUsedDepth {
+                maxUsedDepth = depth
             }
             remainingNodes -= 1
             if remainingNodes < 0 {
@@ -898,19 +902,24 @@ public enum OpenUIParser {
         let candidateNames = topLevelNames.isEmpty ? [order[order.count - 1]] : topLevelNames
 
         var budget = ExpansionBudget()
+        var maxRenderedDepth = 0
         var elements: [OpenUIElement] = []
         for name in candidateNames {
             guard let node = bindings[name] else { continue }
+            var candidateBudget = budget
+            candidateBudget.maxUsedDepth = 0
             do {
                 if let built = try buildElement(
                     from: .node(node),
                     bindings: bindings,
                     activeStack: [name],
-                    depth: 2,
-                    budget: &budget,
+                    depth: 1,
+                    budget: &candidateBudget,
                     allowMissingReferences: true
                 ),
                 isRenderableDuringStreaming(built) {
+                    budget.remainingNodes = candidateBudget.remainingNodes
+                    maxRenderedDepth = max(maxRenderedDepth, candidateBudget.maxUsedDepth)
                     elements.append(built)
                 }
             } catch let error as OpenUIParseError where error.isHardLimit {
@@ -923,6 +932,9 @@ public enum OpenUIParser {
         guard !elements.isEmpty else { return .incomplete }
         if elements.count == 1 {
             return .document(OpenUIDocument(root: elements[0]))
+        }
+        guard maxRenderedDepth + 1 <= maxNestingDepth, budget.remainingNodes >= 1 else {
+            return .rejected
         }
         return .document(OpenUIDocument(root: .stack(children: elements, spacing: nil)))
     }
@@ -1731,6 +1743,13 @@ public enum OpenUIParser {
                 initiallyOpen: open
             )
 
+        default:
+            return try buildLeafNode(node)
+        }
+    }
+
+    private static func buildLeafNode(_ node: ASTNode) throws -> OpenUIElement {
+        switch node.component {
         case "Text":
             let content = arg(node, index: 0, keys: ["content", "text", "value"])?.stringValue ?? ""
             let style = OpenUITextStyle.resolve(arg(node, index: 1, keys: ["style", "variant"])?.stringValue)

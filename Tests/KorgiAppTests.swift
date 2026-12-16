@@ -7686,9 +7686,9 @@ struct ChatTruthAndReconciliationTests {
         #expect(loadedCached.today.map(\.id) == ["chat-after-relogin"])
     }
 
-    @Test("Reopening a running chat anchors to bottom while bookmark openSourceChat targets the bookmarked message")
+    @Test("Reopening a running chat leaves view-model initial scroll target unset while bookmark openSourceChat latches message target")
     @MainActor
-    func reopenRunningChatAnchorsBottomWhileBookmarkTargetsMessage() async throws {
+    func reopenRunningChatLeavesDefaultScrollTargetWhileBookmarkLatchesMessageTarget() async throws {
         let detailJSON = """
         {
           "id": "chat-scroll-1",
@@ -7890,7 +7890,24 @@ struct ChatTruthAndReconciliationTests {
                   "todos": [],
                   "pendingRequests": [],
                   "answeredRequests": [],
-                  "activeGoal": null
+                  "activeGoal": {
+                    "id": "goal-sep-1",
+                    "chatId": "chat-goal-sep",
+                    "objective": "Verify separation",
+                    "status": "active",
+                    "maxCostUsd": 5.0,
+                    "maxSteps": 100,
+                    "maxDurationSeconds": 3600,
+                    "costUsd": 0.1,
+                    "totalSteps": 2,
+                    "totalTokens": 500,
+                    "runsCount": 1,
+                    "stagnantRuns": 0,
+                    "elapsedSeconds": 10,
+                    "startedAt": "2026-12-16T10:00:00Z",
+                    "createdAt": "2026-12-16T10:00:00Z",
+                    "updatedAt": "2026-12-16T10:00:10Z"
+                  }
                 }
                 """
                 return (
@@ -8371,6 +8388,355 @@ struct ChatTruthAndReconciliationTests {
         #expect(siblingVM.pendingRequests.first(where: { $0.id == siblingQuestion.id })?.status == .pending)
         #expect(!siblingVM.submissionState(for: siblingPermission.id).isSubmitting)
         #expect(siblingVM.submissionState(for: siblingPermission.id).errorMessage != nil)
+    }
+
+    @Test("Same-question dual rejection stays retryable, confirmed cancelled sends clear retry or preserve adopted drafts, and terminal Goal hydration survives background cancel")
+    @MainActor
+    func sameQuestionDualRejectionDraftAdoptionConfirmedRetryAndTerminalGoalHydration() async throws {
+        let now = Date(timeIntervalSince1970: 1_797_426_000)
+
+        let blockFormEntered = AsyncTestSignal()
+        let releaseForm = DispatchSemaphore(value: 0)
+        let confirmedCancelId = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let adoptedSendId = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let allowTerminalGoalHydration = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let terminalGoalHydrationCalls = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/files" {
+                let json = """
+                [{"key":"uploads/notes-1","url":"https://s3.local/uploads/notes-1","name":"notes.txt","contentType":"text/plain"}]
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            // 1. Same-question form 500 + chat reply 400
+            if method == "POST", path == "/api/v1/runs/run-same-q/answers" {
+                blockFormEntered.signal()
+                _ = releaseForm.wait(timeout: .now() + 2.0)
+                let err = #"{"error":{"code":"internal_error","message":"Form submit failed"}}"#
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(err.utf8)
+                )
+            }
+            if method == "POST", path == "/api/v1/chats/chat-same-q/messages" {
+                let err = #"{"error":{"code":"validation_error","message":"Chat reply rejected"}}"#
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(err.utf8)
+                )
+            }
+
+            // 2. Confirmed cancelled send clears retry state without erasing newer composer draft
+            if method == "GET", path == "/api/v1/chats/chat-cancel-confirm" {
+                let msgId = confirmedCancelId.withLock { $0 } ?? "u-cancel-1"
+                let json = """
+                {
+                  "id": "chat-cancel-confirm",
+                  "title": "Cancel Confirm",
+                  "modelId": "moonshotai/kimi-k2",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:01:00Z",
+                  "messages": [
+                    {"id":"\(msgId)","role":"user","parts":[{"type":"text","text":"Cancelled but accepted"}],"runId":"\(msgId)","isForked":false},
+                    {"id":"a-ok-1","role":"assistant","parts":[{"type":"text","text":"Server completed it"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"\(msgId)","isForked":false}
+                  ],
+                  "queuedMessages": [],
+                  "todos": [],
+                  "pendingRequests": [],
+                  "answeredRequests": [],
+                  "activeGoal": null
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/chats/chat-cancel-confirm/stream" {
+                return Self.sseResponse(url: request.url!, headers: [:], body: "data: [DONE]\n\n")
+            }
+
+            // 3. Adopted restored draft keeps attachment + Goal toggle when original send is confirmed
+            if method == "GET", path == "/api/v1/chats/chat-adopt-draft" {
+                let msgId = adoptedSendId.withLock { $0 } ?? "u-adopt-1"
+                let json = """
+                {
+                  "id": "chat-adopt-draft",
+                  "title": "Adopted Draft",
+                  "modelId": "moonshotai/kimi-k2",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:01:00Z",
+                  "messages": [
+                    {"id":"\(msgId)","role":"user","parts":[{"type":"text","text":"Initial draft"}],"runId":"\(msgId)","isForked":false}
+                  ],
+                  "queuedMessages": [],
+                  "todos": [],
+                  "pendingRequests": [],
+                  "answeredRequests": [],
+                  "activeGoal": null
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/chats/chat-adopt-draft/stream" {
+                return Self.sseResponse(url: request.url!, headers: [:], body: "data: [DONE]\n\n")
+            }
+
+            // 4. Terminal Goal hydration retries on foreground reload after disconnectStream cancels first attempt
+            if method == "GET", path == "/api/v1/chats/chat-term-goal" {
+                let json = """
+                {
+                  "id": "chat-term-goal",
+                  "title": "Goal Summary Recovery",
+                  "modelId": "moonshotai/kimi-k2",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:02:00Z",
+                  "messages": [],
+                  "queuedMessages": [],
+                  "todos": [],
+                  "pendingRequests": [],
+                  "answeredRequests": [],
+                  "activeGoal": null
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/chats/chat-term-goal/stream" {
+                return Self.sseResponse(url: request.url!, headers: [:], body: "data: [DONE]\n\n")
+            }
+            if method == "GET", path == "/api/v1/goals/goal-term-1" {
+                terminalGoalHydrationCalls.withLock { $0 += 1 }
+                if !allowTerminalGoalHydration.withLock({ $0 }) {
+                    throw URLError(.networkConnectionLost)
+                }
+                let json = """
+                {
+                  "id": "goal-term-1",
+                  "chatId": "chat-term-goal",
+                  "objective": "Ship clean release",
+                  "status": "completed",
+                  "maxCostUsd": 5.0,
+                  "maxSteps": 100,
+                  "maxDurationSeconds": 3600,
+                  "costUsd": 0.4,
+                  "totalSteps": 8,
+                  "totalTokens": 2400,
+                  "runsCount": 2,
+                  "stagnantRuns": 0,
+                  "elapsedSeconds": 45,
+                  "summary": "All checks verified.",
+                  "startedAt": "2026-12-16T10:00:00Z",
+                  "completedAt": "2026-12-16T10:00:45Z",
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:00:45Z"
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer {
+            releaseForm.signal()
+            cleanup()
+        }
+
+        // Case 1: Form submit 500 + chat reply 400 on the same question keeps question pending with form error
+        let sameQuestion = PendingRunRequest(
+            id: "req-same-1",
+            runId: "run-same-q",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-same-1",
+            toolName: "question",
+            payload: [
+                "questions": .array([
+                    .object([
+                        "question": "Pick target?",
+                        "options": .array([.object(["label": "prod"]), .object(["label": "staging"])]),
+                        "multiple": false,
+                    ]),
+                ]),
+            ],
+            createdAt: now
+        )
+        let sameQVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-same-q",
+                title: "Same Question",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [sameQuestion]
+            )
+        )
+        defer { sameQVM.resetForNewChat() }
+        controller.updateLocalChatWaitingState(chatId: "chat-same-q", waitingRunId: "run-same-q")
+
+        var formDraft = sameQVM.questionDraft(for: sameQuestion)
+        formDraft.answers[0] = QuestionPromptAnswer(selectedOptions: ["staging"], customText: "")
+        sameQVM.updateQuestionDraft(formDraft, for: sameQuestion.id)
+
+        let formTask = Task {
+            await sameQVM.submitQuestionAnswer(for: sameQuestion)
+        }
+        try await blockFormEntered.wait(timeout: .seconds(2))
+        #expect(sameQVM.submissionState(for: sameQuestion.id).isSubmitting)
+
+        // Start chat reply on the same question before form POST settles
+        await sameQVM.sendPrompt("Use staging instead")
+        releaseForm.signal()
+        await formTask.value
+        await sameQVM.waitForActiveStream()
+
+        // Question row rolled back to .pending (visible in active cards) AND keeps the form's .failed error
+        #expect(sameQVM.pendingRequests.first(where: { $0.id == sameQuestion.id })?.status == .pending)
+        #expect(sameQVM.activeDisplayPendingRequests.map(\.id) == [sameQuestion.id])
+        #expect(sameQVM.submissionState(for: sameQuestion.id).errorMessage != nil)
+        #expect(!sameQVM.submissionState(for: sameQuestion.id).isSubmitting)
+
+        // Case 2: Cancelled send fallback retry clears once server confirms the message, preserving newer draft
+        let cancelConfirmVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-cancel-confirm",
+                title: "Cancel Confirm",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: []
+            )
+        )
+        defer { cancelConfirmVM.resetForNewChat() }
+        cancelConfirmVM.composerText = "Cancelled but accepted"
+        await cancelConfirmVM.sendCurrentMessage()
+        let sentCancelId = try #require(cancelConfirmVM.pendingUserMessages.first?.id)
+        confirmedCancelId.withLock { $0 = sentCancelId }
+        let cancelTask = cancelConfirmVM.activeStreamTaskForTesting
+        cancelConfirmVM.disconnectStream()
+        // User types a newer draft before cancellation settles -> fallback records cancelledSendRetry
+        cancelConfirmVM.composerText = "Newer follow-up draft"
+        await cancelTask?.value
+        #expect(cancelConfirmVM.lastFailedPrompt == "Cancelled but accepted")
+        #expect(cancelConfirmVM.inlineError != nil)
+
+        // Foreground reload confirms the server accepted sentCancelId -> clears retry & error, keeps newer draft
+        await cancelConfirmVM.handleForegroundResume()
+        #expect(cancelConfirmVM.lastFailedPrompt == nil)
+        #expect(cancelConfirmVM.inlineError == nil)
+        #expect(cancelConfirmVM.composerText == "Newer follow-up draft")
+
+        // Case 3: Editing a restored draft adopts its attachment and Goal toggle when original send is confirmed
+        let adoptVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-adopt-draft",
+                title: "Adopted Draft",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: []
+            )
+        )
+        defer { adoptVM.resetForNewChat() }
+        let txtData = Data("notes".utf8)
+        adoptVM.enqueuePreparedAttachments([
+            .success(
+                PreparedAttachment(
+                    payload: FileUploadPayload(filename: "notes.txt", contentType: "text/plain", data: txtData),
+                    kind: .document,
+                    sizeBytes: txtData.count,
+                    thumbnailData: nil
+                )
+            ),
+        ])
+        for _ in 0..<50 {
+            if adoptVM.uploadedAttachments.count == 1 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        adoptVM.goalModeEnabled = true
+        adoptVM.composerText = "Initial draft"
+        await adoptVM.sendCurrentMessage()
+        let origAdoptId = try #require(adoptVM.pendingUserMessages.first?.id)
+        adoptedSendId.withLock { $0 = origAdoptId }
+        let adoptCancelTask = adoptVM.activeStreamTaskForTesting
+        adoptVM.disconnectStream()
+        await adoptCancelTask?.value
+        #expect(adoptVM.composerText == "Initial draft")
+        #expect(adoptVM.uploadedAttachments.map(\.name) == ["notes.txt"])
+        #expect(adoptVM.goalModeEnabled == true)
+
+        // User edits the restored text, adopting the attachment and Goal toggle for their next message
+        adoptVM.composerText = "Edited follow-up using same file"
+        await adoptVM.handleForegroundResume()
+        #expect(adoptVM.composerText == "Edited follow-up using same file")
+        #expect(adoptVM.uploadedAttachments.map(\.name) == ["notes.txt"])
+        #expect(adoptVM.goalModeEnabled == true)
+
+        // Case 4: Terminal Goal hydration survives disconnectStream and completes on foreground reload
+        let initialActiveGoal = GoalDetail(
+            id: "goal-term-1",
+            chatId: "chat-term-goal",
+            objective: "Ship clean release",
+            status: .active,
+            maxCostUsd: 5.0,
+            maxSteps: 100,
+            maxDurationSeconds: 3600,
+            startedAt: now,
+            createdAt: now,
+            updatedAt: now
+        )
+        let termGoalVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-term-goal",
+                title: "Goal Summary Recovery",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                activeGoal: initialActiveGoal
+            )
+        )
+        defer { termGoalVM.resetForNewChat() }
+
+        // First reload clears live activeGoal (`activeGoal: null`) while initial hydration fails/cancels on background
+        await termGoalVM.handleForegroundResume()
+        termGoalVM.disconnectStream()
+        #expect(termGoalVM.activeGoal == nil)
+        #expect(termGoalVM.activeGoalStatus == nil)
+
+        // Next foreground reload retries hydration using retained pendingTerminalGoalHydrationId
+        allowTerminalGoalHydration.withLock { $0 = true }
+        await termGoalVM.handleForegroundResume()
+        for _ in 0..<50 {
+            if termGoalVM.activeGoal?.status == .completed { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(termGoalVM.activeGoal?.id == "goal-term-1")
+        #expect(termGoalVM.activeGoal?.status == .completed)
+        #expect(termGoalVM.activeGoal?.summary == "All checks verified.")
+        #expect(terminalGoalHydrationCalls.withLock { $0 } >= 1)
     }
 }
 
