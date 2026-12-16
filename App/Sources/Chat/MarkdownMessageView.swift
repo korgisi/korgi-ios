@@ -4,12 +4,65 @@ import UIKit
 
 /// Shared inline Markdown parser for chat prose, Markdown table cells, and OpenUI text surfaces.
 enum MarkdownInlineFormatter {
+    private static let allowedLinkSchemes: Set<String> = ["http", "https", "mailto"]
+
     static func normalizeInlineSource(_ raw: String) -> String {
         guard raw.contains("<") else { return raw }
-        return raw
-            .replacingOccurrences(of: "<br />", with: "\n", options: .caseInsensitive)
-            .replacingOccurrences(of: "<br/>", with: "\n", options: .caseInsensitive)
-            .replacingOccurrences(of: "<br>", with: "\n", options: .caseInsensitive)
+        let chars = Array(raw)
+        let count = chars.count
+        var out = ""
+        out.reserveCapacity(count)
+        var i = 0
+        var activeCodeFenceTicks = 0
+
+        while i < count {
+            if chars[i] == "`" {
+                let start = i
+                while i < count && chars[i] == "`" { i += 1 }
+                let runLen = i - start
+                if activeCodeFenceTicks == 0 {
+                    activeCodeFenceTicks = runLen
+                } else if runLen == activeCodeFenceTicks {
+                    activeCodeFenceTicks = 0
+                }
+                for _ in 0..<runLen { out.append("`") }
+                continue
+            }
+
+            if activeCodeFenceTicks == 0, chars[i] == "<" {
+                if let consumed = matchBreakTagLength(chars: chars, from: i) {
+                    out.append("\n")
+                    i += consumed
+                    continue
+                }
+            }
+
+            out.append(chars[i])
+            i += 1
+        }
+        return out
+    }
+
+    private static func matchBreakTagLength(chars: [Character], from start: Int) -> Int? {
+        // Matches `<br>`, `<br/>`, `<br />` case-insensitively.
+        let remaining = chars.count - start
+        guard remaining >= 4,
+              chars[start + 1].lowercased() == "b",
+              chars[start + 2].lowercased() == "r"
+        else {
+            return nil
+        }
+        var cursor = start + 3
+        while cursor < chars.count && chars[cursor] == " " {
+            cursor += 1
+        }
+        if cursor < chars.count && chars[cursor] == "/" {
+            cursor += 1
+        }
+        guard cursor < chars.count && chars[cursor] == ">" else {
+            return nil
+        }
+        return cursor - start + 1
     }
 
     static func parse(
@@ -34,8 +87,13 @@ enum MarkdownInlineFormatter {
                 attributed[run.range].font = codeFont
                 attributed[run.range].backgroundColor = KorgiTheme.surfaceSubtle
             }
-            if run.link != nil {
-                attributed[run.range].foregroundColor = KorgiTheme.primary
+            if let link = run.link {
+                let scheme = link.scheme?.lowercased() ?? ""
+                if allowedLinkSchemes.contains(scheme) {
+                    attributed[run.range].foregroundColor = KorgiTheme.primary
+                } else {
+                    attributed[run.range].link = nil
+                }
             }
         }
         return attributed
@@ -270,22 +328,30 @@ private struct OpenUIFencedBlockView: View {
     let isActivelyStreaming: Bool
 
     @State private var lastValidStreamingDocument: OpenUIDocument?
+    @State private var lastValidCodePrefix: String = ""
 
-    private var currentParsedDocument: OpenUIDocument? {
-        if isComplete {
-            return try? OpenUIParser.parse(code)
+    private var isLiveIncompleteFence: Bool {
+        !isComplete && isActivelyStreaming
+    }
+
+    private func resolveDocument(for source: String) -> OpenUIDocument? {
+        if isLiveIncompleteFence {
+            return OpenUIParser.parseStreaming(source) ?? (try? OpenUIParser.parse(source))
         }
-        return (try? OpenUIParser.parse(code)) ?? OpenUIParser.parseStreaming(code)
+        return try? OpenUIParser.parse(source)
     }
 
     var body: some View {
-        let parsed = currentParsedDocument
-        let effectiveDocument = isComplete ? parsed : (parsed ?? lastValidStreamingDocument)
+        let parsed = resolveDocument(for: code)
+        let retainedSnapshot = (isLiveIncompleteFence && code.hasPrefix(lastValidCodePrefix))
+            ? lastValidStreamingDocument
+            : nil
+        let effectiveDocument = isLiveIncompleteFence ? (parsed ?? retainedSnapshot) : parsed
 
         Group {
             if let document = effectiveDocument {
                 OpenUIBlockView(document: document)
-            } else if !isComplete && isActivelyStreaming {
+            } else if isLiveIncompleteFence {
                 HStack(spacing: 8) {
                     ProgressView()
                         .controlSize(.small)
@@ -316,19 +382,25 @@ private struct OpenUIFencedBlockView: View {
             }
         }
         .transaction { transaction in
-            if !isComplete && isActivelyStreaming {
+            if isLiveIncompleteFence {
                 transaction.animation = nil
             }
         }
         .onAppear {
-            if !isComplete, let parsed {
+            if isLiveIncompleteFence, let parsed {
                 lastValidStreamingDocument = parsed
+                lastValidCodePrefix = code
             }
         }
         .onChange(of: code) { _, newCode in
-            guard !isComplete else { return }
-            if let nextDoc = (try? OpenUIParser.parse(newCode)) ?? OpenUIParser.parseStreaming(newCode) {
+            if !newCode.hasPrefix(lastValidCodePrefix) {
+                lastValidStreamingDocument = nil
+                lastValidCodePrefix = ""
+            }
+            guard isLiveIncompleteFence else { return }
+            if let nextDoc = OpenUIParser.parseStreaming(newCode) ?? (try? OpenUIParser.parse(newCode)) {
                 lastValidStreamingDocument = nextDoc
+                lastValidCodePrefix = newCode
             }
         }
     }
@@ -469,22 +541,30 @@ struct CappedWidthCellLayout: Layout {
 }
 
 private struct MarkdownTableView: View {
+    private static let maxRenderedColumns = 32
+    private static let maxRenderedRows = 200
+
     let headers: [String]
     let rows: [[String]]
 
-    private var columnCount: Int {
-        max(headers.count, rows.map(\.count).max() ?? 0)
+    private var cappedHeaders: ArraySlice<String> {
+        headers.prefix(Self.maxRenderedColumns)
+    }
+
+    private var cappedRows: ArraySlice<[String]> {
+        rows.prefix(Self.maxRenderedRows)
     }
 
     private var maxCellWidth: CGFloat {
-        columnCount <= 2 ? 265 : 215
+        let widest = max(cappedHeaders.count, cappedRows.map { min(Self.maxRenderedColumns, $0.count) }.max() ?? 0)
+        return widest <= 2 ? 265 : 215
     }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: true) {
             Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
                 GridRow(alignment: .top) {
-                    ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
+                    ForEach(Array(cappedHeaders.enumerated()), id: \.offset) { _, header in
                         CappedWidthCellLayout(maxWidth: maxCellWidth) {
                             MarkdownInlineFormatter.text(
                                 header,
@@ -500,14 +580,15 @@ private struct MarkdownTableView: View {
                     .overlay(KorgiTheme.border.opacity(0.75))
                     .gridCellUnsizedAxes(.horizontal)
 
-                ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
+                ForEach(Array(cappedRows.enumerated()), id: \.offset) { rowIdx, row in
                     if rowIdx > 0 {
                         Divider()
                             .overlay(KorgiTheme.border.opacity(0.4))
                             .gridCellUnsizedAxes(.horizontal)
                     }
+                    let rowCellCount = min(Self.maxRenderedColumns, max(cappedHeaders.count, row.count))
                     GridRow(alignment: .top) {
-                        ForEach(0..<columnCount, id: \.self) { col in
+                        ForEach(0..<rowCellCount, id: \.self) { col in
                             let rawCell = col < row.count ? row[col] : ""
                             CappedWidthCellLayout(maxWidth: maxCellWidth) {
                                 MarkdownInlineFormatter.text(

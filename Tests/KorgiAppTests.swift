@@ -4289,8 +4289,12 @@ struct KorgiAppTests {
         )
         return (controller, {
             controller.stopRealtimeEvents()
-            urlSession.finishTasksAndInvalidate()
             AppMockURLProtocol.removeHandler(for: urlSession)
+            urlSession.getAllTasks { tasks in
+                for task in tasks {
+                    task.cancel()
+                }
+            }
             defaults.removePersistentDomain(forName: suiteName)
         })
     }
@@ -6327,8 +6331,12 @@ struct ChatTruthAndReconciliationTests {
         )
         return (controller, serverURL, {
             controller.stopRealtimeEvents()
-            urlSession.finishTasksAndInvalidate()
             AppMockURLProtocol.removeHandler(for: urlSession)
+            urlSession.getAllTasks { tasks in
+                for task in tasks {
+                    task.cancel()
+                }
+            }
             defaults.removePersistentDomain(forName: suiteName)
         })
     }

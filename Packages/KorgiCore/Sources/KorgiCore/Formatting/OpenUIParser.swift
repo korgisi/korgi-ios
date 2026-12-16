@@ -979,21 +979,28 @@ public enum OpenUIParser {
             case .rParen, .rBracket, .rBrace:
                 guard openClosers.last == kind else { return nil }
                 openClosers.removeLast()
-                if !openClosers.isEmpty {
+                if !openClosers.isEmpty && openClosers.count <= maxNestingDepth {
                     checkpoints.append((idx, Array(openClosers.reversed())))
                 }
             case .string, .number, .bool, .null:
-                if !openClosers.isEmpty {
+                if !openClosers.isEmpty && openClosers.count <= maxNestingDepth {
                     checkpoints.append((idx, Array(openClosers.reversed())))
                 }
             case .ident:
                 let isFinalMidWordToken = endsMidWord && idx == tailTokens.count - 1
                 let nextKind = idx + 1 < tailTokens.count ? tailTokens[idx + 1].kind : nil
                 let followedByCallOrAssign = nextKind == .lParen || nextKind == .equals || nextKind == .colon
-                if !openClosers.isEmpty && !isFinalMidWordToken && !followedByCallOrAssign {
+                if !openClosers.isEmpty
+                    && openClosers.count <= maxNestingDepth
+                    && !isFinalMidWordToken
+                    && !followedByCallOrAssign
+                {
                     checkpoints.append((idx, Array(openClosers.reversed())))
                 }
             case .comma, .equals, .colon:
+                break
+            }
+            if openClosers.count > maxNestingDepth {
                 break
             }
         }
@@ -1648,26 +1655,24 @@ public enum OpenUIParser {
         case "Tabs":
             let rawItems = arg(node, index: 0, keys: ["items", "tabs"])?.arrayValue ?? []
             var tabs: [OpenUITabItem] = []
-            for item in rawItems {
+            for (descriptorIndex, item) in rawItems.enumerated() {
                 if let map = item.objectMap {
-                    let tabIndex = tabs.count
-                    let label = firstString(in: map, fallbackKeys: ["label", "title"]) ?? "Tab \(tabIndex + 1)"
+                    let label = firstString(in: map, fallbackKeys: ["label", "title"]) ?? "Tab \(descriptorIndex + 1)"
                     let contentRaw = map["content"] ?? map["children"] ?? map["view"]
                     let children = try buildChildren(from: contentRaw, bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget, allowMissingReferences: allowMissingReferences)
                     if allowMissingReferences && children.isEmpty && contentRaw != nil {
                         continue
                     }
                     let content: OpenUIElement = children.count == 1 ? children[0] : .stack(children: children, spacing: nil)
-                    tabs.append(OpenUITabItem(index: tabIndex, label: label, content: content))
+                    tabs.append(OpenUITabItem(index: descriptorIndex, label: label, content: content))
                 } else if let arr = item.arrayValue, arr.count >= 2 {
-                    let tabIndex = tabs.count
-                    let label = arr[0].stringValue ?? "Tab \(tabIndex + 1)"
+                    let label = arr[0].stringValue ?? "Tab \(descriptorIndex + 1)"
                     let children = try buildChildren(from: arr[1], bindings: bindings, activeStack: activeStack, depth: depth + 1, budget: &budget, allowMissingReferences: allowMissingReferences)
                     if allowMissingReferences && children.isEmpty {
                         continue
                     }
                     let content: OpenUIElement = children.count == 1 ? children[0] : .stack(children: children, spacing: nil)
-                    tabs.append(OpenUITabItem(index: tabIndex, label: label, content: content))
+                    tabs.append(OpenUITabItem(index: descriptorIndex, label: label, content: content))
                 }
             }
             return .tabs(items: tabs)

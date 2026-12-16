@@ -285,5 +285,19 @@ struct OpenUIAndHighlightingTests {
             let finalStreamed = try #require(OpenUIParser.parseStreaming(program))
             #expect(finalStreamed == finalStrict)
         }
+
+        // Tabs retain original descriptor index when an earlier tab's reference has not yet streamed
+        let partialTabs = """
+        b = Text("Ready B")
+        c = Text("Ready C")
+        root = Tabs([{ label: "A", content: a }, { label: "B", content: b }, { label: "C", content: c }])
+        """
+        let streamedTabs = try #require(OpenUIParser.parseStreaming(partialTabs))
+        if case .tabs(let items) = streamedTabs.root {
+            #expect(items.map(\.index) == [1, 2])
+            #expect(items.map(\.label) == ["B", "C"])
+        } else {
+            Issue.record("Expected Tabs root")
+        }
     }
 }

@@ -743,18 +743,21 @@ private struct OpenUITabsView: View {
     let interactiveContext: OpenUIInteractiveContext?
     let path: String
 
-    @State private var selectedOffset: Int = 0
+    @State private var selectedTabIndex: Int?
 
     var body: some View {
         if !items.isEmpty {
-            let clamped = min(max(0, selectedOffset), items.count - 1)
+            let activeOffset = selectedTabIndex.flatMap { id in
+                items.firstIndex(where: { $0.index == id })
+            } ?? 0
+            let activeItem = items[activeOffset]
             VStack(alignment: .leading, spacing: 10) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(Array(items.enumerated()), id: \.offset) { offset, item in
-                            let isSelected = offset == clamped
+                        ForEach(items) { item in
+                            let isSelected = item.index == activeItem.index
                             Button {
-                                selectedOffset = offset
+                                selectedTabIndex = item.index
                             } label: {
                                 Text(item.label)
                                     .font(.caption.weight(isSelected ? .semibold : .medium))
@@ -780,9 +783,9 @@ private struct OpenUITabsView: View {
                 }
 
                 OpenUIElementView(
-                    element: items[clamped].content,
+                    element: activeItem.content,
                     interactiveContext: interactiveContext,
-                    path: "\(path).tab\(clamped)"
+                    path: "\(path).tab\(activeItem.index)"
                 )
             }
         }
@@ -877,16 +880,24 @@ private struct OpenUIBadgePill: View {
 }
 
 private struct OpenUITableView: View {
+    private static let maxRenderedColumns = 32
+    private static let maxRenderedRows = 200
+
     let headers: [String]
     let rows: [[String]]
     let caption: String?
 
-    private var columnCount: Int {
-        max(headers.count, rows.map(\.count).max() ?? 0)
+    private var cappedHeaders: ArraySlice<String> {
+        headers.prefix(Self.maxRenderedColumns)
+    }
+
+    private var cappedRows: ArraySlice<[String]> {
+        rows.prefix(Self.maxRenderedRows)
     }
 
     private var maxCellWidth: CGFloat {
-        columnCount <= 2 ? 265 : 215
+        let widest = max(cappedHeaders.count, cappedRows.map { min(Self.maxRenderedColumns, $0.count) }.max() ?? 0)
+        return widest <= 2 ? 265 : 215
     }
 
     var body: some View {
@@ -899,9 +910,9 @@ private struct OpenUITableView: View {
 
             ScrollView(.horizontal, showsIndicators: true) {
                 Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
-                    if !headers.isEmpty {
+                    if !cappedHeaders.isEmpty {
                         GridRow(alignment: .top) {
-                            ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
+                            ForEach(Array(cappedHeaders.enumerated()), id: \.offset) { _, header in
                                 CappedWidthCellLayout(maxWidth: maxCellWidth) {
                                     MarkdownInlineFormatter.text(
                                         header,
@@ -917,14 +928,15 @@ private struct OpenUITableView: View {
                             .gridCellUnsizedAxes(.horizontal)
                     }
 
-                    ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
+                    ForEach(Array(cappedRows.enumerated()), id: \.offset) { rowIdx, row in
                         if rowIdx > 0 {
                             Divider()
                                 .overlay(KorgiTheme.border.opacity(0.4))
                                 .gridCellUnsizedAxes(.horizontal)
                         }
+                        let rowCellCount = min(Self.maxRenderedColumns, max(cappedHeaders.count, row.count))
                         GridRow(alignment: .top) {
-                            ForEach(0..<columnCount, id: \.self) { col in
+                            ForEach(0..<rowCellCount, id: \.self) { col in
                                 let rawCell = col < row.count ? row[col] : ""
                                 CappedWidthCellLayout(maxWidth: maxCellWidth) {
                                     MarkdownInlineFormatter.text(

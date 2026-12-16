@@ -561,6 +561,7 @@ final class ChatViewModel {
 
     private let controller: AppSessionController
     private var streamTask: Task<Void, Never>?
+    private var goalSyncTask: Task<Void, Never>?
     private var titlePollTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
     private var highlightClearTask: Task<Void, Never>?
@@ -688,8 +689,14 @@ final class ChatViewModel {
         }
         if !isIncognito {
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.controller.markNotificationsRead(forChatId: self.chatId)
+                guard let self,
+                      !Task.isCancelled,
+                      self.chatId == openingChatId,
+                      self.chatGeneration == startGeneration
+                else {
+                    return
+                }
+                await self.controller.markNotificationsRead(forChatId: openingChatId)
             }
         }
         await reloadChatAndAttachIfActive()
@@ -711,6 +718,8 @@ final class ChatViewModel {
     func disconnectStream() {
         streamTask?.cancel()
         streamTask = nil
+        goalSyncTask?.cancel()
+        goalSyncTask = nil
         streamAttachGeneration += 1
         isStreaming = false
     }
@@ -838,6 +847,8 @@ final class ChatViewModel {
 
     func applyGoalUpdated(_ signal: RealtimeGoalUpdatedSignal) {
         guard signal.chatId == chatId else { return }
+        let expectedGeneration = chatGeneration
+        let expectedChatId = chatId
         if let goal = signal.goal {
             let previousStatus = activeGoal?.status
             let shouldAttachNextSegment = goal.status == .active && !isStreaming && isExistingChat
@@ -847,12 +858,28 @@ final class ChatViewModel {
                 && isExistingChat
             applyLiveGoalDetail(goal)
             if shouldAttachNextSegment {
-                Task { @MainActor [weak self] in
-                    await self?.attachIfActiveRun()
+                goalSyncTask?.cancel()
+                goalSyncTask = Task { @MainActor [weak self] in
+                    guard let self,
+                          !Task.isCancelled,
+                          self.chatGeneration == expectedGeneration,
+                          self.chatId == expectedChatId
+                    else {
+                        return
+                    }
+                    await self.attachIfActiveRun()
                 }
             } else if shouldRefreshCompletedTurn {
-                Task { @MainActor [weak self] in
-                    await self?.fetchStoredChat(keepStreamingErrorOnFailure: false)
+                goalSyncTask?.cancel()
+                goalSyncTask = Task { @MainActor [weak self] in
+                    guard let self,
+                          !Task.isCancelled,
+                          self.chatGeneration == expectedGeneration,
+                          self.chatId == expectedChatId
+                    else {
+                        return
+                    }
+                    await self.fetchStoredChat(keepStreamingErrorOnFailure: false)
                 }
             }
             return
@@ -870,8 +897,16 @@ final class ChatViewModel {
         }
 
         if let goalId = signal.goalId, !goalId.isEmpty {
-            Task { @MainActor [weak self] in
-                await self?.refreshGoalDetail(id: goalId)
+            goalSyncTask?.cancel()
+            goalSyncTask = Task { @MainActor [weak self] in
+                guard let self,
+                      !Task.isCancelled,
+                      self.chatGeneration == expectedGeneration,
+                      self.chatId == expectedChatId
+                else {
+                    return
+                }
+                await self.refreshGoalDetail(id: goalId)
             }
         }
     }
@@ -1862,8 +1897,15 @@ final class ChatViewModel {
         let startChatGeneration = chatGeneration
         streamTask?.cancel()
         streamAttachGeneration += 1
+        let expectedStreamGeneration = streamAttachGeneration
         streamTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self,
+                  !Task.isCancelled,
+                  self.chatGeneration == startChatGeneration,
+                  self.streamAttachGeneration == expectedStreamGeneration
+            else {
+                return
+            }
             var serverAcceptedNewChat = false
             do {
                 let connection = try await self.controller.streamClient.sendMessage(
@@ -1914,8 +1956,16 @@ final class ChatViewModel {
                         self.dismissedTerminalGoalId = nil
                         self.activeGoalId = goalId
                         self.activeGoalStatus = GoalStatus.active.rawValue
-                        Task { @MainActor [weak self] in
-                            await self?.refreshGoalDetail(id: goalId)
+                        self.goalSyncTask?.cancel()
+                        self.goalSyncTask = Task { @MainActor [weak self] in
+                            guard let self,
+                                  !Task.isCancelled,
+                                  self.chatGeneration == startChatGeneration,
+                                  self.chatId == initiatingChatId
+                            else {
+                                return
+                            }
+                            await self.refreshGoalDetail(id: goalId)
                         }
                     } else {
                         self.activeGoalId = goalId
@@ -2577,10 +2627,18 @@ final class ChatViewModel {
         )
         isStreaming = true
 
+        let startChatGeneration = chatGeneration
         streamTask?.cancel()
         streamAttachGeneration += 1
+        let expectedStreamGeneration = streamAttachGeneration
         streamTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self,
+                  !Task.isCancelled,
+                  self.chatGeneration == startChatGeneration,
+                  self.streamAttachGeneration == expectedStreamGeneration
+            else {
+                return
+            }
             do {
                 let connection = try await self.controller.streamClient.resumeRun(runId: runId)
                 self.isOffline = false
@@ -3040,7 +3098,13 @@ final class ChatViewModel {
         streamAttachGeneration += 1
         let expectedStreamGeneration = streamAttachGeneration
         streamTask = Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self,
+                  !Task.isCancelled,
+                  self.chatGeneration == startChatGeneration,
+                  self.streamAttachGeneration == expectedStreamGeneration
+            else {
+                return
+            }
             do {
                 let connection = try await self.controller.streamClient.attachStream(
                     chatId: initiatingChatId,
@@ -3318,8 +3382,18 @@ final class ChatViewModel {
         controller.updateLocalChatGoalStatus(chatId: chatId, goal: nil)
 
         if let knownGoalId, !knownGoalId.isEmpty {
-            Task { @MainActor [weak self] in
-                await self?.refreshGoalDetail(id: knownGoalId)
+            let expectedGeneration = chatGeneration
+            let expectedChatId = chatId
+            goalSyncTask?.cancel()
+            goalSyncTask = Task { @MainActor [weak self] in
+                guard let self,
+                      !Task.isCancelled,
+                      self.chatGeneration == expectedGeneration,
+                      self.chatId == expectedChatId
+                else {
+                    return
+                }
+                await self.refreshGoalDetail(id: knownGoalId)
             }
         }
     }

@@ -154,22 +154,20 @@ public enum MarkdownBlockParser {
                 continue
             }
 
-            // Setext H1 (`Title\n===`)
-            if index + 1 < lines.count,
-               isSetextH1Underline(lines[index + 1].trimmingCharacters(in: .whitespaces))
-            {
-                blocks.append(.heading(level: 1, text: trimmed))
-                index += 2
-                continue
-            }
-
-            // Paragraph (collect until blank line or next block opener)
+            // Paragraph (collect until blank line, Setext H1 underline, or next block opener)
             var paragraphLines: [String] = [trimmed]
             index += 1
+            var promotedToSetextH1 = false
             while index < lines.count {
                 let nextLine = lines[index]
                 let nextLeadingTrimmed = String(nextLine.drop(while: { $0 == " " || $0 == "\t" }))
                 let nextTrimmed = nextLeadingTrimmed.trimmingCharacters(in: .whitespaces)
+                if isSetextH1Underline(nextTrimmed) {
+                    blocks.append(.heading(level: 1, text: paragraphLines.joined(separator: "\n")))
+                    index += 1
+                    promotedToSetextH1 = true
+                    break
+                }
                 if nextTrimmed.isEmpty
                     || nextTrimmed.hasPrefix("```")
                     || nextTrimmed.hasPrefix("~~~")
@@ -184,7 +182,9 @@ public enum MarkdownBlockParser {
                 paragraphLines.append(nextTrimmed)
                 index += 1
             }
-            blocks.append(.paragraph(paragraphLines.joined(separator: "\n")))
+            if !promotedToSetextH1 {
+                blocks.append(.paragraph(paragraphLines.joined(separator: "\n")))
+            }
         }
 
         return blocks
@@ -265,7 +265,8 @@ public enum MarkdownBlockParser {
                     }
                 }
 
-                let level = min(4, indentColumns.count - 1)
+                let logicalLevel = indentColumns.count - 1
+                let displayLevel = min(4, logicalLevel)
                 let marker: MarkdownListMarker
                 switch match.rawMarkerKind {
                 case .bullet:
@@ -274,20 +275,20 @@ public enum MarkdownBlockParser {
                     marker = .task(isChecked: checked)
                 case .ordered(let rawNumber):
                     let resolvedNumber: Int
-                    if let expected = nextOrderedByLevel[level] {
+                    if let expected = nextOrderedByLevel[logicalLevel] {
                         // Support both lazy `1. / 1. / 1.` Markdown and explicit `2. / 3.` numbering.
                         resolvedNumber = (rawNumber == 1 && expected > 1) ? expected : rawNumber
                     } else {
                         resolvedNumber = rawNumber
                     }
-                    nextOrderedByLevel[level] = resolvedNumber + 1
+                    nextOrderedByLevel[logicalLevel] = resolvedNumber + 1
                     marker = .ordered(resolvedNumber)
                 }
 
                 built.append(
                     MutableItem(
                         marker: marker,
-                        indentLevel: level,
+                        indentLevel: displayLevel,
                         contentColumn: match.contentColumn,
                         lines: [match.text]
                     )
@@ -349,7 +350,7 @@ public enum MarkdownBlockParser {
                 if let (checked, taskText) = parseTaskPrefix(body) {
                     return RawListMatch(
                         leadingSpaces: leading,
-                        contentColumn: leading + 6,
+                        contentColumn: leading + 2,
                         rawMarkerKind: .task(checked),
                         text: taskText
                     )
@@ -404,7 +405,7 @@ public enum MarkdownBlockParser {
         let hashes = leadingTrimmed.prefix(while: { $0 == "#" }).count
         guard (1...6).contains(hashes) else { return nil }
         let rest = leadingTrimmed.dropFirst(hashes)
-        guard rest.first == " " || rest.first == "\t" else { return nil }
+        guard rest.isEmpty || rest.first == " " || rest.first == "\t" else { return nil }
         var text = rest.trimmingCharacters(in: .whitespaces)
         // Strip optional CommonMark closing `#` sequence when preceded by whitespace.
         if text.hasSuffix("#") {
@@ -447,8 +448,19 @@ public enum MarkdownBlockParser {
     private static func splitTableRow(_ line: String) -> [String] {
         var trimmed = line.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("|") { trimmed.removeFirst() }
-        if trimmed.hasSuffix("|") && !trimmed.hasSuffix("\\|") {
-            trimmed.removeLast()
+        if trimmed.hasSuffix("|") {
+            let beforePipe = trimmed.dropLast()
+            var trailingBackslashes = 0
+            for ch in beforePipe.reversed() {
+                if ch == "\\" {
+                    trailingBackslashes += 1
+                } else {
+                    break
+                }
+            }
+            if trailingBackslashes.isMultiple(of: 2) {
+                trimmed.removeLast()
+            }
         }
 
         var cells: [String] = []
@@ -457,8 +469,8 @@ public enum MarkdownBlockParser {
         while let ch = iterator.next() {
             if ch == "\\" {
                 if let next = iterator.next() {
-                    if next == "|" {
-                        current.append("|")
+                    if next == "|" || next == "\\" {
+                        current.append(next)
                     } else {
                         current.append("\\")
                         current.append(next)

@@ -77,6 +77,9 @@ public final class KorgiHTTPClient: Sendable {
         request.setValue(multipart.contentTypeHeader, forHTTPHeaderField: "Content-Type")
         request.setValue(String(bodyData.count), forHTTPHeaderField: "Content-Length")
 
+        if Task.isCancelled {
+            throw .transport(.cancelled, description: "Cancelled")
+        }
         let data: Data
         let urlResponse: URLResponse
         do {
@@ -168,6 +171,9 @@ public final class KorgiHTTPClient: Sendable {
         serverURL: ServerURL,
         responseType: Response.Type
     ) async throws(KorgiAPIError) -> Response {
+        if Task.isCancelled {
+            throw .transport(.cancelled, description: "Cancelled")
+        }
         let data: Data
         let urlResponse: URLResponse
         do {

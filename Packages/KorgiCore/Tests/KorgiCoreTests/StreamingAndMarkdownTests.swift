@@ -240,9 +240,30 @@ struct StreamingAndMarkdownTests {
             ),
         ])
 
-        // Mid-stream openers should not flash raw "#" or "-" paragraphs
+        // Mid-stream openers should not flash raw "#" or "-" paragraphs, while "#tag" remains a paragraph
+        #expect(MarkdownBlockParser.parse("#") == [.heading(level: 1, text: "")])
         #expect(MarkdownBlockParser.parse("# ") == [.heading(level: 1, text: "")])
+        #expect(MarkdownBlockParser.parse("#tag") == [.paragraph("#tag")])
         #expect(MarkdownBlockParser.parse("- ") == [.list([MarkdownListItem(marker: .bullet, indentLevel: 0, text: "")])])
         #expect(MarkdownBlockParser.parse("1. ") == [.list([MarkdownListItem(marker: .ordered(1), indentLevel: 0, text: "")])])
+
+        // Wrapped Setext H1, task continuation lines, and closing table pipe escape parity
+        let edgeMd = """
+        Quarterly
+        report
+        ===
+
+        - [x] Ship
+          after review
+
+        | Path | Literal |
+        | --- | --- |
+        | C:\\\\| Tail \\|
+        """
+        #expect(MarkdownBlockParser.parse(edgeMd) == [
+            .heading(level: 1, text: "Quarterly\nreport"),
+            .list([MarkdownListItem(marker: .task(isChecked: true), indentLevel: 0, text: "Ship\nafter review")]),
+            .table(headers: ["Path", "Literal"], rows: [["C:\\", "Tail |"]]),
+        ])
     }
 }
