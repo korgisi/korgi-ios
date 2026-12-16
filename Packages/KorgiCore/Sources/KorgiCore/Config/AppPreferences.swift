@@ -204,6 +204,13 @@ public final class UserDefaultsAppPreferencesStore: AppPreferencesStorage, @unch
             {
                 return parsed
             }
+            if mirrorToStandardDefaults,
+               let legacy = UserDefaults.standard.string(forKey: Self.languageKey),
+               let parsed = AppLanguage(rawValue: legacy)
+            {
+                defaults.set(parsed.rawValue, forKey: Self.languageKey)
+                return parsed
+            }
             return nil
         }
     }

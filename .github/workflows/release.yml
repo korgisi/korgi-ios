@@ -50,10 +50,14 @@ jobs:
 
       - name: Resolve build number
         id: build
+        env:
+          INPUT_BUILD_NUMBER: ${{ inputs.build_number }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          BUILD_NUMBER="${{ inputs.build_number }}"
-          if [ -z "$BUILD_NUMBER" ]; then
-            BUILD_NUMBER="${{ github.run_number }}"
+          BUILD_NUMBER="${INPUT_BUILD_NUMBER:-$RUN_NUMBER}"
+          if [[ ! "$BUILD_NUMBER" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::Invalid build_number '$BUILD_NUMBER'. Expected 1 to 3 dot-separated non-negative integers (e.g. 42 or 1.0.42)."
+            exit 1
           fi
           echo "number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "Using CURRENT_PROJECT_VERSION=${BUILD_NUMBER}"
@@ -112,6 +116,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          BUILD_NUMBER: ${{ steps.build.outputs.number }}
         run: |
           xcodebuild archive \
             -project Korgi.xcodeproj \
@@ -120,7 +125,7 @@ jobs:
             -destination "generic/platform=iOS" \
             -archivePath "$ARCHIVE_PATH" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            CURRENT_PROJECT_VERSION="${{ steps.build.outputs.number }}" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$ASC_KEY_ID" \
