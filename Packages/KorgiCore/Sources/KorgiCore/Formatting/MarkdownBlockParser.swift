@@ -469,8 +469,8 @@ public enum MarkdownBlockParser {
         while let ch = iterator.next() {
             if ch == "\\" {
                 if let next = iterator.next() {
-                    if next == "|" || next == "\\" {
-                        current.append(next)
+                    if next == "|" {
+                        current.append("|")
                     } else {
                         current.append("\\")
                         current.append(next)

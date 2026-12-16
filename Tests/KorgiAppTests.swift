@@ -7837,4 +7837,174 @@ struct ChatTruthAndReconciliationTests {
         // Latched initial anchor stays true even after consuming pendingScrollTarget.
         #expect(bookmarkedVM.startedWithCustomScrollTarget)
     }
+
+    @Test("Pre-dispatch send cancellation rolls back optimistic message and speculative chat while rapid metadata goal updates preserve lifecycle attach")
+    @MainActor
+    func preDispatchCancellationRollbackAndGoalTaskSeparation() async throws {
+        let postAttempts = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let streamAttachAttempts = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let goalDetailFetches = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            if request.httpMethod == "POST", request.url?.path.hasSuffix("/messages") == true {
+                postAttempts.withLock { $0 += 1 }
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-goal-sep/stream" {
+                streamAttachAttempts.withLock { $0 += 1 }
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream"]
+                    )!,
+                    Data("data: [DONE]\n\n".utf8)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-goal-sep" {
+                let json = """
+                {
+                  "id": "chat-goal-sep",
+                  "title": "Goal Chat",
+                  "modelId": "moonshotai/kimi-k2",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:01:00Z",
+                  "messages": [],
+                  "queuedMessages": [],
+                  "todos": [],
+                  "pendingRequests": [],
+                  "answeredRequests": [],
+                  "activeGoal": null
+                }
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(json.utf8)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/goals/goal-sep-1" {
+                goalDetailFetches.withLock { $0 += 1 }
+                let json = """
+                {
+                  "id": "goal-sep-1",
+                  "chatId": "chat-goal-sep",
+                  "objective": "Verify separation",
+                  "status": "active",
+                  "maxCostUsd": 5.0,
+                  "maxSteps": 100,
+                  "maxDurationSeconds": 3600,
+                  "costUsd": 0.1,
+                  "totalSteps": 2,
+                  "totalTokens": 500,
+                  "runsCount": 1,
+                  "stagnantRuns": 0,
+                  "elapsedSeconds": 10,
+                  "startedAt": "2026-12-16T10:00:00Z",
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:00:10Z"
+                }
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(json.utf8)
+                )
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        // 1. Pre-dispatch cancellation on a brand-new chat rolls back speculative sidebar chat and pending user message
+        let newChatVM = ChatViewModel(controller: controller)
+        let speculativeChatId = newChatVM.chatId
+        newChatVM.composerText = "Draft before backgrounding"
+        let cancelledTaskRef: Task<Void, Never>?
+        await newChatVM.sendCurrentMessage()
+        cancelledTaskRef = newChatVM.activeStreamTaskForTesting
+        // Disconnect immediately on the same actor turn before streamTask executes its body
+        newChatVM.disconnectStream()
+        await cancelledTaskRef?.value
+
+        #expect(postAttempts.withLock { $0 } == 0)
+        #expect(controller.pendingUserMessages(for: speculativeChatId).isEmpty)
+        #expect(!controller.cachedChatList.allItems.contains(where: { $0.id == speculativeChatId }))
+        #expect(!controller.isChatRunning(speculativeChatId))
+        #expect(newChatVM.pendingUserMessages.isEmpty)
+        #expect(!newChatVM.isExistingChat)
+        #expect(newChatVM.streamingTurn == nil)
+        #expect(newChatVM.composerText == "Draft before backgrounding")
+
+        // 2. Rapid metadata-only goal.updated right after active goal transition does not cancel lifecycle attach
+        let now = Date(timeIntervalSince1970: 1_797_424_800)
+        let goalVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-goal-sep",
+                title: "Goal Chat",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: []
+            )
+        )
+        defer { goalVM.resetForNewChat() }
+
+        let activeGoal = GoalDetail(
+            id: "goal-sep-1",
+            chatId: "chat-goal-sep",
+            objective: "Verify separation",
+            status: .active,
+            maxCostUsd: 5.0,
+            maxSteps: 100,
+            maxDurationSeconds: 3600,
+            startedAt: now,
+            createdAt: now,
+            updatedAt: now
+        )
+        goalVM.applyGoalUpdated(
+            RealtimeGoalUpdatedSignal(
+                chatId: "chat-goal-sep",
+                goalId: "goal-sep-1",
+                status: "active",
+                goal: activeGoal,
+                nonce: UUID()
+            )
+        )
+        // Immediately fire metadata-only goal.updated before the deferred attach task runs
+        goalVM.applyGoalUpdated(
+            RealtimeGoalUpdatedSignal(
+                chatId: "chat-goal-sep",
+                goalId: "goal-sep-1",
+                status: "active",
+                goal: nil,
+                nonce: UUID()
+            )
+        )
+
+        for _ in 0..<50 {
+            if streamAttachAttempts.withLock({ $0 }) >= 1 && goalDetailFetches.withLock({ $0 }) >= 1 {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        await goalVM.waitForActiveStream()
+
+        #expect(streamAttachAttempts.withLock { $0 } >= 1)
+        #expect(goalDetailFetches.withLock { $0 } >= 1)
+    }
 }

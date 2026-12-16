@@ -256,14 +256,14 @@ struct StreamingAndMarkdownTests {
         - [x] Ship
           after review
 
-        | Path | Literal |
-        | --- | --- |
-        | C:\\\\| Tail \\|
+        | Path | Regex | Literal |
+        | --- | --- | --- |
+        | C:\\\\| `\\\\d+` | Tail \\|
         """
         #expect(MarkdownBlockParser.parse(edgeMd) == [
             .heading(level: 1, text: "Quarterly\nreport"),
             .list([MarkdownListItem(marker: .task(isChecked: true), indentLevel: 0, text: "Ship\nafter review")]),
-            .table(headers: ["Path", "Literal"], rows: [["C:\\", "Tail |"]]),
+            .table(headers: ["Path", "Regex", "Literal"], rows: [["C:\\\\", "`\\\\d+`", "Tail |"]]),
         ])
     }
 }

@@ -896,8 +896,17 @@ public enum OpenUIParser {
 
     private static func isRenderableDuringStreaming(_ element: OpenUIElement) -> Bool {
         switch element {
-        case .stack(let children, _), .row(let children, _), .card(_, _, _, let children), .details(_, let children, _):
+        case .stack(let children, _), .row(let children, _):
             return children.contains(where: isRenderableDuringStreaming)
+        case .card(let title, let subtitle, let badge, let children):
+            let hasHeader = [title, subtitle, badge].contains {
+                guard let value = $0 else { return false }
+                return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            return hasHeader || children.contains(where: isRenderableDuringStreaming)
+        case .details(let summary, let children, _):
+            return !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || children.contains(where: isRenderableDuringStreaming)
         case .tabs(let items):
             return items.contains { isRenderableDuringStreaming($0.content) }
         case .text(let content, _):
@@ -908,8 +917,10 @@ public enum OpenUIParser {
             return (title?.isEmpty == false) || !message.isEmpty
         case .keyValue(let items):
             return !items.isEmpty
-        case .table(_, let rows, _):
-            return !rows.isEmpty
+        case .table(let headers, let rows, let caption):
+            let hasHeaders = headers.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            let hasCaption = !(caption?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            return hasHeaders || !rows.isEmpty || hasCaption
         case .stat(let label, let value, _, _):
             return !label.isEmpty && !value.isEmpty
         case .progress(let label, _, _, _):

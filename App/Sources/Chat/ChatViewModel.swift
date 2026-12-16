@@ -561,7 +561,8 @@ final class ChatViewModel {
 
     private let controller: AppSessionController
     private var streamTask: Task<Void, Never>?
-    private var goalSyncTask: Task<Void, Never>?
+    private var goalLifecycleTask: Task<Void, Never>?
+    private var goalMetadataTask: Task<Void, Never>?
     private var titlePollTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
     private var highlightClearTask: Task<Void, Never>?
@@ -718,8 +719,10 @@ final class ChatViewModel {
     func disconnectStream() {
         streamTask?.cancel()
         streamTask = nil
-        goalSyncTask?.cancel()
-        goalSyncTask = nil
+        goalLifecycleTask?.cancel()
+        goalLifecycleTask = nil
+        goalMetadataTask?.cancel()
+        goalMetadataTask = nil
         streamAttachGeneration += 1
         isStreaming = false
     }
@@ -858,8 +861,8 @@ final class ChatViewModel {
                 && isExistingChat
             applyLiveGoalDetail(goal)
             if shouldAttachNextSegment {
-                goalSyncTask?.cancel()
-                goalSyncTask = Task { @MainActor [weak self] in
+                goalLifecycleTask?.cancel()
+                goalLifecycleTask = Task { @MainActor [weak self] in
                     guard let self,
                           !Task.isCancelled,
                           self.chatGeneration == expectedGeneration,
@@ -870,8 +873,8 @@ final class ChatViewModel {
                     await self.attachIfActiveRun()
                 }
             } else if shouldRefreshCompletedTurn {
-                goalSyncTask?.cancel()
-                goalSyncTask = Task { @MainActor [weak self] in
+                goalLifecycleTask?.cancel()
+                goalLifecycleTask = Task { @MainActor [weak self] in
                     guard let self,
                           !Task.isCancelled,
                           self.chatGeneration == expectedGeneration,
@@ -897,8 +900,8 @@ final class ChatViewModel {
         }
 
         if let goalId = signal.goalId, !goalId.isEmpty {
-            goalSyncTask?.cancel()
-            goalSyncTask = Task { @MainActor [weak self] in
+            goalMetadataTask?.cancel()
+            goalMetadataTask = Task { @MainActor [weak self] in
                 guard let self,
                       !Task.isCancelled,
                       self.chatGeneration == expectedGeneration,
@@ -1899,15 +1902,15 @@ final class ChatViewModel {
         streamAttachGeneration += 1
         let expectedStreamGeneration = streamAttachGeneration
         streamTask = Task { @MainActor [weak self] in
-            guard let self,
-                  !Task.isCancelled,
-                  self.chatGeneration == startChatGeneration,
-                  self.streamAttachGeneration == expectedStreamGeneration
-            else {
-                return
-            }
+            guard let self else { return }
             var serverAcceptedNewChat = false
             do {
+                if Task.isCancelled
+                    || self.chatGeneration != startChatGeneration
+                    || self.streamAttachGeneration != expectedStreamGeneration
+                {
+                    throw KorgiAPIError.transport(.cancelled, description: "Request cancelled before send")
+                }
                 let connection = try await self.controller.streamClient.sendMessage(
                     chatId: initiatingChatId,
                     request: request
@@ -1956,8 +1959,8 @@ final class ChatViewModel {
                         self.dismissedTerminalGoalId = nil
                         self.activeGoalId = goalId
                         self.activeGoalStatus = GoalStatus.active.rawValue
-                        self.goalSyncTask?.cancel()
-                        self.goalSyncTask = Task { @MainActor [weak self] in
+                        self.goalMetadataTask?.cancel()
+                        self.goalMetadataTask = Task { @MainActor [weak self] in
                             guard let self,
                                   !Task.isCancelled,
                                   self.chatGeneration == startChatGeneration,
@@ -2018,7 +2021,40 @@ final class ChatViewModel {
                         expectedSessionGeneration: startSessionGeneration
                     )
                 }
-                guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
+                guard self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
+                    return
+                }
+                if Task.isCancelled {
+                    if !serverAcceptedNewChat {
+                        if insertedOptimisticChat && !self.hasLoadedChatFromServer && !self.isStreaming {
+                            self.isExistingChat = false
+                        }
+                        if !pendingQuestionsToAnswer.isEmpty {
+                            self.requestMutationVersion += 1
+                            self.pendingRequests = previousPendingRequests
+                            self.locallyAnsweredRequests = previousLocallyAnswered
+                            self.requestSubmissionStates = previousSubmissionStates
+                            self.questionDrafts = previousQuestionDrafts
+                            self.openUIDrafts = previousOpenUIDrafts
+                            if !wasAnsweringWaitingRun {
+                                self.controller.updateLocalChatWaitingState(
+                                    chatId: initiatingChatId,
+                                    waitingRunId: previousWaitingRunId
+                                )
+                            }
+                        }
+                        self.pendingUserMessageEntries.removeAll { $0.message.id == freshMessageId }
+                        if self.composerText.isEmpty && !text.isEmpty {
+                            self.composerText = text
+                        }
+                        if !self.isStreaming && self.streamTask == nil {
+                            let expectedRunId = previousWaitingRunId ?? freshMessageId
+                            if self.streamingTurn?.runId == expectedRunId {
+                                self.streamingTurn = nil
+                                self.activeRunId = nil
+                            }
+                        }
+                    }
                     return
                 }
                 if insertedOptimisticChat && !serverAcceptedNewChat {
@@ -2054,19 +2090,54 @@ final class ChatViewModel {
                         )
                     }
                 }
-                if insertedOptimisticChat && !serverAcceptedNewChat {
-                    self.controller.removePendingChat(
-                        id: initiatingChatId,
-                        expectedSessionGeneration: startSessionGeneration
-                    )
-                    if self.controller.currentAuthSessionGeneration == startSessionGeneration {
+                if !serverAcceptedNewChat, self.controller.currentAuthSessionGeneration == startSessionGeneration {
+                    if insertedOptimisticChat || Task.isCancelled {
                         self.controller.removePendingUserMessage(
                             chatId: initiatingChatId,
                             messageId: freshMessageId
                         )
                     }
                 }
-                guard !Task.isCancelled, self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
+                if insertedOptimisticChat && !serverAcceptedNewChat {
+                    self.controller.removePendingChat(
+                        id: initiatingChatId,
+                        expectedSessionGeneration: startSessionGeneration
+                    )
+                }
+                guard self.chatGeneration == startChatGeneration, self.chatId == initiatingChatId else {
+                    return
+                }
+                if Task.isCancelled {
+                    if !serverAcceptedNewChat {
+                        if insertedOptimisticChat && !self.hasLoadedChatFromServer && !self.isStreaming {
+                            self.isExistingChat = false
+                        }
+                        if !pendingQuestionsToAnswer.isEmpty {
+                            self.requestMutationVersion += 1
+                            self.pendingRequests = previousPendingRequests
+                            self.locallyAnsweredRequests = previousLocallyAnswered
+                            self.requestSubmissionStates = previousSubmissionStates
+                            self.questionDrafts = previousQuestionDrafts
+                            self.openUIDrafts = previousOpenUIDrafts
+                            if !wasAnsweringWaitingRun {
+                                self.controller.updateLocalChatWaitingState(
+                                    chatId: initiatingChatId,
+                                    waitingRunId: previousWaitingRunId
+                                )
+                            }
+                        }
+                        self.pendingUserMessageEntries.removeAll { $0.message.id == freshMessageId }
+                        if self.composerText.isEmpty && !text.isEmpty {
+                            self.composerText = text
+                        }
+                        if !self.isStreaming && self.streamTask == nil {
+                            let expectedRunId = previousWaitingRunId ?? freshMessageId
+                            if self.streamingTurn?.runId == expectedRunId {
+                                self.streamingTurn = nil
+                                self.activeRunId = nil
+                            }
+                        }
+                    }
                     return
                 }
                 if insertedOptimisticChat && !serverAcceptedNewChat {
@@ -3384,8 +3455,8 @@ final class ChatViewModel {
         if let knownGoalId, !knownGoalId.isEmpty {
             let expectedGeneration = chatGeneration
             let expectedChatId = chatId
-            goalSyncTask?.cancel()
-            goalSyncTask = Task { @MainActor [weak self] in
+            goalMetadataTask?.cancel()
+            goalMetadataTask = Task { @MainActor [weak self] in
                 guard let self,
                       !Task.isCancelled,
                       self.chatGeneration == expectedGeneration,

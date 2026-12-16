@@ -299,5 +299,21 @@ struct OpenUIAndHighlightingTests {
         } else {
             Issue.record("Expected Tabs root")
         }
+
+        // Childless containers with visible titles/headers remain visible during bottom-up streaming
+        let bottomUpTitledCard = """
+        a = Card("Summary Header")
+        b = Text("Ready detail")
+        """
+        let streamedTitled = try #require(OpenUIParser.parseStreaming(bottomUpTitledCard))
+        #expect(
+            streamedTitled.root == .stack(
+                children: [
+                    .card(title: "Summary Header", subtitle: nil, badge: nil, children: []),
+                    .text(content: "Ready detail", style: .body),
+                ],
+                spacing: nil
+            )
+        )
     }
 }

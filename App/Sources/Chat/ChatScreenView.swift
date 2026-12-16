@@ -859,7 +859,9 @@ struct ChatScreenView: View {
                                 LegacyBottomAnchorModifier(
                                     onAppear: {
                                         isNearBottom = true
-                                        shouldAutoFollowStream = true
+                                        if viewModel.pendingScrollTarget == nil && !hasConsumedCustomScrollTarget {
+                                            shouldAutoFollowStream = true
+                                        }
                                     },
                                     onDisappear: {
                                         guard isContentOverflowing else { return }
@@ -1211,7 +1213,9 @@ struct ChatScreenView: View {
 
         if !overflowing {
             isNearBottom = true
-            shouldAutoFollowStream = true
+            if viewModel.pendingScrollTarget == nil && !hasConsumedCustomScrollTarget {
+                shouldAutoFollowStream = true
+            }
             if wasOverflowing || contentShrank {
                 scrollToVisibleContentAfterShrink(proxy: proxy, animated: true)
             }
@@ -1225,8 +1229,10 @@ struct ChatScreenView: View {
 
         if initialScrolledChatId != viewModel.chatId, !viewModel.visibleStoredMessages.isEmpty {
             initialScrolledChatId = viewModel.chatId
-            shouldAutoFollowStream = true
-            scrollToBottom(proxy: proxy, animated: false)
+            if !hasConsumedCustomScrollTarget {
+                shouldAutoFollowStream = true
+                scrollToBottom(proxy: proxy, animated: false)
+            }
         } else if shouldAutoFollowStream && (!wasOverflowing || shouldSnapToBottom || contentShrank) {
             scrollToBottom(proxy: proxy, animated: false)
         }

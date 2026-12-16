@@ -541,30 +541,21 @@ struct CappedWidthCellLayout: Layout {
 }
 
 private struct MarkdownTableView: View {
-    private static let maxRenderedColumns = 32
-    private static let maxRenderedRows = 200
+    private static let maxSynthesizedPaddingColumns = 32
 
     let headers: [String]
     let rows: [[String]]
 
-    private var cappedHeaders: ArraySlice<String> {
-        headers.prefix(Self.maxRenderedColumns)
-    }
-
-    private var cappedRows: ArraySlice<[String]> {
-        rows.prefix(Self.maxRenderedRows)
-    }
-
     private var maxCellWidth: CGFloat {
-        let widest = max(cappedHeaders.count, cappedRows.map { min(Self.maxRenderedColumns, $0.count) }.max() ?? 0)
-        return widest <= 2 ? 265 : 215
+        let hasThreeOrMoreColumns = headers.count > 2 || rows.contains { $0.count > 2 }
+        return hasThreeOrMoreColumns ? 215 : 265
     }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: true) {
             Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 8) {
                 GridRow(alignment: .top) {
-                    ForEach(Array(cappedHeaders.enumerated()), id: \.offset) { _, header in
+                    ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
                         CappedWidthCellLayout(maxWidth: maxCellWidth) {
                             MarkdownInlineFormatter.text(
                                 header,
@@ -580,13 +571,13 @@ private struct MarkdownTableView: View {
                     .overlay(KorgiTheme.border.opacity(0.75))
                     .gridCellUnsizedAxes(.horizontal)
 
-                ForEach(Array(cappedRows.enumerated()), id: \.offset) { rowIdx, row in
+                ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
                     if rowIdx > 0 {
                         Divider()
                             .overlay(KorgiTheme.border.opacity(0.4))
                             .gridCellUnsizedAxes(.horizontal)
                     }
-                    let rowCellCount = min(Self.maxRenderedColumns, max(cappedHeaders.count, row.count))
+                    let rowCellCount = max(row.count, min(headers.count, Self.maxSynthesizedPaddingColumns))
                     GridRow(alignment: .top) {
                         ForEach(0..<rowCellCount, id: \.self) { col in
                             let rawCell = col < row.count ? row[col] : ""
