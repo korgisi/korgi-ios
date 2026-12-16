@@ -8,7 +8,7 @@ on:
 jobs:
   core-tests:
     name: KorgiCore Tests (SwiftPM)
-    runs-on: macos-15
+    runs-on: blacksmith-6vcpu-macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Run KorgiCore unit & OpenAPI fixture tests
@@ -17,7 +17,7 @@ jobs:
 
   ios-build-and-test:
     name: iOS Simulator & SwiftData Tests
-    runs-on: macos-15
+    runs-on: blacksmith-6vcpu-macos-15
     steps:
       - uses: actions/checkout@v4
 
@@ -39,7 +39,7 @@ jobs:
 
   ios-device-release-build:
     name: iOS Device Release Build
-    runs-on: macos-15
+    runs-on: blacksmith-6vcpu-macos-15
     steps:
       - uses: actions/checkout@v4
 
