@@ -8063,4 +8063,313 @@ struct ChatTruthAndReconciliationTests {
         #expect(streamAttachAttempts.withLock { $0 } >= 1)
         #expect(goalDetailFetches.withLock { $0 } >= 1)
     }
+
+    @Test("Cancelled or replaced sends preserve edited question drafts, sibling permission errors, waiting runs, and complete composer attachments and goal state")
+    @MainActor
+    func entryScopedSendRollbackPreservesWaitingRunsDraftsPermissionsAndComposerIntent() async throws {
+        let now = Date(timeIntervalSince1970: 1_797_425_000)
+
+        let blockDraftSendEntered = AsyncTestSignal()
+        let releaseDraftSend = DispatchSemaphore(value: 0)
+        let blockPermissionAnswerEntered = AsyncTestSignal()
+        let releasePermissionAnswer = DispatchSemaphore(value: 0)
+        let blockSiblingSendEntered = AsyncTestSignal()
+        let releaseSiblingSend = DispatchSemaphore(value: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            // 1. Complete composer intent: upload endpoint returns an uploaded file
+            if method == "POST", path == "/api/v1/files" {
+                let json = """
+                [{"key":"uploads/csv-1","url":"https://s3.local/uploads/csv-1","name":"report.csv","contentType":"text/csv"}]
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            // 2. Recovery fetch + unsent draft edit before cancelled send settles
+            if method == "POST", path == "/api/v1/chats/chat-draft-guard/messages" {
+                blockDraftSendEntered.signal()
+                _ = releaseDraftSend.wait(timeout: .now() + 2.0)
+                return Self.sseResponse(url: request.url!, headers: [:], body: "data: [DONE]\n\n")
+            }
+            if method == "GET", path == "/api/v1/chats/chat-draft-guard" {
+                let json = """
+                {
+                  "id": "chat-draft-guard",
+                  "title": "Draft Guard",
+                  "modelId": "moonshotai/kimi-k2",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:01:00Z",
+                  "messages": [],
+                  "queuedMessages": [],
+                  "todos": [],
+                  "pendingRequests": [
+                    {
+                      "id": "req-q-draft",
+                      "runId": "run-draft-1",
+                      "kind": "question",
+                      "status": "pending",
+                      "toolCallId": "tc-q-draft",
+                      "toolName": "question",
+                      "payload": {
+                        "questions": [
+                          {
+                            "header": "Region",
+                            "question": "Which region?",
+                            "options": [{"label": "eu-west"}, {"label": "us-east"}],
+                            "multiple": false
+                          }
+                        ]
+                      },
+                      "createdAt": "2026-12-16T10:00:30Z"
+                    }
+                  ],
+                  "answeredRequests": [],
+                  "activeGoal": null
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/chats/chat-draft-guard/stream" {
+                return Self.sseResponse(url: request.url!, headers: [:], body: "data: [DONE]\n\n")
+            }
+
+            // 3. Replacement reply rejected with 400 after first reply was cancelled before settling
+            if method == "POST", path == "/api/v1/chats/chat-replace-wait/messages" {
+                let errorJSON = #"{"error":{"code":"validation_error","message":"Invalid replacement reply"}}"#
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 400,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(errorJSON.utf8)
+                )
+            }
+
+            // 4. Sibling permission submission fails while sibling question send is cancelled
+            if method == "POST", path == "/api/v1/runs/run-sib-1/answers" {
+                blockPermissionAnswerEntered.signal()
+                _ = releasePermissionAnswer.wait(timeout: .now() + 2.0)
+                let errorJSON = #"{"error":{"code":"internal_error","message":"Permission service unavailable"}}"#
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 500,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(errorJSON.utf8)
+                )
+            }
+            if method == "POST", path == "/api/v1/chats/chat-sib-perm/messages" {
+                blockSiblingSendEntered.signal()
+                _ = releaseSiblingSend.wait(timeout: .now() + 2.0)
+                return Self.sseResponse(url: request.url!, headers: [:], body: "data: [DONE]\n\n")
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer {
+            releaseDraftSend.signal()
+            releasePermissionAnswer.signal()
+            releaseSiblingSend.signal()
+            cleanup()
+        }
+
+        // Case A: Pre-dispatch composer cancellation restores text, uploaded attachments, AND Goal toggle
+        let composerVM = ChatViewModel(controller: controller)
+        let csvData = Data("col1,col2\n1,2\n".utf8)
+        let prepared = PreparedAttachment(
+            payload: FileUploadPayload(filename: "report.csv", contentType: "text/csv", data: csvData),
+            kind: .document,
+            sizeBytes: csvData.count,
+            thumbnailData: nil
+        )
+        composerVM.enqueuePreparedAttachments([.success(prepared)])
+        for _ in 0..<50 {
+            if composerVM.uploadedAttachments.count == 1 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(composerVM.uploadedAttachments.count == 1)
+        composerVM.goalModeEnabled = true
+        composerVM.composerText = "Audit uploaded CSV"
+
+        await composerVM.sendCurrentMessage()
+        let cancelledComposerTask = composerVM.activeStreamTaskForTesting
+        composerVM.disconnectStream()
+        await cancelledComposerTask?.value
+
+        #expect(composerVM.composerText == "Audit uploaded CSV")
+        #expect(composerVM.uploadedAttachments.map(\.name) == ["report.csv"])
+        #expect(composerVM.goalModeEnabled == true)
+        composerVM.resetForNewChat()
+
+        // Case B: Recovery fetch + draft edit before cancelled send settles keeps edited draft intact
+        let draftQuestion = PendingRunRequest(
+            id: "req-q-draft",
+            runId: "run-draft-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q-draft",
+            toolName: "question",
+            payload: [
+                "questions": .array([
+                    .object([
+                        "header": "Region",
+                        "question": "Which region?",
+                        "options": .array([.object(["label": "eu-west"]), .object(["label": "us-east"])]),
+                        "multiple": false,
+                    ]),
+                ]),
+            ],
+            createdAt: now
+        )
+        let draftVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-draft-guard",
+                title: "Draft Guard",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [draftQuestion]
+            )
+        )
+        defer { draftVM.resetForNewChat() }
+        controller.updateLocalChatWaitingState(chatId: "chat-draft-guard", waitingRunId: "run-draft-1")
+
+        await draftVM.sendPrompt("Old speculative reply")
+        let inFlightDraftSendTask = draftVM.activeStreamTaskForTesting
+        try await blockDraftSendEntered.wait(timeout: .seconds(2))
+
+        // Cancel in-flight send, run foreground recovery fetch, and edit the question draft before send settles
+        await draftVM.handleForegroundResume()
+        var editedDraft = draftVM.questionDraft(for: draftQuestion)
+        editedDraft.answers[0] = QuestionPromptAnswer(selectedOptions: ["eu-west"], customText: "")
+        draftVM.updateQuestionDraft(editedDraft, for: draftQuestion.id)
+
+        releaseDraftSend.signal()
+        await inFlightDraftSendTask?.value
+
+        #expect(draftVM.questionDrafts[draftQuestion.id]?.answers.first?.selectedOptions == ["eu-west"])
+        #expect(draftVM.pendingRequests.first(where: { $0.id == draftQuestion.id })?.status == .pending)
+        #expect(draftVM.submissionState(for: draftQuestion.id) == .idle)
+
+        // Case C: Cancelled reply A superseded by reply B that fails with 400 still restores waiting run & question
+        let waitQuestion = PendingRunRequest(
+            id: "req-q-wait",
+            runId: "run-wait-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q-wait",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Confirm environment?"])])],
+            createdAt: now
+        )
+        let replaceVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-replace-wait",
+                title: "Waiting Run",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [waitQuestion]
+            )
+        )
+        defer { replaceVM.resetForNewChat() }
+        controller.updateLocalChatWaitingState(chatId: "chat-replace-wait", waitingRunId: "run-wait-1")
+
+        await replaceVM.sendPrompt("First cancelled reply")
+        let replyATask = replaceVM.activeStreamTaskForTesting
+        replaceVM.disconnectStream()
+        // Immediately start replacement reply B before reply A settles; server rejects reply B with 400
+        await replaceVM.sendPrompt("Second rejected reply")
+        await replyATask?.value
+        await replaceVM.waitForActiveStream()
+
+        #expect(replaceVM.waitingInputRunId == "run-wait-1")
+        #expect(replaceVM.pendingRequests.first(where: { $0.id == waitQuestion.id })?.status == .pending)
+        #expect(replaceVM.submissionState(for: waitQuestion.id) == .idle)
+        #expect(controller.chatTruthStore.runStatesByChatId["chat-replace-wait"]?.status == .waitingInput)
+        #expect(controller.chatTruthStore.runStatesByChatId["chat-replace-wait"]?.runId == "run-wait-1")
+
+        // Case D: Settled sibling permission error (.failed) is not reverted to .submitting on question rollback
+        let siblingPermission = PendingRunRequest(
+            id: "req-perm-sib",
+            runId: "run-sib-1",
+            kind: .permission,
+            status: .pending,
+            toolCallId: "tc-perm-sib",
+            toolName: "mcp__github__merge_pr",
+            payload: ["toolName": .string("mcp__github__merge_pr")],
+            createdAt: now
+        )
+        let siblingQuestion = PendingRunRequest(
+            id: "req-q-sib",
+            runId: "run-sib-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q-sib",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Squash commits?"])])],
+            createdAt: now.addingTimeInterval(1)
+        )
+        let siblingVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-sib-perm",
+                title: "Sibling Requests",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [siblingPermission, siblingQuestion]
+            )
+        )
+        defer { siblingVM.resetForNewChat() }
+        controller.updateLocalChatWaitingState(chatId: "chat-sib-perm", waitingRunId: "run-sib-1")
+
+        let permTask = Task {
+            await siblingVM.submitPermissionDecision(.allow, for: siblingPermission)
+        }
+        try await blockPermissionAnswerEntered.wait(timeout: .seconds(2))
+        #expect(siblingVM.submissionState(for: siblingPermission.id).isSubmitting)
+
+        // Start chat reply for sibling question while permission is .submitting
+        await siblingVM.sendPrompt("Yes, squash")
+        let siblingSendTask = siblingVM.activeStreamTaskForTesting
+
+        // Permission fails with HTTP 500 (.failed) before the cancelled question send settles
+        releasePermissionAnswer.signal()
+        await permTask.value
+        #expect(siblingVM.submissionState(for: siblingPermission.id).errorMessage != nil)
+
+        try await blockSiblingSendEntered.wait(timeout: .seconds(2))
+        siblingVM.disconnectStream()
+        releaseSiblingSend.signal()
+        await siblingSendTask?.value
+
+        // Question rolled back to idle/pending, while permission remains .failed (not stuck in .submitting)
+        #expect(siblingVM.submissionState(for: siblingQuestion.id) == .idle)
+        #expect(siblingVM.pendingRequests.first(where: { $0.id == siblingQuestion.id })?.status == .pending)
+        #expect(!siblingVM.submissionState(for: siblingPermission.id).isSubmitting)
+        #expect(siblingVM.submissionState(for: siblingPermission.id).errorMessage != nil)
+    }
 }
