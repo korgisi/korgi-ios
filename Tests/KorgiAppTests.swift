@@ -7678,3 +7678,81 @@ struct ChatTruthAndReconciliationTests {
         #expect(loadedCached.today.map(\.id) == ["chat-after-relogin"])
     }
 }
+
+@Suite("Message Context Menu Preview Layout Tests")
+struct MessageContextMenuPreviewLayoutTests {
+    @Test("Preserves natural size for short content within bounds")
+    func shortContentKeepsNaturalSize() {
+        let clamped = MessageContextMenuPreviewLayout.clampedSize(
+            measured: CGSize(width: 140, height: 52),
+            proposed: .unspecified,
+            maxWidth: MessageContextMenuPreviewLayout.assistantMaxWidth,
+            maxHeight: MessageContextMenuPreviewLayout.maxHeight
+        )
+        #expect(clamped == CGSize(width: 140, height: 52))
+    }
+
+    @Test("Clamps tall content to maxHeight and wide content to maxWidth")
+    func longContentClampsToMaxDimensions() {
+        let clamped = MessageContextMenuPreviewLayout.clampedSize(
+            measured: CGSize(width: 480, height: 1400),
+            proposed: .unspecified,
+            maxWidth: MessageContextMenuPreviewLayout.assistantMaxWidth,
+            maxHeight: MessageContextMenuPreviewLayout.maxHeight
+        )
+        #expect(clamped == CGSize(
+            width: MessageContextMenuPreviewLayout.assistantMaxWidth,
+            height: MessageContextMenuPreviewLayout.maxHeight
+        ))
+    }
+
+    @Test("Respects smaller proposed bounds when context menu constrains space")
+    func respectsSmallerProposal() {
+        let clamped = MessageContextMenuPreviewLayout.clampedSize(
+            measured: CGSize(width: 300, height: 800),
+            proposed: ProposedViewSize(width: 260, height: 220),
+            maxWidth: MessageContextMenuPreviewLayout.assistantMaxWidth,
+            maxHeight: MessageContextMenuPreviewLayout.maxHeight
+        )
+        #expect(clamped == CGSize(width: 260, height: 220))
+    }
+
+    @Test("Hosted preview card caps height for long text while staying compact for short text")
+    @MainActor
+    func hostedPreviewCardCapsLongMessages() {
+        let shortCard = MessageContextMenuPreviewCard(
+            maxWidth: MessageContextMenuPreviewLayout.assistantMaxWidth,
+            maxHeight: MessageContextMenuPreviewLayout.maxHeight,
+            backgroundColor: KorgiTheme.surface
+        ) {
+            Text("Short reply")
+                .font(.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+        }
+        let shortSize = UIHostingController(rootView: shortCard)
+            .sizeThatFits(in: CGSize(width: 393, height: 852))
+        #expect(shortSize.width <= MessageContextMenuPreviewLayout.assistantMaxWidth)
+        #expect(shortSize.height > 0 && shortSize.height < 120)
+
+        let longText = Array(repeating: "This is a long message paragraph with enough lines to overflow the preview height.", count: 30)
+            .joined(separator: "\n\n")
+        let longCard = MessageContextMenuPreviewCard(
+            maxWidth: MessageContextMenuPreviewLayout.assistantMaxWidth,
+            maxHeight: MessageContextMenuPreviewLayout.maxHeight,
+            backgroundColor: KorgiTheme.surface
+        ) {
+            Text(longText)
+                .font(.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+        }
+        let longSize = UIHostingController(rootView: longCard)
+            .sizeThatFits(in: CGSize(width: 393, height: 852))
+        #expect(longSize.width <= MessageContextMenuPreviewLayout.assistantMaxWidth + 0.5)
+        #expect(longSize.height <= MessageContextMenuPreviewLayout.maxHeight + 0.5)
+        #expect(longSize.height >= MessageContextMenuPreviewLayout.maxHeight - 1.0)
+    }
+}

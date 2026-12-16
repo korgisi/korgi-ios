@@ -72,11 +72,27 @@ struct StoredMessageRow: View {
                                 canCopy: canCopy,
                                 canSelectText: canSelectText,
                                 onCopy: { onCopyMessage?(message) },
-                                onSelectText: { onSelectText?(message) }
+                                onSelectText: { onSelectText?(message) },
+                                preview: { userContextMenuPreview }
                             )
                         )
                 }
             }
+        }
+    }
+
+    private var userContextMenuPreview: some View {
+        MessageContextMenuPreviewCard(
+            maxWidth: MessageContextMenuPreviewLayout.userMaxWidth,
+            maxHeight: MessageContextMenuPreviewLayout.maxHeight,
+            backgroundColor: KorgiTheme.primary
+        ) {
+            Text(combinedText)
+                .font(.body)
+                .foregroundStyle(.white)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
         }
     }
 
@@ -211,9 +227,72 @@ struct StoredMessageRow: View {
                 },
                 onOpenActivity: {
                     onOpenActivity?(presentation)
+                },
+                preview: {
+                    assistantContextMenuPreview(
+                        presentation: presentation,
+                        activityAllowed: activityAllowed
+                    )
                 }
             )
         )
+    }
+
+    private func assistantContextMenuPreview(
+        presentation: AssistantTurnPresentation,
+        activityAllowed: Bool
+    ) -> some View {
+        let attachments = fileAttachments
+        let hasPrimaryContent = !combinedText.isEmpty
+            || !attachments.isEmpty
+            || stopReasonFooterText != nil
+            || message.isFailedAssistantTurn
+
+        return MessageContextMenuPreviewCard(
+            maxWidth: MessageContextMenuPreviewLayout.assistantMaxWidth,
+            maxHeight: MessageContextMenuPreviewLayout.maxHeight,
+            backgroundColor: KorgiTheme.surface
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
+                if !combinedText.isEmpty {
+                    MarkdownMessageView(
+                        markdown: combinedText,
+                        enableInlineTextSelection: false
+                    )
+                }
+
+                if !attachments.isEmpty {
+                    MessageAttachmentsView(
+                        attachments: attachments,
+                        alignment: .leading,
+                        transferManager: transferManager,
+                        actions: attachmentActions
+                    )
+                }
+
+                if let stopReason = stopReasonFooterText {
+                    StopReasonFooterView(reason: stopReason)
+                }
+
+                if message.isFailedAssistantTurn {
+                    failedTurnErrorCard(
+                        text: failedTurnErrorText ?? NSLocalizedString("chat.error.generic", comment: ""),
+                        showRetry: false,
+                        showInspect: false
+                    )
+                }
+
+                if !hasPrimaryContent && activityAllowed {
+                    TurnActivitySummaryLink(
+                        presentation: presentation,
+                        thoughtDurationSeconds: thoughtDurationSeconds
+                    ) {}
+                    .allowsHitTesting(false)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+        }
     }
 
     // MARK: - Helpers
@@ -426,12 +505,104 @@ enum ChatStopReasonFormatter {
     }
 }
 
-private struct UserMessageContextMenuModifier: ViewModifier {
+/// Caps a long-press context menu preview to a bounded max width and max height,
+/// preserving natural sizing for short messages and clipping overflow for long ones.
+struct MessageContextMenuPreviewLayout: Layout {
+    static let assistantMaxWidth: CGFloat = 320
+    static let userMaxWidth: CGFloat = 300
+    static let maxHeight: CGFloat = 320
+    static let overflowFadeHeight: CGFloat = 32
+
+    let maxWidth: CGFloat
+    let maxHeight: CGFloat
+
+    static func clampedSize(
+        measured: CGSize,
+        proposed: ProposedViewSize,
+        maxWidth: CGFloat,
+        maxHeight: CGFloat
+    ) -> CGSize {
+        let widthLimit = min(proposed.width ?? maxWidth, maxWidth)
+        let heightLimit = min(proposed.height ?? maxHeight, maxHeight)
+        return CGSize(
+            width: min(measured.width, widthLimit),
+            height: min(measured.height, heightLimit)
+        )
+    }
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let widthLimit = min(proposal.width ?? maxWidth, maxWidth)
+        let measured = content.sizeThatFits(
+            ProposedViewSize(width: widthLimit, height: nil)
+        )
+        return Self.clampedSize(
+            measured: measured,
+            proposed: proposal,
+            maxWidth: maxWidth,
+            maxHeight: maxHeight
+        )
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let content = subviews.first else { return }
+        let childSize = content.sizeThatFits(
+            ProposedViewSize(width: bounds.width, height: nil)
+        )
+        content.place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bounds.width, height: childSize.height)
+        )
+        if subviews.count > 1 {
+            let isOverflowing = childSize.height > bounds.height + 1
+            let fadeHeight: CGFloat = isOverflowing ? min(Self.overflowFadeHeight, bounds.height * 0.25) : 0
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX, y: bounds.maxY - fadeHeight),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: bounds.width, height: fadeHeight)
+            )
+        }
+    }
+}
+
+struct MessageContextMenuPreviewCard<Content: View>: View {
+    let maxWidth: CGFloat
+    let maxHeight: CGFloat
+    let backgroundColor: Color
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        MessageContextMenuPreviewLayout(maxWidth: maxWidth, maxHeight: maxHeight) {
+            content()
+            LinearGradient(
+                colors: [backgroundColor.opacity(0), backgroundColor],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+        }
+        .clipped()
+        .background(backgroundColor)
+    }
+}
+
+private struct UserMessageContextMenuModifier<Preview: View>: ViewModifier {
     let enabled: Bool
     let canCopy: Bool
     let canSelectText: Bool
     let onCopy: () -> Void
     let onSelectText: () -> Void
+    @ViewBuilder let preview: () -> Preview
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -453,6 +624,8 @@ private struct UserMessageContextMenuModifier: ViewModifier {
                         )
                     }
                 }
+            } preview: {
+                preview()
             }
         } else {
             content
@@ -460,7 +633,7 @@ private struct UserMessageContextMenuModifier: ViewModifier {
     }
 }
 
-private struct AssistantMessageContextMenuModifier: ViewModifier {
+private struct AssistantMessageContextMenuModifier<Preview: View>: ViewModifier {
     let enabled: Bool
     let canCopy: Bool
     let canSelectText: Bool
@@ -477,6 +650,7 @@ private struct AssistantMessageContextMenuModifier: ViewModifier {
     let onToggleBookmark: () -> Void
     let onInspectRun: () -> Void
     let onOpenActivity: () -> Void
+    @ViewBuilder let preview: () -> Preview
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -543,6 +717,8 @@ private struct AssistantMessageContextMenuModifier: ViewModifier {
                         }
                     }
                 }
+            } preview: {
+                preview()
             }
         } else {
             content
