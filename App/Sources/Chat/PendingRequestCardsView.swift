@@ -54,6 +54,17 @@ struct AnsweredRequestRecord: Equatable, Hashable {
             repliedInChatText: text
         )
     }
+
+    static func reconstruct(from request: PendingRunRequest) -> AnsweredRequestRecord? {
+        guard let parsed = ReconstructedRequestAnswer.parse(from: request) else { return nil }
+        if let decision = parsed.permissionDecision {
+            return .permission(decision)
+        }
+        if let replyText = parsed.repliedInChatText {
+            return .repliedInChat(replyText)
+        }
+        return .question(entries: parsed.entries.map { (question: $0.question, answer: $0.answer) })
+    }
 }
 
 enum PendingRequestSubmissionState: Equatable {

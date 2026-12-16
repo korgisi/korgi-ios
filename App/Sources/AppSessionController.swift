@@ -316,11 +316,14 @@ final class AppSessionController {
         coordinator.setRouteChangeHandler { [weak self] newRoute in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                guard self.coordinator.currentRoute == newRoute else { return }
                 let previousServerURL = self.activeSession?.serverURL
                 self.route = newRoute
                 self.activeSession = self.sessionStore.load()
-                if case .login = newRoute {
+                if case .login(let loginServerURL, _) = newRoute {
+                    let targetServerURL = previousServerURL ?? loginServerURL
                     self.authSessionGeneration += 1
+                    let logoutGeneration = self.authSessionGeneration
                     self.chatMutationVersion += 1
                     self.chatListReloadSequence += 1
                     self.notificationMutationVersion += 1
@@ -331,7 +334,6 @@ final class AppSessionController {
                     self.deleteAttemptEndSeqByBotId.removeAll()
                     self.stopRealtimeEvents()
                     self.resetChatTruthAndWatchdog()
-                    await self.quiescePushRegistration()
                     self.me = nil
                     self.cachedChatList = ChatList()
                     self.cachedBots = []
@@ -353,6 +355,21 @@ final class AppSessionController {
                         self.pushCoordinator.clearMetadata(for: previousServerURL)
                     }
                     SystemPushManager.updateBadgeCount(0)
+
+                    // Unbind the offline cache before awaiting push quiescence so a new same-server
+                    // sign-in completing while push cleanup awaits cannot have its binding removed.
+                    if self.coordinator.currentRoute == newRoute,
+                       self.sessionStore.load()?.userId == nil
+                    {
+                        await self.offlineCache.unbindAccount(for: targetServerURL)
+                    }
+                    await self.quiescePushRegistration()
+                    guard self.authSessionGeneration == logoutGeneration,
+                          self.coordinator.currentRoute == newRoute,
+                          self.sessionStore.load()?.userId == nil
+                    else {
+                        return
+                    }
                     await self.attachmentTransferManager.clearAll()
                 }
             }
@@ -522,6 +539,7 @@ final class AppSessionController {
         let botLock = botMutationLock
         let deletionLock = botDeletionLock
         let chatLock = chatMutationLock
+        let authLock = authGenerationLock
         isRefreshing = true
         defer { isRefreshing = false }
 
@@ -534,6 +552,9 @@ final class AppSessionController {
             shouldCommitChats: {
                 deletionLock.withLock { $0 == expectedDeletionVersion }
                     && chatLock.withLock { $0 == expectedChatVersion }
+            },
+            shouldCommitSession: {
+                authLock.withLock { $0 == generation }
             }
         )
         guard authSessionGeneration == generation else { return }
@@ -1566,6 +1587,10 @@ final class AppSessionController {
         pushRegisterTask = nil
         existing?.cancel()
         await existing?.value
+    }
+
+    func installPushRegistrationTaskForTesting(_ task: Task<Void, Never>) {
+        pushRegisterTask = task
     }
 
     // MARK: - Realtime SSE Channel (`GET /api/v1/events`)

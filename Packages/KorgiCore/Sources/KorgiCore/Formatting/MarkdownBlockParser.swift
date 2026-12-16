@@ -45,7 +45,7 @@ public enum MarkdownBlockParser {
                 while index < lines.count {
                     let candidate = lines[index].trimmingCharacters(in: .whitespaces)
                     if candidate.prefix(while: { $0 == fenceChar }).count >= fenceLen,
-                       candidate.dropFirst(fenceLen).trimmingCharacters(in: .whitespaces).isEmpty
+                       candidate.drop(while: { $0 == fenceChar }).trimmingCharacters(in: .whitespaces).isEmpty
                     {
                         closed = true
                         index += 1

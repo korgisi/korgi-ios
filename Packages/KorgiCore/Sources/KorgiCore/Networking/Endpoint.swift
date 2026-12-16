@@ -34,16 +34,22 @@ public struct APIEndpoint: Sendable {
 }
 
 public struct ClientEnvironment: Sendable {
+    public static let openUICapabilityV1 = "openui-v1"
+    public static let defaultCapabilities: [String] = [openUICapabilityV1]
+
     public let appVersion: String
+    public let capabilities: [String]
     public let acceptLanguageProvider: @Sendable () -> String
     public let timezoneProvider: @Sendable () -> String
 
     public init(
         appVersion: String = Self.defaultAppVersion(),
+        capabilities: [String] = Self.defaultCapabilities,
         acceptLanguageProvider: @escaping @Sendable () -> String = { Self.normalizedAcceptLanguage(for: .current) },
         timezoneProvider: @escaping @Sendable () -> String = { TimeZone.current.identifier }
     ) {
         self.appVersion = appVersion
+        self.capabilities = capabilities
         self.acceptLanguageProvider = acceptLanguageProvider
         self.timezoneProvider = timezoneProvider
     }

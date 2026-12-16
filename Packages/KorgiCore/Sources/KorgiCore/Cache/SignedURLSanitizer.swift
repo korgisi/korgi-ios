@@ -33,6 +33,7 @@ public enum SignedURLSanitizer {
             updatedAt: chat.updatedAt,
             messages: chat.messages.map(sanitize),
             pendingRequests: chat.pendingRequests.map(sanitize),
+            answeredRequests: chat.answeredRequests.map(sanitize),
             queuedMessages: chat.queuedMessages.map(sanitize),
             todos: chat.todos,
             activeGoal: chat.activeGoal
@@ -72,7 +73,9 @@ public enum SignedURLSanitizer {
             toolCallId: request.toolCallId,
             toolName: request.toolName,
             payload: sanitizeDictionary(request.payload),
-            createdAt: request.createdAt
+            answer: request.answer.map(sanitizeDictionary),
+            createdAt: request.createdAt,
+            answeredAt: request.answeredAt
         )
     }
 
@@ -155,10 +158,52 @@ public enum SignedURLSanitizer {
         case .array(let items):
             return .array(items.map(sanitizeValue))
         case .string(let string):
-            return isSignedFileURL(string) ? .null : .string(string)
+            if isSignedFileURL(string) {
+                return .null
+            }
+            return .string(redactEmbeddedSignedURLs(string))
         case .integer, .number, .bool, .null:
             return value
         }
+    }
+
+    /// Redacts signed S3/storage URLs embedded inside free-form prose (such as answer notes or
+    /// text inputs) while preserving surrounding text and ordinary unsigned URLs.
+    public static func redactEmbeddedSignedURLs(_ text: String) -> String {
+        let lowered = text.lowercased()
+        guard lowered.contains("http://") || lowered.contains("https://") else {
+            return text
+        }
+        guard let detector = try? NSRegularExpression(
+            pattern: #"https?://[^\s"'<>)\]]+"#,
+            options: [.caseInsensitive]
+        ) else {
+            return text
+        }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        let matches = detector.matches(in: text, options: [], range: nsRange)
+        guard !matches.isEmpty else { return text }
+
+        let trailingPunctuation = CharacterSet(charactersIn: ".,;:!?")
+        var output = text
+        for match in matches.reversed() {
+            guard let range = Range(match.range, in: output) else { continue }
+            var urlRange = range
+            while urlRange.lowerBound < urlRange.upperBound {
+                let prevIndex = output.index(before: urlRange.upperBound)
+                let scalarView = output[prevIndex...prevIndex].unicodeScalars
+                if let scalar = scalarView.first, trailingPunctuation.contains(scalar) {
+                    urlRange = urlRange.lowerBound..<prevIndex
+                } else {
+                    break
+                }
+            }
+            let candidate = String(output[urlRange])
+            if isSignedFileURL(candidate) {
+                output.replaceSubrange(urlRange, with: "[redacted-url]")
+            }
+        }
+        return output
     }
 
     public static func isSignedFileURL(_ string: String) -> Bool {

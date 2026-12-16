@@ -130,6 +130,12 @@ public final class KorgiHTTPClient: Sendable {
         request.setValue(environment.acceptLanguageProvider(), forHTTPHeaderField: "Accept-Language")
         request.setValue(environment.timezoneProvider(), forHTTPHeaderField: "X-Timezone")
         request.setValue(environment.appVersion, forHTTPHeaderField: "X-App-Version")
+        let normalizedCaps = environment.capabilities
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !normalizedCaps.isEmpty {
+            request.setValue(normalizedCaps.joined(separator: ","), forHTTPHeaderField: "X-Korgi-Capabilities")
+        }
 
         if endpoint.requiresAuth,
            let token = try? credentialStore.sessionToken(for: serverURL),

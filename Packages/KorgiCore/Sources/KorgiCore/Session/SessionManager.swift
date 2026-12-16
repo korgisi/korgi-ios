@@ -89,8 +89,10 @@ public final class SessionManager: Sendable {
             throw .keychainFailure
         }
 
+        let existingSession = sessionStore.load()
+        let previousUserId = (existingSession?.serverURL == serverURL) ? existingSession?.userId : nil
         let baseSession: ActiveServerSession
-        if let existing = sessionStore.load(), existing.serverURL == serverURL {
+        if let existing = existingSession, existing.serverURL == serverURL {
             baseSession = serverInfo.map { existing.updatingServerInfo($0) } ?? existing
         } else if let serverInfo {
             baseSession = ActiveServerSession(serverURL: serverURL).updatingServerInfo(serverInfo)
@@ -102,6 +104,15 @@ public final class SessionManager: Sendable {
             loginResponse.user,
             expiresAt: loginResponse.expiresAt
         )
+        // Bind/quarantine the offline cache BEFORE saving the authenticated session so an
+        // interruption right after sign-in cannot expose unowned or prior-user rows on relaunch.
+        await offlineCache.retryGlobalPurgeIfNeeded()
+        await offlineCache.bindAccount(
+            userId: loginResponse.user.id,
+            previousUserId: previousUserId,
+            forcePurgeIfUnowned: true,
+            for: serverURL
+        )
         try? sessionStore.save(authenticatedSession)
         coordinator.transition(to: .authenticated(authenticatedSession))
 
@@ -111,6 +122,14 @@ public final class SessionManager: Sendable {
     // MARK: - Launch & Background Refresh
 
     public func loadCachedBootstrap(for serverURL: ServerURL) async -> CachedBootstrapSnapshot {
+        await offlineCache.retryGlobalPurgeIfNeeded()
+        let existing = sessionStore.load()
+        let sessionUserId = (existing?.serverURL == serverURL) ? existing?.userId : nil
+        await offlineCache.bindAccount(
+            userId: sessionUserId,
+            previousUserId: sessionUserId,
+            for: serverURL
+        )
         let chats = (try? await offlineCache.loadChatList(for: serverURL)) ?? ChatList()
         let bots = (try? await offlineCache.loadBots(for: serverURL)) ?? []
         return CachedBootstrapSnapshot(chats: chats, bots: bots)
@@ -120,8 +139,26 @@ public final class SessionManager: Sendable {
         for serverURL: ServerURL,
         fallbackMe: Me? = nil,
         shouldCommitBots: (@Sendable () -> Bool)? = nil,
-        shouldCommitChats: (@Sendable () -> Bool)? = nil
+        shouldCommitChats: (@Sendable () -> Bool)? = nil,
+        shouldCommitSession: (@Sendable () -> Bool)? = nil
     ) async -> SessionBootstrapSnapshot {
+        let initialSession = sessionStore.load()
+        let previousUserId = (initialSession?.serverURL == serverURL) ? initialSession?.userId : nil
+        func isCurrentSessionValid() -> Bool {
+            guard shouldCommitSession?() ?? true else { return false }
+            guard let current = sessionStore.load(), current.serverURL == serverURL else {
+                return false
+            }
+            if let previousUserId, current.userId != previousUserId {
+                return false
+            }
+            return true
+        }
+
+        if shouldCommitSession?() ?? true {
+            await offlineCache.retryGlobalPurgeIfNeeded()
+        }
+
         async let serverInfoResult = capture { try await self.apiClient.getServer(at: serverURL) }
         async let meResult = capture { try await self.apiClient.getMe() }
         async let chatsResult = capture { try await self.apiClient.listChats() }
@@ -147,7 +184,10 @@ public final class SessionManager: Sendable {
         switch serverInfoRes {
         case .success(let info):
             resolvedServerInfo = info
-            if let existing = sessionStore.load(), existing.serverURL == serverURL {
+            if isCurrentSessionValid(),
+               let existing = sessionStore.load(),
+               existing.serverURL == serverURL
+            {
                 try? sessionStore.save(existing.updatingServerInfo(info))
             }
         case .failure(let error):
@@ -157,16 +197,39 @@ public final class SessionManager: Sendable {
         switch meRes {
         case .success(let me):
             resolvedMe = me
-            if let existing = sessionStore.load(), existing.serverURL == serverURL {
+            if isCurrentSessionValid(),
+               let existing = sessionStore.load(),
+               existing.serverURL == serverURL
+            {
                 try? sessionStore.save(existing.updatingUser(me, expiresAt: existing.sessionExpiresAt))
             }
         case .failure(let error):
             if error.isOfflineError { isOffline = true }
         }
 
+        guard isCurrentSessionValid() else {
+            return SessionBootstrapSnapshot(
+                serverInfo: resolvedServerInfo,
+                me: resolvedMe,
+                chats: nil,
+                bots: nil,
+                botsConfirmed: false,
+                models: nil,
+                isOffline: isOffline
+            )
+        }
+
+        if let effectiveUserId = resolvedMe?.id ?? previousUserId {
+            await offlineCache.bindAccount(
+                userId: effectiveUserId,
+                previousUserId: previousUserId,
+                for: serverURL
+            )
+        }
+
         switch chatsRes {
         case .success(let chats):
-            if shouldCommitChats?() ?? true {
+            if isCurrentSessionValid() && (shouldCommitChats?() ?? true) {
                 resolvedChats = chats
                 try? await offlineCache.saveChatList(chats, for: serverURL)
             }
@@ -177,14 +240,14 @@ public final class SessionManager: Sendable {
         switch botsRes {
         case .success(let bots):
             botsConfirmed = true
-            if shouldCommitBots?() ?? true {
+            if isCurrentSessionValid() && (shouldCommitBots?() ?? true) {
                 resolvedBots = bots
                 try? await offlineCache.saveBots(bots, for: serverURL)
             }
         case .failure(let error):
             if error.errorCode == .notFound {
                 // Compatibility fallback for older servers without `/api/v1/bots`.
-                if shouldCommitBots?() ?? true {
+                if isCurrentSessionValid() && (shouldCommitBots?() ?? true) {
                     resolvedBots = []
                     try? await offlineCache.saveBots([], for: serverURL)
                 }
@@ -238,6 +301,7 @@ public final class SessionManager: Sendable {
             }
 
             try? credentialStore.clearAllCredentials(for: serverURL)
+            await offlineCache.unbindAccount(for: serverURL)
             do {
                 try await offlineCache.clearAll(for: serverURL)
                 cacheCleared = true

@@ -7,8 +7,13 @@ import UIKit
 struct MarkdownMessageView: View {
     let markdown: String
     var isStreaming: Bool = false
+    var isLiveStream: Bool? = nil
     var streamingFadeStrength: Double = 0
     var enableInlineTextSelection: Bool = true
+
+    private var isActivelyStreaming: Bool {
+        isLiveStream ?? isStreaming
+    }
 
     private var blocks: [MarkdownBlock] {
         MarkdownBlockParser.parse(markdown)
@@ -48,8 +53,8 @@ struct MarkdownMessageView: View {
                 .font(.body)
                 .fixedSize(horizontal: false, vertical: true)
 
-        case .codeBlock(let language, let code, _):
-            CodeBlockView(language: language, code: code)
+        case .codeBlock(let language, let code, let isComplete):
+            fencedBlockView(language: language, code: code, isComplete: isComplete)
 
         case .blockquote(let text):
             HStack(alignment: .top, spacing: 10) {
@@ -143,6 +148,49 @@ struct MarkdownMessageView: View {
         return copy
     }
 
+    @ViewBuilder
+    private func fencedBlockView(language: String?, code: String, isComplete: Bool) -> some View {
+        let normalizedLanguage = language?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        if OpenUIParser.isOpenUILanguageTag(normalizedLanguage) {
+            if let document = try? OpenUIParser.parse(code) {
+                OpenUIBlockView(document: document)
+            } else if !isComplete && isActivelyStreaming {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(KorgiTheme.primary)
+                    Text(NSLocalizedString("chat.openui.streaming", comment: ""))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(KorgiTheme.textSecondary)
+                    Spacer()
+                }
+                .padding(14)
+                .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(KorgiTheme.border.opacity(0.8), lineWidth: 0.75)
+                )
+            } else {
+                // Graceful plain-text fallback on malformed or unclosed finished openui-lang syntax.
+                Text(code)
+                    .font(.footnote)
+                    .foregroundStyle(KorgiTheme.textSecondary)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(KorgiTheme.border.opacity(0.8), lineWidth: 0.75)
+                    )
+            }
+        } else if normalizedLanguage == "mermaid" {
+            MermaidDiagramView(source: code, isStreaming: !isComplete && isActivelyStreaming)
+        } else {
+            HighlightedCodeBlockView(language: language, code: code)
+        }
+    }
+
     private func headingFont(for level: Int) -> Font {
         switch level {
         case 1: .title2.bold()
@@ -184,6 +232,7 @@ struct StreamingMarkdownMessageView: View {
         MarkdownMessageView(
             markdown: displayedMarkdown,
             isStreaming: !isFinished && !reduceMotion,
+            isLiveStream: !isFinished,
             streamingFadeStrength: (reduceMotion || isFinished) ? 0 : fadeStrength
         )
         .onAppear {
@@ -257,61 +306,6 @@ struct StreamingMarkdownMessageView: View {
                 try? await Task.sleep(for: .milliseconds(16))
             }
         }
-    }
-}
-
-private struct CodeBlockView: View {
-    let language: String?
-    let code: String
-
-    @State private var copied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(language?.isEmpty == false ? language! : "code")
-                    .font(.caption.monospaced().weight(.medium))
-                    .foregroundStyle(KorgiTheme.textSecondary)
-
-                Spacer()
-
-                Button {
-                    UIPasteboard.general.string = code
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        copied = false
-                    }
-                } label: {
-                    Label(
-                        copied
-                            ? NSLocalizedString("chat.code.copied", comment: "")
-                            : NSLocalizedString("chat.code.copy", comment: ""),
-                        systemImage: copied ? "checkmark" : "doc.on.doc"
-                    )
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(copied ? KorgiTheme.primary : KorgiTheme.textSecondary)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(KorgiTheme.surfaceSubtle)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(code)
-                    .font(.footnote.monospaced())
-                    .foregroundStyle(KorgiTheme.textPrimary)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .background(KorgiTheme.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(KorgiTheme.border.opacity(0.8), lineWidth: 0.75)
-        )
     }
 }
 

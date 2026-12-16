@@ -821,7 +821,9 @@ public struct PendingRunRequest: Equatable, Hashable, Sendable, Codable, Identif
     public let toolCallId: String?
     public let toolName: String?
     public let payload: [String: JSONValue]
+    public let answer: [String: JSONValue]?
     public let createdAt: Date
+    public let answeredAt: Date?
 
     public init(
         id: String,
@@ -831,7 +833,9 @@ public struct PendingRunRequest: Equatable, Hashable, Sendable, Codable, Identif
         toolCallId: String?,
         toolName: String?,
         payload: [String: JSONValue],
-        createdAt: Date
+        answer: [String: JSONValue]? = nil,
+        createdAt: Date,
+        answeredAt: Date? = nil
     ) {
         self.id = id
         self.runId = runId
@@ -840,7 +844,23 @@ public struct PendingRunRequest: Equatable, Hashable, Sendable, Codable, Identif
         self.toolCallId = toolCallId
         self.toolName = toolName
         self.payload = payload
+        self.answer = answer
         self.createdAt = createdAt
+        self.answeredAt = answeredAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(String.self, forKey: .id)
+        self.runId = try container.decode(String.self, forKey: .runId)
+        self.kind = try container.decode(RunRequestKind.self, forKey: .kind)
+        self.status = try container.decode(RunRequestStatus.self, forKey: .status)
+        self.toolCallId = try container.decodeIfPresent(String.self, forKey: .toolCallId)
+        self.toolName = try container.decodeIfPresent(String.self, forKey: .toolName)
+        self.payload = try container.decodeIfPresent([String: JSONValue].self, forKey: .payload) ?? [:]
+        self.answer = try container.decodeIfPresent([String: JSONValue].self, forKey: .answer)
+        self.createdAt = try container.decode(Date.self, forKey: .createdAt)
+        self.answeredAt = try container.decodeIfPresent(Date.self, forKey: .answeredAt)
     }
 }
 
@@ -855,6 +875,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let updatedAt: Date
     public let messages: [ChatMessage]
     public let pendingRequests: [PendingRunRequest]
+    public let answeredRequests: [PendingRunRequest]
     public let queuedMessages: [QueuedMessage]
     public let todos: [TodoItem]
     public let activeGoal: GoalDetail?
@@ -870,6 +891,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         updatedAt: Date,
         messages: [ChatMessage],
         pendingRequests: [PendingRunRequest] = [],
+        answeredRequests: [PendingRunRequest] = [],
         queuedMessages: [QueuedMessage] = [],
         todos: [TodoItem] = [],
         activeGoal: GoalDetail? = nil
@@ -884,6 +906,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.updatedAt = updatedAt
         self.messages = messages
         self.pendingRequests = pendingRequests
+        self.answeredRequests = answeredRequests
         self.queuedMessages = queuedMessages
         self.todos = todos
         self.activeGoal = activeGoal
@@ -901,6 +924,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.updatedAt = try container.decode(Date.self, forKey: .updatedAt)
         self.messages = try container.decode([ChatMessage].self, forKey: .messages)
         self.pendingRequests = try container.decodeIfPresent([PendingRunRequest].self, forKey: .pendingRequests) ?? []
+        self.answeredRequests = try container.decodeIfPresent([PendingRunRequest].self, forKey: .answeredRequests) ?? []
         self.queuedMessages = try container.decodeIfPresent([QueuedMessage].self, forKey: .queuedMessages) ?? []
         self.todos = try container.decodeIfPresent([TodoItem].self, forKey: .todos) ?? []
         self.activeGoal = try container.decodeIfPresent(GoalDetail.self, forKey: .activeGoal)
