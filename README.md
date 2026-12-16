@@ -76,10 +76,12 @@ Releases are automated via [`.github/workflows/release.yml`](.github/workflows/r
 
 ### Required GitHub Actions Secrets (`testflight` environment)
 
+Configure the `testflight` GitHub Actions environment with **Deployment branches and tags** restricted to `main` and `v*` tags, and enable **Required reviewers** so unreviewed branches or revisions cannot access signing credentials.
+
 | Secret | Description |
 |---|---|
 | `APPLE_TEAM_ID` | 10-character Apple Developer Team ID |
-| `APP_STORE_CONNECT_API_KEY_ID` | App Store Connect API Key ID (App Manager or Admin role) |
+| `APP_STORE_CONNECT_API_KEY_ID` | App Store Connect API Key ID (use the narrowest role needed, e.g. App Manager scoped to Korgi) |
 | `APP_STORE_CONNECT_API_ISSUER_ID` | App Store Connect API Issuer ID (UUID) |
 | `APP_STORE_CONNECT_API_KEY_P8` | Base64-encoded contents of `AuthKey_<KEY_ID>.p8` (`base64 -i AuthKey_*.p8 \| pbcopy`) |
 | `APPLE_DISTRIBUTION_CERT_P12` | Base64-encoded Apple Distribution signing certificate (`.p12`) exported from Keychain Access |
