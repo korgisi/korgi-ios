@@ -4289,8 +4289,12 @@ struct KorgiAppTests {
         )
         return (controller, {
             controller.stopRealtimeEvents()
-            urlSession.finishTasksAndInvalidate()
             AppMockURLProtocol.removeHandler(for: urlSession)
+            urlSession.getAllTasks { tasks in
+                for task in tasks {
+                    task.cancel()
+                }
+            }
             defaults.removePersistentDomain(forName: suiteName)
         })
     }
@@ -6327,8 +6331,12 @@ struct ChatTruthAndReconciliationTests {
         )
         return (controller, serverURL, {
             controller.stopRealtimeEvents()
-            urlSession.finishTasksAndInvalidate()
             AppMockURLProtocol.removeHandler(for: urlSession)
+            urlSession.getAllTasks { tasks in
+                for task in tasks {
+                    task.cancel()
+                }
+            }
             defaults.removePersistentDomain(forName: suiteName)
         })
     }
@@ -7676,6 +7684,1059 @@ struct ChatTruthAndReconciliationTests {
         #expect(controller.cachedChatList.today.map(\.id) == ["chat-after-relogin"])
         let loadedCached = try await offlineCache.loadChatList(for: serverURL)
         #expect(loadedCached.today.map(\.id) == ["chat-after-relogin"])
+    }
+
+    @Test("Reopening a running chat leaves view-model initial scroll target unset while bookmark openSourceChat latches message target")
+    @MainActor
+    func reopenRunningChatLeavesDefaultScrollTargetWhileBookmarkLatchesMessageTarget() async throws {
+        let detailJSON = """
+        {
+          "id": "chat-scroll-1",
+          "title": "Meal Plan",
+          "modelId": "moonshotai/kimi-k2",
+          "isIncognito": false,
+          "pinnedAt": null,
+          "createdAt": "2026-12-16T10:00:00Z",
+          "updatedAt": "2026-12-16T10:05:00Z",
+          "messages": [
+            {
+              "id": "u-1",
+              "role": "user",
+              "parts": [{"type": "text", "text": "Plan dinners"}],
+              "runId": "u-1",
+              "isForked": false
+            },
+            {
+              "id": "a-bookmarked",
+              "role": "assistant",
+              "parts": [{"type": "text", "text": "Here is Tuesday's dinner."}],
+              "runId": "u-1",
+              "isForked": false,
+              "bookmarkedAt": "2026-12-16T10:06:00Z"
+            }
+          ]
+        }
+        """
+
+        let session = AppMockURLProtocol.makeSession { request in
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-scroll-1" {
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(detailJSON.utf8)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/runs/u-1" {
+                let runJSON = """
+                {
+                  "id": "u-1",
+                  "chatId": "chat-scroll-1",
+                  "status": "completed",
+                  "trigger": "user",
+                  "model": "moonshotai/kimi-k2",
+                  "inputTokens": 10,
+                  "outputTokens": 20,
+                  "cacheReadTokens": 0,
+                  "cacheWriteTokens": 0,
+                  "totalTokens": 30,
+                  "createdAt": "2026-12-16T10:00:00Z"
+                }
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(runJSON.utf8)
+                )
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        let seededDetail = try KorgiCoding.makeDecoder().decode(ChatDetail.self, from: Data(detailJSON.utf8))
+        let fetchVersion = controller.beginChatDetailFetch(for: "chat-scroll-1")
+        await controller.commitConfirmedChatDetail(
+            seededDetail,
+            fetchedAtVersion: fetchVersion,
+            expectedSessionGeneration: controller.currentAuthSessionGeneration,
+            persistToOfflineCache: false
+        )
+
+        // Simulate sending a new user message and switching away while it is processing.
+        let pendingMsg = ChatMessage(
+            id: "u-processing",
+            role: .user,
+            parts: [.text(.init(text: "Add a shopping list"))],
+            runId: "u-processing"
+        )
+        controller.recordPendingUserMessage(
+            chatId: "chat-scroll-1",
+            entry: PendingUserMessageEntry(
+                message: pendingMsg,
+                afterStoredMessageId: "a-bookmarked",
+                runId: "u-processing"
+            )
+        )
+        controller.recordLocalRunStarted(
+            chatId: "chat-scroll-1",
+            runId: "u-processing",
+            source: .localSend
+        )
+
+        let reopenedVM = ChatViewModel(
+            controller: controller,
+            chatId: "chat-scroll-1",
+            initialTitle: "Meal Plan",
+            initialDetail: controller.seedableChatDetail(for: "chat-scroll-1")
+        )
+        #expect(!reopenedVM.startedWithCustomScrollTarget)
+        #expect(reopenedVM.pendingScrollTarget == nil)
+        #expect(reopenedVM.isStreaming)
+        #expect(reopenedVM.streamingTurn != nil)
+        #expect(reopenedVM.visibleStoredMessages.last?.id == "u-processing")
+
+        // Now verify opening the source chat from a bookmark targets that bookmarked message instead of bottom.
+        let bookmarksVM = BookmarksViewModel(controller: controller)
+        let bookmark = ChatMessage(
+            id: "a-bookmarked",
+            role: .assistant,
+            parts: [.text(.init(text: "Here is Tuesday's dinner."))],
+            metadata: ["chatId": .string("chat-scroll-1")],
+            runId: "u-1",
+            bookmarkedAt: Date()
+        )
+        var openedTargetMessageId: String?
+        var openedDetail: ChatDetail?
+        await bookmarksVM.openSourceChat(for: bookmark, hapticsEnabled: false) { detail, messageId in
+            openedDetail = detail
+            openedTargetMessageId = messageId
+        }
+
+        let resolvedDetail = try #require(openedDetail)
+        #expect(openedTargetMessageId == "a-bookmarked")
+
+        let bookmarkedVM = ChatViewModel(
+            controller: controller,
+            initialDetail: resolvedDetail,
+            initialScrollTarget: .message(messageId: "a-bookmarked")
+        )
+        bookmarkedVM.applyScrollTarget(.message(messageId: "a-bookmarked"))
+        #expect(bookmarkedVM.startedWithCustomScrollTarget)
+        #expect(bookmarkedVM.pendingScrollTarget == .message(messageId: "a-bookmarked"))
+        #expect(bookmarkedVM.highlightedMessageId == "a-bookmarked")
+        #expect(bookmarkedVM.consumePendingScrollTarget() == .message(messageId: "a-bookmarked"))
+        // Latched initial anchor stays true even after consuming pendingScrollTarget.
+        #expect(bookmarkedVM.startedWithCustomScrollTarget)
+    }
+
+    @Test("Pre-dispatch send cancellation rolls back optimistic message and speculative chat while rapid metadata goal updates preserve lifecycle attach")
+    @MainActor
+    func preDispatchCancellationRollbackAndGoalTaskSeparation() async throws {
+        let postAttempts = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let streamAttachAttempts = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let chatDetailFetches = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let goalDetailFetches = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let allowPostSuccess = OSAllocatedUnfairLock<Bool>(initialState: false)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            if request.httpMethod == "POST", request.url?.path.hasSuffix("/messages") == true {
+                postAttempts.withLock { $0 += 1 }
+                if allowPostSuccess.withLock({ $0 }) {
+                    return (
+                        HTTPURLResponse(
+                            url: request.url!,
+                            statusCode: 200,
+                            httpVersion: nil,
+                            headerFields: ["Content-Type": "text/event-stream"]
+                        )!,
+                        Data("data: [DONE]\n\n".utf8)
+                    )
+                }
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-goal-sep/stream" {
+                streamAttachAttempts.withLock { $0 += 1 }
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "text/event-stream"]
+                    )!,
+                    Data("data: [DONE]\n\n".utf8)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/chats/chat-goal-sep" {
+                chatDetailFetches.withLock { $0 += 1 }
+                let json = """
+                {
+                  "id": "chat-goal-sep",
+                  "title": "Goal Chat",
+                  "modelId": "moonshotai/kimi-k2",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:01:00Z",
+                  "messages": [],
+                  "queuedMessages": [],
+                  "todos": [],
+                  "pendingRequests": [],
+                  "answeredRequests": [],
+                  "activeGoal": {
+                    "id": "goal-sep-1",
+                    "chatId": "chat-goal-sep",
+                    "objective": "Verify separation",
+                    "status": "active",
+                    "maxCostUsd": 5.0,
+                    "maxSteps": 100,
+                    "maxDurationSeconds": 3600,
+                    "costUsd": 0.1,
+                    "totalSteps": 2,
+                    "totalTokens": 500,
+                    "runsCount": 1,
+                    "stagnantRuns": 0,
+                    "elapsedSeconds": 10,
+                    "startedAt": "2026-12-16T10:00:00Z",
+                    "createdAt": "2026-12-16T10:00:00Z",
+                    "updatedAt": "2026-12-16T10:00:10Z"
+                  }
+                }
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(json.utf8)
+                )
+            }
+            if request.httpMethod == "GET", request.url?.path == "/api/v1/goals/goal-sep-1" {
+                goalDetailFetches.withLock { $0 += 1 }
+                let json = """
+                {
+                  "id": "goal-sep-1",
+                  "chatId": "chat-goal-sep",
+                  "objective": "Verify separation",
+                  "status": "active",
+                  "maxCostUsd": 5.0,
+                  "maxSteps": 100,
+                  "maxDurationSeconds": 3600,
+                  "costUsd": 0.1,
+                  "totalSteps": 2,
+                  "totalTokens": 500,
+                  "runsCount": 1,
+                  "stagnantRuns": 0,
+                  "elapsedSeconds": 10,
+                  "startedAt": "2026-12-16T10:00:00Z",
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:00:10Z"
+                }
+                """
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 200,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(json.utf8)
+                )
+            }
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer { cleanup() }
+
+        // 1. Pre-dispatch cancellation on a brand-new chat rolls back speculative sidebar chat and pending user message
+        let newChatVM = ChatViewModel(controller: controller)
+        let speculativeChatId = newChatVM.chatId
+        newChatVM.composerText = "Draft before backgrounding"
+        let cancelledTaskRef: Task<Void, Never>?
+        await newChatVM.sendCurrentMessage()
+        cancelledTaskRef = newChatVM.activeStreamTaskForTesting
+        // Disconnect immediately on the same actor turn before streamTask executes its body
+        newChatVM.disconnectStream()
+        await cancelledTaskRef?.value
+
+        #expect(postAttempts.withLock { $0 } == 0)
+        #expect(controller.pendingUserMessages(for: speculativeChatId).isEmpty)
+        #expect(!controller.cachedChatList.allItems.contains(where: { $0.id == speculativeChatId }))
+        #expect(!controller.isChatRunning(speculativeChatId))
+        #expect(newChatVM.pendingUserMessages.isEmpty)
+        #expect(!newChatVM.isExistingChat)
+        #expect(newChatVM.streamingTurn == nil)
+        #expect(newChatVM.composerText == "Draft before backgrounding")
+
+        // 1b. If Send A is cancelled and Send B immediately starts before Send A settles,
+        // Send A cleans up only its own pending message without refilling composerText over Send B.
+        allowPostSuccess.withLock { $0 = true }
+        newChatVM.composerText = "Obsolete Send A"
+        await newChatVM.sendCurrentMessage()
+        let sendATask = newChatVM.activeStreamTaskForTesting
+        newChatVM.disconnectStream()
+        newChatVM.composerText = "Active Send B"
+        await newChatVM.sendCurrentMessage()
+        await sendATask?.value
+        await newChatVM.waitForActiveStream()
+        #expect(newChatVM.composerText.isEmpty)
+        newChatVM.resetForNewChat()
+
+        // 2. Rapid goal.updated transitions (completed turn + active next segment + metadata-only)
+        // execute transcript fetch, stream attach, and goal detail refresh independently.
+        let now = Date(timeIntervalSince1970: 1_797_424_800)
+        let activeGoal = GoalDetail(
+            id: "goal-sep-1",
+            chatId: "chat-goal-sep",
+            objective: "Verify separation",
+            status: .active,
+            maxCostUsd: 5.0,
+            maxSteps: 100,
+            maxDurationSeconds: 3600,
+            startedAt: now,
+            createdAt: now,
+            updatedAt: now
+        )
+        let completedGoal = GoalDetail(
+            id: "goal-sep-1",
+            chatId: "chat-goal-sep",
+            objective: "Verify separation",
+            status: .completed,
+            maxCostUsd: 5.0,
+            maxSteps: 100,
+            maxDurationSeconds: 3600,
+            startedAt: now,
+            completedAt: now.addingTimeInterval(20),
+            createdAt: now,
+            updatedAt: now.addingTimeInterval(20)
+        )
+        let goalVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-goal-sep",
+                title: "Goal Chat",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                activeGoal: activeGoal
+            )
+        )
+        defer { goalVM.resetForNewChat() }
+
+        // Transition active -> completed (schedules transcript fetch), then immediately active + metadata-only
+        goalVM.applyGoalUpdated(
+            RealtimeGoalUpdatedSignal(
+                chatId: "chat-goal-sep",
+                goalId: "goal-sep-1",
+                status: "completed",
+                goal: completedGoal,
+                nonce: UUID()
+            )
+        )
+        goalVM.applyGoalUpdated(
+            RealtimeGoalUpdatedSignal(
+                chatId: "chat-goal-sep",
+                goalId: "goal-sep-1",
+                status: "active",
+                goal: activeGoal,
+                nonce: UUID()
+            )
+        )
+        goalVM.applyGoalUpdated(
+            RealtimeGoalUpdatedSignal(
+                chatId: "chat-goal-sep",
+                goalId: "goal-sep-1",
+                status: "active",
+                goal: nil,
+                nonce: UUID()
+            )
+        )
+
+        for _ in 0..<50 {
+            if chatDetailFetches.withLock({ $0 }) >= 1
+                && streamAttachAttempts.withLock({ $0 }) >= 1
+                && goalDetailFetches.withLock({ $0 }) >= 1
+            {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        await goalVM.waitForActiveStream()
+
+        #expect(chatDetailFetches.withLock { $0 } >= 1)
+        #expect(streamAttachAttempts.withLock { $0 } >= 1)
+        #expect(goalDetailFetches.withLock { $0 } >= 1)
+    }
+
+    @Test("Cancelled or replaced sends preserve edited question drafts, sibling permission errors, waiting runs, and complete composer attachments and goal state")
+    @MainActor
+    func entryScopedSendRollbackPreservesWaitingRunsDraftsPermissionsAndComposerIntent() async throws {
+        let now = Date(timeIntervalSince1970: 1_797_425_000)
+
+        let blockDraftSendEntered = AsyncTestSignal()
+        let releaseDraftSend = DispatchSemaphore(value: 0)
+        let blockPermissionAnswerEntered = AsyncTestSignal()
+        let releasePermissionAnswer = DispatchSemaphore(value: 0)
+        let blockSiblingSendEntered = AsyncTestSignal()
+        let releaseSiblingSend = DispatchSemaphore(value: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            // 1. Complete composer intent: upload endpoint returns an uploaded file
+            if method == "POST", path == "/api/v1/files" {
+                let json = """
+                [{"key":"uploads/csv-1","url":"https://s3.local/uploads/csv-1","name":"report.csv","contentType":"text/csv"}]
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            // 2. Recovery fetch + unsent draft edit before cancelled send settles
+            if method == "POST", path == "/api/v1/chats/chat-draft-guard/messages" {
+                blockDraftSendEntered.signal()
+                _ = releaseDraftSend.wait(timeout: .now() + 2.0)
+                return Self.sseResponse(url: request.url!, headers: [:], body: "data: [DONE]\n\n")
+            }
+            if method == "GET", path == "/api/v1/chats/chat-draft-guard" {
+                let json = """
+                {
+                  "id": "chat-draft-guard",
+                  "title": "Draft Guard",
+                  "modelId": "moonshotai/kimi-k2",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:01:00Z",
+                  "messages": [],
+                  "queuedMessages": [],
+                  "todos": [],
+                  "pendingRequests": [
+                    {
+                      "id": "req-q-draft",
+                      "runId": "run-draft-1",
+                      "kind": "question",
+                      "status": "pending",
+                      "toolCallId": "tc-q-draft",
+                      "toolName": "question",
+                      "payload": {
+                        "questions": [
+                          {
+                            "header": "Region",
+                            "question": "Which region?",
+                            "options": [{"label": "eu-west"}, {"label": "us-east"}],
+                            "multiple": false
+                          }
+                        ]
+                      },
+                      "createdAt": "2026-12-16T10:00:30Z"
+                    }
+                  ],
+                  "answeredRequests": [],
+                  "activeGoal": null
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/chats/chat-draft-guard/stream" {
+                return Self.sseResponse(url: request.url!, headers: [:], body: "data: [DONE]\n\n")
+            }
+
+            // 3. Replacement reply rejected with 400 after first reply was cancelled before settling
+            if method == "POST", path == "/api/v1/chats/chat-replace-wait/messages" {
+                let errorJSON = #"{"error":{"code":"validation_error","message":"Invalid replacement reply"}}"#
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 400,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(errorJSON.utf8)
+                )
+            }
+
+            // 4. Sibling permission submission fails while sibling question send is cancelled
+            if method == "POST", path == "/api/v1/runs/run-sib-1/answers" {
+                blockPermissionAnswerEntered.signal()
+                _ = releasePermissionAnswer.wait(timeout: .now() + 2.0)
+                let errorJSON = #"{"error":{"code":"internal_error","message":"Permission service unavailable"}}"#
+                return (
+                    HTTPURLResponse(
+                        url: request.url!,
+                        statusCode: 500,
+                        httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!,
+                    Data(errorJSON.utf8)
+                )
+            }
+            if method == "POST", path == "/api/v1/chats/chat-sib-perm/messages" {
+                blockSiblingSendEntered.signal()
+                _ = releaseSiblingSend.wait(timeout: .now() + 2.0)
+                return Self.sseResponse(url: request.url!, headers: [:], body: "data: [DONE]\n\n")
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer {
+            releaseDraftSend.signal()
+            releasePermissionAnswer.signal()
+            releaseSiblingSend.signal()
+            cleanup()
+        }
+
+        // Case A: Pre-dispatch composer cancellation restores text, uploaded attachments, AND Goal toggle
+        let composerVM = ChatViewModel(controller: controller)
+        let csvData = Data("col1,col2\n1,2\n".utf8)
+        let prepared = PreparedAttachment(
+            payload: FileUploadPayload(filename: "report.csv", contentType: "text/csv", data: csvData),
+            kind: .document,
+            sizeBytes: csvData.count,
+            thumbnailData: nil
+        )
+        composerVM.enqueuePreparedAttachments([.success(prepared)])
+        for _ in 0..<50 {
+            if composerVM.uploadedAttachments.count == 1 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(composerVM.uploadedAttachments.count == 1)
+        composerVM.goalModeEnabled = true
+        composerVM.composerText = "Audit uploaded CSV"
+
+        await composerVM.sendCurrentMessage()
+        let cancelledComposerTask = composerVM.activeStreamTaskForTesting
+        composerVM.disconnectStream()
+        await cancelledComposerTask?.value
+
+        #expect(composerVM.composerText == "Audit uploaded CSV")
+        #expect(composerVM.uploadedAttachments.map(\.name) == ["report.csv"])
+        #expect(composerVM.goalModeEnabled == true)
+        composerVM.resetForNewChat()
+
+        // Case B: Recovery fetch + draft edit before cancelled send settles keeps edited draft intact
+        let draftQuestion = PendingRunRequest(
+            id: "req-q-draft",
+            runId: "run-draft-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q-draft",
+            toolName: "question",
+            payload: [
+                "questions": .array([
+                    .object([
+                        "header": "Region",
+                        "question": "Which region?",
+                        "options": .array([.object(["label": "eu-west"]), .object(["label": "us-east"])]),
+                        "multiple": false,
+                    ]),
+                ]),
+            ],
+            createdAt: now
+        )
+        let draftVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-draft-guard",
+                title: "Draft Guard",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [draftQuestion]
+            )
+        )
+        defer { draftVM.resetForNewChat() }
+        controller.updateLocalChatWaitingState(chatId: "chat-draft-guard", waitingRunId: "run-draft-1")
+
+        await draftVM.sendPrompt("Old speculative reply")
+        let inFlightDraftSendTask = draftVM.activeStreamTaskForTesting
+        try await blockDraftSendEntered.wait(timeout: .seconds(2))
+
+        // Cancel in-flight send, run foreground recovery fetch, and edit the question draft before send settles
+        await draftVM.handleForegroundResume()
+        var editedDraft = draftVM.questionDraft(for: draftQuestion)
+        editedDraft.answers[0] = QuestionPromptAnswer(selectedOptions: ["eu-west"], customText: "")
+        draftVM.updateQuestionDraft(editedDraft, for: draftQuestion.id)
+
+        releaseDraftSend.signal()
+        await inFlightDraftSendTask?.value
+
+        #expect(draftVM.questionDrafts[draftQuestion.id]?.answers.first?.selectedOptions == ["eu-west"])
+        #expect(draftVM.pendingRequests.first(where: { $0.id == draftQuestion.id })?.status == .pending)
+        #expect(draftVM.submissionState(for: draftQuestion.id) == .idle)
+
+        // Case C: Cancelled reply A superseded by reply B that fails with 400 still restores waiting run & question
+        let waitQuestion = PendingRunRequest(
+            id: "req-q-wait",
+            runId: "run-wait-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q-wait",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Confirm environment?"])])],
+            createdAt: now
+        )
+        let replaceVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-replace-wait",
+                title: "Waiting Run",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [waitQuestion]
+            )
+        )
+        defer { replaceVM.resetForNewChat() }
+        controller.updateLocalChatWaitingState(chatId: "chat-replace-wait", waitingRunId: "run-wait-1")
+
+        await replaceVM.sendPrompt("First cancelled reply")
+        let replyATask = replaceVM.activeStreamTaskForTesting
+        replaceVM.disconnectStream()
+        // Immediately start replacement reply B before reply A settles; server rejects reply B with 400
+        await replaceVM.sendPrompt("Second rejected reply")
+        await replyATask?.value
+        await replaceVM.waitForActiveStream()
+
+        #expect(replaceVM.waitingInputRunId == "run-wait-1")
+        #expect(replaceVM.pendingRequests.first(where: { $0.id == waitQuestion.id })?.status == .pending)
+        #expect(replaceVM.submissionState(for: waitQuestion.id) == .idle)
+        #expect(controller.chatTruthStore.runStatesByChatId["chat-replace-wait"]?.status == .waitingInput)
+        #expect(controller.chatTruthStore.runStatesByChatId["chat-replace-wait"]?.runId == "run-wait-1")
+
+        // Case D: Settled sibling permission error (.failed) is not reverted to .submitting on question rollback
+        let siblingPermission = PendingRunRequest(
+            id: "req-perm-sib",
+            runId: "run-sib-1",
+            kind: .permission,
+            status: .pending,
+            toolCallId: "tc-perm-sib",
+            toolName: "mcp__github__merge_pr",
+            payload: ["toolName": .string("mcp__github__merge_pr")],
+            createdAt: now
+        )
+        let siblingQuestion = PendingRunRequest(
+            id: "req-q-sib",
+            runId: "run-sib-1",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q-sib",
+            toolName: "question",
+            payload: ["questions": .array([.object(["question": "Squash commits?"])])],
+            createdAt: now.addingTimeInterval(1)
+        )
+        let siblingVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-sib-perm",
+                title: "Sibling Requests",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [siblingPermission, siblingQuestion]
+            )
+        )
+        defer { siblingVM.resetForNewChat() }
+        controller.updateLocalChatWaitingState(chatId: "chat-sib-perm", waitingRunId: "run-sib-1")
+
+        let permTask = Task {
+            await siblingVM.submitPermissionDecision(.allow, for: siblingPermission)
+        }
+        try await blockPermissionAnswerEntered.wait(timeout: .seconds(2))
+        #expect(siblingVM.submissionState(for: siblingPermission.id).isSubmitting)
+
+        // Start chat reply for sibling question while permission is .submitting
+        await siblingVM.sendPrompt("Yes, squash")
+        let siblingSendTask = siblingVM.activeStreamTaskForTesting
+
+        // Permission fails with HTTP 500 (.failed) before the cancelled question send settles
+        releasePermissionAnswer.signal()
+        await permTask.value
+        #expect(siblingVM.submissionState(for: siblingPermission.id).errorMessage != nil)
+
+        try await blockSiblingSendEntered.wait(timeout: .seconds(2))
+        siblingVM.disconnectStream()
+        releaseSiblingSend.signal()
+        await siblingSendTask?.value
+
+        // Question rolled back to idle/pending, while permission remains .failed (not stuck in .submitting)
+        #expect(siblingVM.submissionState(for: siblingQuestion.id) == .idle)
+        #expect(siblingVM.pendingRequests.first(where: { $0.id == siblingQuestion.id })?.status == .pending)
+        #expect(!siblingVM.submissionState(for: siblingPermission.id).isSubmitting)
+        #expect(siblingVM.submissionState(for: siblingPermission.id).errorMessage != nil)
+    }
+
+    @Test("Same-question dual rejection stays retryable, confirmed cancelled sends clear retry or preserve adopted drafts, and terminal Goal hydration survives background cancel")
+    @MainActor
+    func sameQuestionDualRejectionDraftAdoptionConfirmedRetryAndTerminalGoalHydration() async throws {
+        let now = Date(timeIntervalSince1970: 1_797_426_000)
+
+        let blockFormEntered = AsyncTestSignal()
+        let releaseForm = DispatchSemaphore(value: 0)
+        let confirmedCancelId = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let adoptedSendId = OSAllocatedUnfairLock<String?>(initialState: nil)
+        let allowTerminalGoalHydration = OSAllocatedUnfairLock<Bool>(initialState: false)
+        let terminalGoalHydrationCalls = OSAllocatedUnfairLock<Int>(initialState: 0)
+
+        let session = AppMockURLProtocol.makeSession { request in
+            let method = request.httpMethod ?? ""
+            let path = request.url?.path ?? ""
+
+            if method == "POST", path == "/api/v1/files" {
+                let json = """
+                [{"key":"uploads/notes-1","url":"https://s3.local/uploads/notes-1","name":"notes.txt","contentType":"text/plain"}]
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            // 1. Same-question form 500 + chat reply 400
+            if method == "POST", path == "/api/v1/runs/run-same-q/answers" {
+                blockFormEntered.signal()
+                _ = releaseForm.wait(timeout: .now() + 2.0)
+                let err = #"{"error":{"code":"internal_error","message":"Form submit failed"}}"#
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 500, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(err.utf8)
+                )
+            }
+            if method == "POST", path == "/api/v1/chats/chat-same-q/messages" {
+                let err = #"{"error":{"code":"validation_error","message":"Chat reply rejected"}}"#
+                return (
+                    HTTPURLResponse(url: request.url!, statusCode: 400, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!,
+                    Data(err.utf8)
+                )
+            }
+
+            // 2. Confirmed cancelled send clears retry state without erasing newer composer draft
+            if method == "GET", path == "/api/v1/chats/chat-cancel-confirm" {
+                let msgId = confirmedCancelId.withLock { $0 } ?? "u-cancel-1"
+                let json = """
+                {
+                  "id": "chat-cancel-confirm",
+                  "title": "Cancel Confirm",
+                  "modelId": "moonshotai/kimi-k2",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:01:00Z",
+                  "messages": [
+                    {"id":"\(msgId)","role":"user","parts":[{"type":"text","text":"Cancelled but accepted"}],"runId":"\(msgId)","isForked":false},
+                    {"id":"a-ok-1","role":"assistant","parts":[{"type":"text","text":"Server completed it"}],"metadata":{"runStatus":"completed","stopReason":"end_turn"},"runId":"\(msgId)","isForked":false}
+                  ],
+                  "queuedMessages": [],
+                  "todos": [],
+                  "pendingRequests": [],
+                  "answeredRequests": [],
+                  "activeGoal": null
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/chats/chat-cancel-confirm/stream" {
+                return Self.sseResponse(url: request.url!, headers: [:], body: "data: [DONE]\n\n")
+            }
+
+            // 3. Adopted restored draft keeps attachment + Goal toggle when original send is confirmed
+            if method == "GET", path == "/api/v1/chats/chat-adopt-draft" {
+                let msgId = adoptedSendId.withLock { $0 } ?? "u-adopt-1"
+                let json = """
+                {
+                  "id": "chat-adopt-draft",
+                  "title": "Adopted Draft",
+                  "modelId": "moonshotai/kimi-k2",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:01:00Z",
+                  "messages": [
+                    {"id":"\(msgId)","role":"user","parts":[{"type":"text","text":"Initial draft"}],"runId":"\(msgId)","isForked":false}
+                  ],
+                  "queuedMessages": [],
+                  "todos": [],
+                  "pendingRequests": [],
+                  "answeredRequests": [],
+                  "activeGoal": null
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/chats/chat-adopt-draft/stream" {
+                return Self.sseResponse(url: request.url!, headers: [:], body: "data: [DONE]\n\n")
+            }
+
+            // 4. Terminal Goal hydration retries on foreground reload after disconnectStream cancels first attempt
+            if method == "GET", path == "/api/v1/chats/chat-term-goal" {
+                let json = """
+                {
+                  "id": "chat-term-goal",
+                  "title": "Goal Summary Recovery",
+                  "modelId": "moonshotai/kimi-k2",
+                  "isIncognito": false,
+                  "pinnedAt": null,
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:02:00Z",
+                  "messages": [],
+                  "queuedMessages": [],
+                  "todos": [],
+                  "pendingRequests": [],
+                  "answeredRequests": [],
+                  "activeGoal": null
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+            if method == "GET", path == "/api/v1/chats/chat-term-goal/stream" {
+                return Self.sseResponse(url: request.url!, headers: [:], body: "data: [DONE]\n\n")
+            }
+            if method == "GET", path == "/api/v1/goals/goal-term-1" {
+                terminalGoalHydrationCalls.withLock { $0 += 1 }
+                if !allowTerminalGoalHydration.withLock({ $0 }) {
+                    throw URLError(.networkConnectionLost)
+                }
+                let json = """
+                {
+                  "id": "goal-term-1",
+                  "chatId": "chat-term-goal",
+                  "objective": "Ship clean release",
+                  "status": "completed",
+                  "maxCostUsd": 5.0,
+                  "maxSteps": 100,
+                  "maxDurationSeconds": 3600,
+                  "costUsd": 0.4,
+                  "totalSteps": 8,
+                  "totalTokens": 2400,
+                  "runsCount": 2,
+                  "stagnantRuns": 0,
+                  "elapsedSeconds": 45,
+                  "summary": "All checks verified.",
+                  "startedAt": "2026-12-16T10:00:00Z",
+                  "completedAt": "2026-12-16T10:00:45Z",
+                  "createdAt": "2026-12-16T10:00:00Z",
+                  "updatedAt": "2026-12-16T10:00:45Z"
+                }
+                """
+                return Self.jsonResponse(url: request.url!, json: json)
+            }
+
+            return Self.emptyOK(for: request)
+        }
+
+        let (controller, _, cleanup) = try Self.makeController(urlSession: session)
+        defer {
+            releaseForm.signal()
+            cleanup()
+        }
+
+        // Case 1: Form submit 500 + chat reply 400 on the same question keeps question pending with form error
+        let sameQuestion = PendingRunRequest(
+            id: "req-same-1",
+            runId: "run-same-q",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-same-1",
+            toolName: "question",
+            payload: [
+                "questions": .array([
+                    .object([
+                        "question": "Pick target?",
+                        "options": .array([.object(["label": "prod"]), .object(["label": "staging"])]),
+                        "multiple": false,
+                    ]),
+                ]),
+            ],
+            createdAt: now
+        )
+        let sameQVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-same-q",
+                title: "Same Question",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [sameQuestion]
+            )
+        )
+        defer { sameQVM.resetForNewChat() }
+        controller.updateLocalChatWaitingState(chatId: "chat-same-q", waitingRunId: "run-same-q")
+
+        var formDraft = sameQVM.questionDraft(for: sameQuestion)
+        formDraft.answers[0] = QuestionPromptAnswer(selectedOptions: ["staging"], customText: "")
+        sameQVM.updateQuestionDraft(formDraft, for: sameQuestion.id)
+
+        let formTask = Task {
+            await sameQVM.submitQuestionAnswer(for: sameQuestion)
+        }
+        try await blockFormEntered.wait(timeout: .seconds(2))
+        #expect(sameQVM.submissionState(for: sameQuestion.id).isSubmitting)
+
+        // Start chat reply on the same question before form POST settles
+        await sameQVM.sendPrompt("Use staging instead")
+        releaseForm.signal()
+        await formTask.value
+        await sameQVM.waitForActiveStream()
+
+        // Question row rolled back to .pending (visible in active cards) AND keeps the form's .failed error
+        #expect(sameQVM.pendingRequests.first(where: { $0.id == sameQuestion.id })?.status == .pending)
+        #expect(sameQVM.activeDisplayPendingRequests.map(\.id) == [sameQuestion.id])
+        #expect(sameQVM.submissionState(for: sameQuestion.id).errorMessage != nil)
+        #expect(!sameQVM.submissionState(for: sameQuestion.id).isSubmitting)
+
+        // Case 2: Cancelled send fallback retry clears once server confirms the message, preserving newer draft
+        let cancelConfirmVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-cancel-confirm",
+                title: "Cancel Confirm",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: []
+            )
+        )
+        defer { cancelConfirmVM.resetForNewChat() }
+        cancelConfirmVM.composerText = "Cancelled but accepted"
+        await cancelConfirmVM.sendCurrentMessage()
+        let sentCancelId = try #require(cancelConfirmVM.pendingUserMessages.first?.id)
+        confirmedCancelId.withLock { $0 = sentCancelId }
+        let cancelTask = cancelConfirmVM.activeStreamTaskForTesting
+        cancelConfirmVM.disconnectStream()
+        // User types a newer draft before cancellation settles -> fallback records cancelledSendRetry
+        cancelConfirmVM.composerText = "Newer follow-up draft"
+        await cancelTask?.value
+        #expect(cancelConfirmVM.lastFailedPrompt == "Cancelled but accepted")
+        #expect(cancelConfirmVM.inlineError != nil)
+
+        // Foreground reload confirms the server accepted sentCancelId -> clears retry & error, keeps newer draft
+        await cancelConfirmVM.handleForegroundResume()
+        #expect(cancelConfirmVM.lastFailedPrompt == nil)
+        #expect(cancelConfirmVM.inlineError == nil)
+        #expect(cancelConfirmVM.composerText == "Newer follow-up draft")
+
+        // Case 3: Editing a restored draft adopts its attachment and Goal toggle when original send is confirmed
+        let adoptVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-adopt-draft",
+                title: "Adopted Draft",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: []
+            )
+        )
+        defer { adoptVM.resetForNewChat() }
+        let txtData = Data("notes".utf8)
+        adoptVM.enqueuePreparedAttachments([
+            .success(
+                PreparedAttachment(
+                    payload: FileUploadPayload(filename: "notes.txt", contentType: "text/plain", data: txtData),
+                    kind: .document,
+                    sizeBytes: txtData.count,
+                    thumbnailData: nil
+                )
+            ),
+        ])
+        for _ in 0..<50 {
+            if adoptVM.uploadedAttachments.count == 1 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        adoptVM.goalModeEnabled = true
+        adoptVM.composerText = "Initial draft"
+        await adoptVM.sendCurrentMessage()
+        let origAdoptId = try #require(adoptVM.pendingUserMessages.first?.id)
+        adoptedSendId.withLock { $0 = origAdoptId }
+        let adoptCancelTask = adoptVM.activeStreamTaskForTesting
+        adoptVM.disconnectStream()
+        await adoptCancelTask?.value
+        #expect(adoptVM.composerText == "Initial draft")
+        #expect(adoptVM.uploadedAttachments.map(\.name) == ["notes.txt"])
+        #expect(adoptVM.goalModeEnabled == true)
+
+        // User edits the restored text, adopting the attachment and Goal toggle for their next message
+        adoptVM.composerText = "Edited follow-up using same file"
+        await adoptVM.handleForegroundResume()
+        #expect(adoptVM.composerText == "Edited follow-up using same file")
+        #expect(adoptVM.uploadedAttachments.map(\.name) == ["notes.txt"])
+        #expect(adoptVM.goalModeEnabled == true)
+
+        // Case 4: Terminal Goal hydration survives disconnectStream and completes on foreground reload
+        let initialActiveGoal = GoalDetail(
+            id: "goal-term-1",
+            chatId: "chat-term-goal",
+            objective: "Ship clean release",
+            status: .active,
+            maxCostUsd: 5.0,
+            maxSteps: 100,
+            maxDurationSeconds: 3600,
+            startedAt: now,
+            createdAt: now,
+            updatedAt: now
+        )
+        let termGoalVM = ChatViewModel(
+            controller: controller,
+            initialDetail: ChatDetail(
+                id: "chat-term-goal",
+                title: "Goal Summary Recovery",
+                modelId: "moonshotai/kimi-k2",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                activeGoal: initialActiveGoal
+            )
+        )
+        defer { termGoalVM.resetForNewChat() }
+
+        // First reload clears live activeGoal (`activeGoal: null`) while initial hydration fails/cancels on background
+        await termGoalVM.handleForegroundResume()
+        termGoalVM.disconnectStream()
+        #expect(termGoalVM.activeGoal == nil)
+        #expect(termGoalVM.activeGoalStatus == nil)
+
+        // Next foreground reload retries hydration using retained pendingTerminalGoalHydrationId
+        allowTerminalGoalHydration.withLock { $0 = true }
+        await termGoalVM.handleForegroundResume()
+        for _ in 0..<50 {
+            if termGoalVM.activeGoal?.status == .completed { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(termGoalVM.activeGoal?.id == "goal-term-1")
+        #expect(termGoalVM.activeGoal?.status == .completed)
+        #expect(termGoalVM.activeGoal?.summary == "All checks verified.")
+        #expect(terminalGoalHydrationCalls.withLock { $0 } >= 1)
     }
 }
 

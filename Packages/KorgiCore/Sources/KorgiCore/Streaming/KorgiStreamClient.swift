@@ -142,6 +142,9 @@ public final class KorgiStreamClient: Sendable {
             path: "/api/v1/events",
             acceptHeader: "text/event-stream"
         )
+        if Task.isCancelled {
+            throw .transport(.cancelled, description: "Cancelled")
+        }
         var request = try httpClient.buildRequest(for: endpoint, bodyData: nil)
         request.timeoutInterval = 60 * 60 * 24
 
@@ -214,6 +217,9 @@ public final class KorgiStreamClient: Sendable {
         endpoint: APIEndpoint,
         bodyData: Data?
     ) async throws(KorgiAPIError) -> RunStreamConnection {
+        if Task.isCancelled {
+            throw .transport(.cancelled, description: "Cancelled")
+        }
         var request = try httpClient.buildRequest(for: endpoint, bodyData: bodyData)
         request.timeoutInterval = 60 * 60 * 24
 

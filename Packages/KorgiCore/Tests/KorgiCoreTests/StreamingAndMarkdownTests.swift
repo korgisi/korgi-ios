@@ -185,12 +185,85 @@ struct StreamingAndMarkdownTests {
         #expect(blocks == [
             .heading(level: 1, text: "Summary"),
             .paragraph("Here is a **bold** paragraph."),
-            .bulletList(["First item", "Second item"]),
-            .orderedList(["Step one", "Step two"]),
+            .list([
+                MarkdownListItem(marker: .bullet, indentLevel: 0, text: "First item"),
+                MarkdownListItem(marker: .bullet, indentLevel: 0, text: "Second item"),
+            ]),
+            .list([
+                MarkdownListItem(marker: .ordered(1), indentLevel: 0, text: "Step one"),
+                MarkdownListItem(marker: .ordered(2), indentLevel: 0, text: "Step two"),
+            ]),
             .blockquote("Note: keep it simple."),
             .table(headers: ["Metric", "Value"], rows: [["Latency", "120ms"]]),
             .codeBlock(language: "swift", code: "let x = 42", isComplete: true),
             .codeBlock(language: "python", code: #"print("still streaming")"#, isComplete: false),
+        ])
+    }
+
+    @Test("MarkdownBlockParser preserves nested lists, loose list numbering, task checkboxes, continuations, and escaped table pipes")
+    func markdownRichListsAndEscapedTables() {
+        let md = """
+        ## Meal Prep ##
+
+        1. First step
+           - Sub-bullet A
+           - [x] Done sub-task
+             - Deep note
+
+        1. Second loose step with lazy number
+           wrapped onto an indented continuation line
+           - [ ] Pending check
+
+        | Day | Plan \\| Notes |
+        | --- | --- |
+        | **Tue** | Eggs \\| Toast<br>Fruit |
+        """
+
+        let blocks = MarkdownBlockParser.parse(md)
+        #expect(blocks == [
+            .heading(level: 2, text: "Meal Prep"),
+            .list([
+                MarkdownListItem(marker: .ordered(1), indentLevel: 0, text: "First step"),
+                MarkdownListItem(marker: .bullet, indentLevel: 1, text: "Sub-bullet A"),
+                MarkdownListItem(marker: .task(isChecked: true), indentLevel: 1, text: "Done sub-task"),
+                MarkdownListItem(marker: .bullet, indentLevel: 2, text: "Deep note"),
+                MarkdownListItem(
+                    marker: .ordered(2),
+                    indentLevel: 0,
+                    text: "Second loose step with lazy number\nwrapped onto an indented continuation line"
+                ),
+                MarkdownListItem(marker: .task(isChecked: false), indentLevel: 1, text: "Pending check"),
+            ]),
+            .table(
+                headers: ["Day", "Plan | Notes"],
+                rows: [["**Tue**", "Eggs | Toast<br>Fruit"]]
+            ),
+        ])
+
+        // Mid-stream openers should not flash raw "#" or "-" paragraphs, while "#tag" remains a paragraph
+        #expect(MarkdownBlockParser.parse("#") == [.heading(level: 1, text: "")])
+        #expect(MarkdownBlockParser.parse("# ") == [.heading(level: 1, text: "")])
+        #expect(MarkdownBlockParser.parse("#tag") == [.paragraph("#tag")])
+        #expect(MarkdownBlockParser.parse("- ") == [.list([MarkdownListItem(marker: .bullet, indentLevel: 0, text: "")])])
+        #expect(MarkdownBlockParser.parse("1. ") == [.list([MarkdownListItem(marker: .ordered(1), indentLevel: 0, text: "")])])
+
+        // Wrapped Setext H1, task continuation lines, and closing table pipe escape parity
+        let edgeMd = """
+        Quarterly
+        report
+        ===
+
+        - [x] Ship
+          after review
+
+        | Path | Regex | Literal |
+        | --- | --- | --- |
+        | C:\\\\| `\\\\d+` | Tail \\|
+        """
+        #expect(MarkdownBlockParser.parse(edgeMd) == [
+            .heading(level: 1, text: "Quarterly\nreport"),
+            .list([MarkdownListItem(marker: .task(isChecked: true), indentLevel: 0, text: "Ship\nafter review")]),
+            .table(headers: ["Path", "Regex", "Literal"], rows: [["C:\\\\", "`\\\\d+`", "Tail |"]]),
         ])
     }
 }

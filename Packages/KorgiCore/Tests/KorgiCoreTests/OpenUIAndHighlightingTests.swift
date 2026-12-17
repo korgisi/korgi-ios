@@ -232,4 +232,105 @@ struct OpenUIAndHighlightingTests {
         let microSummary = try #require(summaries.first(where: { $0.fieldId == "y" }))
         #expect(microSummary.displayValue == "0.00000005 mm")
     }
+
+    @Test("OpenUIParser.parseStreaming renders progressively without dropping to nil across character-by-character top-down, bottom-up, and inline streams")
+    func parseStreamingMonotonicAcrossEveryCharacterBoundary() throws {
+        let topDown = """
+        root = Stack([summary, schedule, chart])
+        summary = Card("Basket Summary", [Stat("Estimated Total", "£158", delta="-4.2%", trend="down")])
+        schedule = Table(["Day", "Breakfast"], [["**Tue**", "Scrambled eggs"], ["**Wed**", "Porridge"]])
+        chart = BarChart("Protein (g)", [{ label: "Tue", value: 142.5 }, { label: "Wed", value: 138 }])
+        """
+
+        let bottomUp = """
+        s1 = Stat("Estimated Total", "£158", delta="+3.5%", trend="up")
+        c1 = Card("Overview", [s1], subtitle="Verified")
+        t1 = Table(["Day", "Dinner"], [["**Tue**", "Salmon traybake"], ["**Wed**", "Turkey chilli"]])
+        root = Stack([c1, t1])
+        """
+
+        let inlineNested = """
+        root = Stack([
+          Card("Highlights", [
+            Callout("Tip", "Batch-cook Sunday's mince\\", save 25m", tone="tip"),
+            KeyValue([{ key: "Adults", value: "2" }, { key: "Children", value: "2" }])
+          ]),
+          Table(["Item", "Qty"], [["Salmon", "900g"], ["Oats", "1.5kg"]])
+        ])
+        """
+
+        for program in [topDown, bottomUp, inlineNested] {
+            var sawFirstRenderable = false
+            var midStreamRenderedSnapshots = 0
+
+            for length in 1...program.count {
+                let endIdx = program.index(program.startIndex, offsetBy: length)
+                let prefix = String(program[..<endIdx])
+                let streamed = OpenUIParser.parseStreaming(prefix)
+
+                if streamed != nil {
+                    if sawFirstRenderable && length < program.count {
+                        midStreamRenderedSnapshots += 1
+                    }
+                    sawFirstRenderable = true
+                } else if sawFirstRenderable {
+                    Issue.record("parseStreaming regressed to nil at prefix length \(length): \(prefix)")
+                    return
+                }
+            }
+
+            #expect(sawFirstRenderable)
+            #expect(midStreamRenderedSnapshots > 20)
+            let finalStrict = try OpenUIParser.parse(program)
+            let finalStreamed = try #require(OpenUIParser.parseStreaming(program))
+            #expect(finalStreamed == finalStrict)
+        }
+
+        // Tabs retain original descriptor index when an earlier tab's reference has not yet streamed
+        let partialTabs = """
+        b = Text("Ready B")
+        c = Text("Ready C")
+        root = Tabs([{ label: "A", content: a }, { label: "B", content: b }, { label: "C", content: c }])
+        """
+        let streamedTabs = try #require(OpenUIParser.parseStreaming(partialTabs))
+        if case .tabs(let items) = streamedTabs.root {
+            #expect(items.map(\.index) == [1, 2])
+            #expect(items.map(\.label) == ["B", "C"])
+        } else {
+            Issue.record("Expected Tabs root")
+        }
+
+        // Childless containers with visible titles/headers remain visible during bottom-up streaming
+        let bottomUpTitledCard = """
+        a = Card("Summary Header")
+        b = Text("Ready detail")
+        """
+        let streamedTitled = try #require(OpenUIParser.parseStreaming(bottomUpTitledCard))
+        #expect(
+            streamedTitled.root == .stack(
+                children: [
+                    .card(title: "Summary Header", subtitle: nil, badge: nil, children: []),
+                    .text(content: "Ready detail", style: .body),
+                ],
+                spacing: nil
+            )
+        )
+
+        // Distinguish incomplete streaming syntax from hard parser limit rejections
+        #expect(OpenUIParser.parseStreamingOutcome("root = Text(") == .incomplete)
+        let oversized = "root = Text(\"" + String(repeating: "x", count: OpenUIParser.maxSourceUTF8Bytes + 16) + "\""
+        #expect(OpenUIParser.parseStreamingOutcome(oversized) == .rejected)
+
+        // Single-root 32-deep chain renders without counting an absent synthetic Stack wrapper,
+        // while adding a second top-level sibling (requiring a synthetic Stack wrapper -> depth 33) rejects.
+        var chainLines = ["n0 = Text(\"leaf\")"]
+        for idx in 1..<OpenUIParser.maxNestingDepth {
+            chainLines.append("n\(idx) = Stack([n\(idx - 1)])")
+        }
+        let maxDepthSingleRoot = chainLines.joined(separator: "\n")
+        let strictSingleRoot = try OpenUIParser.parse(maxDepthSingleRoot)
+        #expect(OpenUIParser.parseStreamingOutcome(maxDepthSingleRoot) == .document(strictSingleRoot))
+        let wrappedOverDepth = maxDepthSingleRoot + "\nextra = Text(\"sibling\")"
+        #expect(OpenUIParser.parseStreamingOutcome(wrappedOverDepth) == .rejected)
+    }
 }

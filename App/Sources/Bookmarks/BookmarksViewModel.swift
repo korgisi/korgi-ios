@@ -164,7 +164,7 @@ final class BookmarksViewModel {
     func openSourceChat(
         for bookmark: ChatMessage,
         hapticsEnabled: Bool,
-        onOpen: (ChatDetail) -> Void
+        onOpen: (ChatDetail, String) -> Void
     ) async {
         guard openingSourceChatForMessageId == nil else { return }
 
@@ -216,7 +216,7 @@ final class BookmarksViewModel {
             isOffline = false
             resolvedChatIdsByMessageId[bookmark.id] = detail.id
             resolvedChatTitlesByMessageId[bookmark.id] = detail.title
-            onOpen(detail)
+            onOpen(detail, bookmark.id)
 
         case .deleted:
             deletedSourceChatMessageIds.insert(bookmark.id)
