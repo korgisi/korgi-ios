@@ -370,6 +370,42 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
         )
     }
 
+    // MARK: - Artifacts
+
+    public func listArtifacts(
+        botId: String? = nil,
+        chatId: String? = nil,
+        kind: ArtifactKind? = nil
+    ) async throws(KorgiAPIError) -> [ArtifactSummary] {
+        var queryItems: [URLQueryItem] = []
+        if let botId, !botId.isEmpty {
+            queryItems.append(URLQueryItem(name: "botId", value: botId))
+        }
+        if let chatId, !chatId.isEmpty {
+            queryItems.append(URLQueryItem(name: "chatId", value: chatId))
+        }
+        if let kind {
+            queryItems.append(URLQueryItem(name: "kind", value: kind.rawValue))
+        }
+        return try await http.send(
+            APIEndpoint(method: .get, path: "/api/v1/artifacts", queryItems: queryItems)
+        )
+    }
+
+    public func getArtifact(id: String) async throws(KorgiAPIError) -> ArtifactDetail {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/artifacts/\(escapePath(id))"))
+    }
+
+    public func getArtifactVersion(id: String, version: Int) async throws(KorgiAPIError) -> ArtifactVersionDetail {
+        try await http.send(
+            APIEndpoint(method: .get, path: "/api/v1/artifacts/\(escapePath(id))/versions/\(version)")
+        )
+    }
+
+    public func deleteArtifact(id: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(APIEndpoint(method: .delete, path: "/api/v1/artifacts/\(escapePath(id))"))
+    }
+
     public func listNotifications() async throws(KorgiAPIError) -> [NotificationDTO] {
         try await http.send(APIEndpoint(method: .get, path: "/api/v1/notifications"))
     }

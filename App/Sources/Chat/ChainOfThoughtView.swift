@@ -1059,6 +1059,15 @@ enum ChatStatusUpdateFormatter {
         case .todoWrite, .todoRead:
             return NSLocalizedString("chat.status.updating_plan", comment: "")
 
+        case .artifactCreate:
+            return NSLocalizedString("chat.status.creating_artifact", comment: "")
+
+        case .artifactUpdate:
+            return NSLocalizedString("chat.status.updating_artifact", comment: "")
+
+        case .artifactRead:
+            return NSLocalizedString("chat.status.reading_artifact", comment: "")
+
         case .scheduleFollowUp:
             return NSLocalizedString("chat.status.scheduling_follow_up", comment: "")
 
@@ -1212,6 +1221,12 @@ enum ChatToolLocalizer {
             return NSLocalizedString("chat.tool.name.hand_off_to_bot", comment: "")
         case .goalComplete:
             return NSLocalizedString("chat.tool.name.goal_complete", comment: "")
+        case .artifactCreate:
+            return NSLocalizedString("chat.tool.name.artifact_create", comment: "")
+        case .artifactUpdate:
+            return NSLocalizedString("chat.tool.name.artifact_update", comment: "")
+        case .artifactRead:
+            return NSLocalizedString("chat.tool.name.artifact_read", comment: "")
         case .mcp(let parsed):
             return "\(parsed.serverSlug) · \(parsed.toolName)"
         case .unknown(let raw):

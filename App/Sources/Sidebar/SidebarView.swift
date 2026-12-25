@@ -16,6 +16,7 @@ struct SidebarView: View {
     let session: ActiveServerSession
     let selectedChatId: String?
     let selectedBotId: String?
+    let isArtifactsSelected: Bool
     let isBookmarksSelected: Bool
     var isDrawerOpen: Bool = true
     var onRowSwipeActiveChange: (Bool) -> Void = { _ in }
@@ -27,10 +28,10 @@ struct SidebarView: View {
     let onEditBot: (BotSummary) -> Void
     let onManageBotMemory: (BotSummary) -> Void
     let onResetBotConversation: (BotSummary) -> Void
+    let onOpenArtifacts: () -> Void
     let onOpenBookmarks: () -> Void
     let onOpenNotifications: () -> Void
     let onOpenSettings: () -> Void
-    let onOpenComingSoon: (String, String) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
@@ -215,15 +216,13 @@ struct SidebarView: View {
     private var quickNavSection: some View {
         VStack(alignment: .leading, spacing: 2) {
             quickNavRow(
-                icon: "square.stack.3d.up",
-                title: NSLocalizedString("sidebar.nav.artifacts", comment: "")
+                icon: isArtifactsSelected ? "square.stack.3d.up.fill" : "square.stack.3d.up",
+                title: NSLocalizedString("sidebar.nav.artifacts", comment: ""),
+                isSelected: isArtifactsSelected
             ) {
                 KeyboardDismiss.dismiss()
                 closeAnyOpenSwipe()
-                onOpenComingSoon(
-                    NSLocalizedString("sidebar.nav.artifacts", comment: ""),
-                    NSLocalizedString("sidebar.coming_soon.artifacts", comment: "")
-                )
+                onOpenArtifacts()
             }
 
             quickNavRow(
