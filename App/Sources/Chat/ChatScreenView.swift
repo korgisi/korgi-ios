@@ -27,6 +27,7 @@ private enum ActiveChatDetailSheet: Identifiable {
     case storedActivity(id: UUID, presentation: AssistantTurnPresentation, runId: String?, canInspectRun: Bool)
     case liveActivity
     case selectText(id: UUID, text: String)
+    case artifact(InlineArtifactCardData)
 
     var id: String {
         switch self {
@@ -35,6 +36,7 @@ private enum ActiveChatDetailSheet: Identifiable {
         case .storedActivity(let id, _, _, _): "activity:\(id.uuidString)"
         case .liveActivity: "activity:live"
         case .selectText(let id, _): "select-text:\(id.uuidString)"
+        case .artifact(let card): "artifact:\(card.artifactId):v\(card.version)"
         }
     }
 }
@@ -487,6 +489,17 @@ struct ChatScreenView: View {
                         systemImage: "checkmark"
                     )
                 }
+            case .artifact(let card):
+                ArtifactCanvasSheetView(
+                    controller: controller,
+                    artifactId: card.artifactId,
+                    initialVersion: card.version,
+                    initialTitle: card.title,
+                    initialKind: card.kind,
+                    initialLanguage: card.language,
+                    initialChatId: viewModel.isExistingChat ? viewModel.chatId : nil,
+                    liveArtifactVersion: viewModel.streamingTurn?.latestStreamedArtifactVersion(for: card.artifactId)
+                )
             }
         }
         .alert(
@@ -762,6 +775,12 @@ struct ChatScreenView: View {
                                         runId: message.runId,
                                         canInspectRun: viewModel.canInspectRun(for: message)
                                     )
+                                },
+                                onOpenArtifact: { card in
+                                    if hapticsEnabled {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    }
+                                    activeDetailSheet = .artifact(card)
                                 }
                             )
                             .padding(viewModel.highlightedMessageId == message.id ? 8 : 0)
@@ -823,6 +842,12 @@ struct ChatScreenView: View {
                                 },
                                 onOpenActivity: {
                                     activeDetailSheet = .liveActivity
+                                },
+                                onOpenArtifact: { card in
+                                    if hapticsEnabled {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    }
+                                    activeDetailSheet = .artifact(card)
                                 }
                             )
                             .id("streaming-assistant-turn")

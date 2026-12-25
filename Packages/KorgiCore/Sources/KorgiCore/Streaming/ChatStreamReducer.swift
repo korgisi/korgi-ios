@@ -168,6 +168,25 @@ public struct StreamingTurnState: Equatable, Hashable, Sendable {
 
         return result
     }
+
+    /// Returns the latest version number streamed for a given `artifactId`, if present.
+    public func latestStreamedArtifactVersion(for artifactId: String) -> Int? {
+        var latest: Int?
+        for segment in segments {
+            guard case .dataEvent(let event) = segment, event.type == "data-artifact" else { continue }
+            guard let card = InlineArtifactCardData.from(dataPartId: event.id, data: event.data),
+                  card.artifactId == artifactId
+            else {
+                continue
+            }
+            if let current = latest {
+                latest = max(current, card.version)
+            } else {
+                latest = card.version
+            }
+        }
+        return latest
+    }
 }
 
 /// Pure, deterministic reducer folding AI SDK UI stream chunks into `StreamingTurnState`.
@@ -360,6 +379,17 @@ public enum ChatStreamReducer {
             ]
             let eventId = botCandidates.compactMap { $0 }.first(where: { !$0.isEmpty })
                 ?? "__synthetic_bot_call_\(state.segments.count)"
+            upsertDataSegment(&state, type: type, id: eventId, data: data)
+
+        case "data-artifact":
+            let artifactId = data["artifactId"]?.stringValue ?? data["artifact_id"]?.stringValue
+            let candidates: [String?] = [
+                id,
+                data["id"]?.stringValue,
+                artifactId.map { "artifact:\($0)" },
+            ]
+            let eventId = candidates.compactMap { $0 }.first(where: { !$0.isEmpty })
+                ?? "artifact-\(state.segments.count)"
             upsertDataSegment(&state, type: type, id: eventId, data: data)
 
         case "data-file":

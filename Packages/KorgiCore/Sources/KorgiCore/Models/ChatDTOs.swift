@@ -878,6 +878,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let answeredRequests: [PendingRunRequest]
     public let queuedMessages: [QueuedMessage]
     public let todos: [TodoItem]
+    public let artifacts: [ArtifactSummary]
     public let activeGoal: GoalDetail?
 
     public init(
@@ -894,6 +895,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         answeredRequests: [PendingRunRequest] = [],
         queuedMessages: [QueuedMessage] = [],
         todos: [TodoItem] = [],
+        artifacts: [ArtifactSummary] = [],
         activeGoal: GoalDetail? = nil
     ) {
         self.id = id
@@ -909,6 +911,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.answeredRequests = answeredRequests
         self.queuedMessages = queuedMessages
         self.todos = todos
+        self.artifacts = artifacts
         self.activeGoal = activeGoal
     }
 
@@ -927,6 +930,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.answeredRequests = try container.decodeIfPresent([PendingRunRequest].self, forKey: .answeredRequests) ?? []
         self.queuedMessages = try container.decodeIfPresent([QueuedMessage].self, forKey: .queuedMessages) ?? []
         self.todos = try container.decodeIfPresent([TodoItem].self, forKey: .todos) ?? []
+        self.artifacts = try container.decodeIfPresent([ArtifactSummary].self, forKey: .artifacts) ?? []
         self.activeGoal = try container.decodeIfPresent(GoalDetail.self, forKey: .activeGoal)
     }
 }

@@ -156,6 +156,9 @@ public enum ToolCallKind: Equatable, Hashable, Sendable {
     case askBot
     case handOffToBot
     case goalComplete
+    case artifactCreate
+    case artifactUpdate
+    case artifactRead
     case mcp(ParsedMcpTool)
     case unknown(String)
 
@@ -181,6 +184,9 @@ public enum ToolCallKind: Equatable, Hashable, Sendable {
         case "ask_bot": self = .askBot
         case "hand_off_to_bot": self = .handOffToBot
         case "goal_complete": self = .goalComplete
+        case "artifact_create": self = .artifactCreate
+        case "artifact_update": self = .artifactUpdate
+        case "artifact_read": self = .artifactRead
         default: self = .unknown(rawToolName)
         }
     }
@@ -202,6 +208,8 @@ public enum ToolCallKind: Equatable, Hashable, Sendable {
         case .askBot: "bubble.left.and.bubble.right"
         case .handOffToBot: "arrow.turn.up.right"
         case .goalComplete: "target"
+        case .artifactCreate, .artifactUpdate: "square.stack.3d.up"
+        case .artifactRead: "doc.text.magnifyingglass"
         case .mcp, .unknown: "wrench.and.screwdriver"
         }
     }
@@ -1043,6 +1051,7 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
     public let mcpTools: [McpToolCardData]
     public let subagents: [SubagentCardData]
     public let botCalls: [BotCallCardData]
+    public let artifacts: [InlineArtifactCardData]
     public let inlineTodos: [TodoItem]
     public let sources: [SourceCitation]
     public let metadataDurationSeconds: Int?
@@ -1086,6 +1095,7 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
         mcpTools: [McpToolCardData] = [],
         subagents: [SubagentCardData] = [],
         botCalls: [BotCallCardData] = [],
+        artifacts: [InlineArtifactCardData] = [],
         inlineTodos: [TodoItem] = [],
         sources: [SourceCitation] = [],
         metadataDurationSeconds: Int? = nil
@@ -1098,6 +1108,7 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
         self.mcpTools = mcpTools
         self.subagents = subagents
         self.botCalls = botCalls
+        self.artifacts = artifacts
         self.inlineTodos = inlineTodos
         self.sources = sources
         self.metadataDurationSeconds = metadataDurationSeconds
@@ -1113,6 +1124,7 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
         var toolCalls: [ToolCallRecord] = []
         var subagentEvents: [SubagentCardData] = []
         var botCallEvents: [BotCallCardData] = []
+        var artifactCards: [InlineArtifactCardData] = []
 
         for segment in turn.segments {
             switch segment {
@@ -1163,6 +1175,14 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
                             knownBots: knownBots
                         )
                     )
+                case "data-artifact":
+                    if let card = InlineArtifactCardData.from(
+                        dataPartId: event.id,
+                        data: event.data,
+                        knownBots: knownBots
+                    ) {
+                        upsertArtifactCard(card, into: &artifactCards)
+                    }
                 default:
                     break
                 }
@@ -1175,6 +1195,7 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
             toolCalls: toolCalls,
             subagentEvents: subagentEvents,
             botCallEvents: botCallEvents,
+            artifacts: artifactCards,
             inlineTodos: turn.hasReceivedTodos ? turn.todos : [],
             knownBots: knownBots,
             metadataDurationSeconds: nil
@@ -1190,6 +1211,7 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
         var reasoningBlocks: [String] = []
         var subagentEvents: [SubagentCardData] = []
         var botCallEvents: [BotCallCardData] = []
+        var artifactCards: [InlineArtifactCardData] = []
         var inlineTodos: [TodoItem] = []
         var hasDecodedTodoSnapshot = false
 
@@ -1230,6 +1252,14 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
                             knownBots: knownBots
                         )
                     )
+                case "data-artifact":
+                    if let card = InlineArtifactCardData.from(
+                        dataPartId: dataPart.id,
+                        data: dataPart.data,
+                        knownBots: knownBots
+                    ) {
+                        upsertArtifactCard(card, into: &artifactCards)
+                    }
                 case "data-todo":
                     if let itemsValue = dataPart.data["todos"] ?? dataPart.data["items"],
                        let encoded = try? KorgiCoding.makeEncoder().encode(itemsValue),
@@ -1310,10 +1340,22 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
             toolCalls: toolCalls,
             subagentEvents: subagentEvents,
             botCallEvents: botCallEvents,
+            artifacts: artifactCards,
             inlineTodos: inlineTodos,
             knownBots: knownBots,
             metadataDurationSeconds: metadataDuration
         )
+    }
+
+    private static func upsertArtifactCard(
+        _ incoming: InlineArtifactCardData,
+        into list: inout [InlineArtifactCardData]
+    ) {
+        if let idx = list.firstIndex(where: { $0.partId == incoming.partId || $0.artifactId == incoming.artifactId }) {
+            list[idx] = incoming
+        } else {
+            list.append(incoming)
+        }
     }
 
     private static func assemble(
@@ -1322,6 +1364,7 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
         toolCalls: [ToolCallRecord],
         subagentEvents: [SubagentCardData],
         botCallEvents: [BotCallCardData],
+        artifacts: [InlineArtifactCardData],
         inlineTodos: [TodoItem],
         knownBots: [BotSummary],
         metadataDurationSeconds: Int?
@@ -1366,6 +1409,7 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
             mcpTools: mcpTools,
             subagents: subagents.map(\.card),
             botCalls: botCalls.map(\.card),
+            artifacts: artifacts,
             inlineTodos: inlineTodos.sorted { $0.position < $1.position },
             sources: sources,
             metadataDurationSeconds: metadataDurationSeconds

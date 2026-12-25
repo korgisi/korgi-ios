@@ -8,6 +8,7 @@ private enum BookmarkAttachmentSheet: Identifiable {
     case share(url: URL)
     case sources(id: UUID, items: [SourceCitation])
     case activity(id: UUID, presentation: AssistantTurnPresentation, runId: String?)
+    case artifact(InlineArtifactCardData)
 
     var id: String {
         switch self {
@@ -16,6 +17,7 @@ private enum BookmarkAttachmentSheet: Identifiable {
         case .share(let url): "share:\(url.path)"
         case .sources(let id, _): "sources:\(id.uuidString)"
         case .activity(let id, _, _): "activity:\(id.uuidString)"
+        case .artifact(let card): "artifact:\(card.artifactId):v\(card.version)"
         }
     }
 }
@@ -136,6 +138,16 @@ struct BookmarksView: View {
                     canInspectRun: runId != nil,
                     isStreaming: false
                 )
+
+            case .artifact(let card):
+                ArtifactCanvasSheetView(
+                    controller: controller,
+                    artifactId: card.artifactId,
+                    initialVersion: card.version,
+                    initialTitle: card.title,
+                    initialKind: card.kind,
+                    initialLanguage: card.language
+                )
             }
         }
         .alert(
@@ -195,6 +207,10 @@ struct BookmarksView: View {
                             presentation: presentation,
                             runId: bookmark.runId
                         )
+                    },
+                    onOpenArtifact: { card in
+                        triggerHaptic(.light)
+                        activeAttachmentSheet = .artifact(card)
                     }
                 )
                 .listRowBackground(Color.clear)
@@ -407,6 +423,7 @@ private struct BookmarkCardView: View {
     let onTapSourceHeader: () -> Void
     let onOpenSources: ([SourceCitation]) -> Void
     let onOpenActivity: (AssistantTurnPresentation) -> Void
+    let onOpenArtifact: (InlineArtifactCardData) -> Void
 
     @State private var isOverflowing: Bool = false
 
@@ -481,7 +498,8 @@ private struct BookmarkCardView: View {
                     knownBots: knownBots,
                     showInlineTodos: true,
                     onOpenSources: onOpenSources,
-                    onOpenActivity: onOpenActivity
+                    onOpenActivity: onOpenActivity,
+                    onOpenArtifact: onOpenArtifact
                 )
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)

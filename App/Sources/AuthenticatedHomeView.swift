@@ -9,6 +9,7 @@ import SwiftUI
 /// `InAppNotificationBannerView`, and bottom `SettingsSheetView` drawer.
 private enum HomeDestination: Equatable {
     case chat
+    case artifacts
     case bookmarks
 }
 
@@ -21,6 +22,7 @@ struct AuthenticatedHomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var activeDestination: HomeDestination = .chat
     @State private var activeChatViewModel: ChatViewModel
+    @State private var artifactsViewModel: ArtifactsBrowserViewModel
     @State private var bookmarksViewModel: BookmarksViewModel
     @State private var isDrawerOpen: Bool = false
     @State private var drawerDragOffset: CGFloat = 0
@@ -37,6 +39,7 @@ struct AuthenticatedHomeView: View {
         self.controller = controller
         self.session = session
         self._activeChatViewModel = State(initialValue: ChatViewModel(controller: controller))
+        self._artifactsViewModel = State(initialValue: ArtifactsBrowserViewModel(controller: controller))
         self._bookmarksViewModel = State(initialValue: BookmarksViewModel(controller: controller))
     }
 
@@ -192,6 +195,7 @@ struct AuthenticatedHomeView: View {
     private func applyLifecycleModifiers<Content: View>(to content: Content) -> some View {
         content
             .task(id: session.serverURL) {
+                artifactsViewModel.reset()
                 bookmarksViewModel.reset()
                 syncActiveChatId()
                 await controller.bootstrapAuthenticatedSession(for: session.serverURL, scenePhase: scenePhase)
@@ -326,6 +330,7 @@ struct AuthenticatedHomeView: View {
             session: session,
             selectedChatId: selectedRegularChatId,
             selectedBotId: selectedBotId,
+            isArtifactsSelected: activeDestination == .artifacts,
             isBookmarksSelected: activeDestination == .bookmarks,
             isDrawerOpen: horizontalSizeClass == .regular || isDrawerOpen,
             onRowSwipeActiveChange: { active in
@@ -364,6 +369,13 @@ struct AuthenticatedHomeView: View {
             onResetBotConversation: { bot in
                 performResetBotConversation(bot)
             },
+            onOpenArtifacts: {
+                bookmarksViewModel.cancelPendingNavigation()
+                activeChatViewModel.disconnectStream()
+                activeDestination = .artifacts
+                syncActiveChatId()
+                setDrawer(open: false)
+            },
             onOpenBookmarks: {
                 activeChatViewModel.disconnectStream()
                 activeDestination = .bookmarks
@@ -378,9 +390,6 @@ struct AuthenticatedHomeView: View {
                 setDrawer(open: false)
                 settingsInitialDestination = nil
                 isSettingsPresented = true
-            },
-            onOpenComingSoon: { title, message in
-                comingSoonAlert = (title, message)
             }
         )
     }
@@ -390,9 +399,24 @@ struct AuthenticatedHomeView: View {
         switch activeDestination {
         case .chat:
             chatView(showDrawerButton: showDrawerButton)
+        case .artifacts:
+            artifactsView(showDrawerButton: showDrawerButton)
         case .bookmarks:
             bookmarksView(showDrawerButton: showDrawerButton)
         }
+    }
+
+    private func artifactsView(showDrawerButton: Bool) -> some View {
+        ArtifactsBrowserView(
+            controller: controller,
+            viewModel: artifactsViewModel,
+            showDrawerButton: showDrawerButton,
+            onOpenDrawer: { setDrawer(open: true) },
+            onOpenNotifications: { isNotificationsPresented = true },
+            onOpenChat: { chatId in
+                openChatById(chatId)
+            }
+        )
     }
 
     private func bookmarksView(showDrawerButton: Bool) -> some View {

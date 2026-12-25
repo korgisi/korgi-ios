@@ -27,6 +27,7 @@ struct StoredMessageRow: View {
     var onInspectRun: ((String) -> Void)? = nil
     var onOpenSources: (([SourceCitation]) -> Void)? = nil
     var onOpenActivity: ((AssistantTurnPresentation) -> Void)? = nil
+    var onOpenArtifact: ((InlineArtifactCardData) -> Void)? = nil
 
     var body: some View {
         switch message.role {
@@ -179,6 +180,16 @@ struct StoredMessageRow: View {
                     transferManager: transferManager,
                     actions: attachmentActions
                 )
+            }
+
+            if !presentation.artifacts.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(presentation.artifacts) { artifact in
+                        InlineArtifactCardView(artifact: artifact) {
+                            onOpenArtifact?(artifact)
+                        }
+                    }
+                }
             }
 
             if let stopReason = stopReasonFooterText {
@@ -396,6 +407,7 @@ struct StreamingAssistantRow: View {
     var elapsedSeconds: Int? = nil
     var onOpenSources: (([SourceCitation]) -> Void)? = nil
     var onOpenActivity: (() -> Void)? = nil
+    var onOpenArtifact: ((InlineArtifactCardData) -> Void)? = nil
 
     var body: some View {
         let presentation = AssistantTurnPresentation.from(streamingTurn: turn, knownBots: knownBots)
@@ -434,6 +446,16 @@ struct StreamingAssistantRow: View {
                     transferManager: transferManager,
                     actions: attachmentActions
                 )
+            }
+
+            if !presentation.artifacts.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(presentation.artifacts) { artifact in
+                        InlineArtifactCardView(artifact: artifact) {
+                            onOpenArtifact?(artifact)
+                        }
+                    }
+                }
             }
 
             if let stopReason = turn.stopReason,
