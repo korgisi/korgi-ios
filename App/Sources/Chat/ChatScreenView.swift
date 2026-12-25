@@ -828,11 +828,6 @@ struct ChatScreenView: View {
                             .id("streaming-assistant-turn")
                         }
 
-                        if viewModel.showsPersistedTodoCard {
-                            TodoListCardView(todos: viewModel.todos)
-                                .id("chat-persisted-todos")
-                        }
-
                         let activePendingRequests = viewModel.activeDisplayPendingRequests
                         if !activePendingRequests.isEmpty {
                             ForEach(activePendingRequests) { request in

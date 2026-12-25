@@ -298,19 +298,54 @@ final class ChatViewModel {
         GoalTodoProgress.from(todos: todos)
     }
 
-    /// Shows the standalone Tasks card below the conversation only while there is unfinished work
-    /// or the currently streaming turn actively updated the todo list. Once a turn finishes with
-    /// all tasks resolved, the checklist remains viewable inside the turn's Activity sheet instead
-    /// of lingering at the bottom of the chat.
-    var showsPersistedTodoCard: Bool {
-        guard !todos.isEmpty, !isIncognito, !hasVisibleGoalBanner else { return false }
-        let hasUnfinishedTodos = todos.contains { item in
-            item.status != .completed && item.status != .cancelled
+    /// Run-scoped todos displayed in the compact docked strip above the composer.
+    ///
+    /// - During a streaming run, only items emitted by the active run (`streamingTurn.hasReceivedTodos`)
+    ///   are shown — stale persisted items from prior routine or failed runs never leak into a new turn.
+    /// - While a run is paused in `waiting_input`, shows its todos with `.inProgress` demoted to
+    ///   `.pending` since no tool is actively executing.
+    /// - Once a run finishes, fails, or aborts (or when incognito / Goal banner is visible), returns
+    ///   `[]` so the docked strip auto-dismisses cleanly; historical checklists remain viewable inside
+    ///   each turn's Activity sheet.
+    var dockedLiveTodos: [TodoItem] {
+        guard !isIncognito, !hasVisibleGoalBanner else { return [] }
+        if isStreaming {
+            guard let turn = streamingTurn, turn.hasReceivedTodos, !turn.todos.isEmpty else {
+                return []
+            }
+            return turn.todos
         }
-        if hasUnfinishedTodos {
-            return true
+        if waitingInputRunId != nil {
+            if let turn = streamingTurn {
+                guard turn.hasReceivedTodos, !turn.todos.isEmpty else { return [] }
+                return Self.demoteInProgressTodos(turn.todos)
+            }
+            let hasUnfinished = todos.contains { item in
+                item.status != .completed && item.status != .cancelled
+            }
+            guard hasUnfinished else { return [] }
+            return Self.demoteInProgressTodos(todos)
         }
-        return isStreaming && (streamingTurn?.hasReceivedTodos == true)
+        return []
+    }
+
+    var showsDockedTodoStrip: Bool {
+        !dockedLiveTodos.isEmpty
+    }
+
+    private static func demoteInProgressTodos(_ items: [TodoItem]) -> [TodoItem] {
+        items.map { item in
+            guard item.status == .inProgress else { return item }
+            return TodoItem(
+                id: item.id,
+                content: item.content,
+                status: .pending,
+                priority: item.priority,
+                position: item.position,
+                createdAt: item.createdAt,
+                updatedAt: item.updatedAt
+            )
+        }
     }
 
     var canSendCurrentMessage: Bool {
