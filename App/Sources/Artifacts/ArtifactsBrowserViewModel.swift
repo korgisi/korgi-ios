@@ -123,7 +123,7 @@ final class ArtifactsBrowserViewModel {
         }
         errorMessage = nil
         defer {
-            if shouldShowSkeleton && refreshVersion == expectedRefreshVersion {
+            if refreshVersion == expectedRefreshVersion {
                 isLoading = false
             }
         }
@@ -150,6 +150,7 @@ final class ArtifactsBrowserViewModel {
                 }
             } else if error.errorCode == .notFound {
                 // Older server without `/api/v1/artifacts`: degrade cleanly to empty state.
+                isOffline = false
                 artifacts = []
                 hasLoadedOnce = true
             } else if error.errorCode != .unauthorized && error.errorCode != .appOutdated {

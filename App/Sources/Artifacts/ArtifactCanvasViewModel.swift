@@ -28,6 +28,7 @@ final class ArtifactCanvasViewModel {
     private(set) var toast: KorgiToast?
 
     private var cachedContentByVersion: [Int: ArtifactVersionDetail] = [:]
+    private var hasCommittedDetail: Bool = false
     private var loadGeneration: Int = 0
     private var versionSwitchGeneration: Int = 0
     private var liveRefreshGeneration: Int = 0
@@ -86,6 +87,9 @@ final class ArtifactCanvasViewModel {
         do {
             let detail = try await controller.apiClient.getArtifact(id: artifactId)
             guard loadGeneration == expectedGen else { return }
+            // Invalidate any older in-flight live refresh superseded by this fresh detail response.
+            liveRefreshGeneration += 1
+            isRefreshingLiveUpdate = false
             applyDetail(detail)
             if let pending = pendingLiveUpdateVersion, detail.latestVersion >= pending {
                 pendingLiveUpdateVersion = nil
@@ -96,16 +100,19 @@ final class ArtifactCanvasViewModel {
                requested != detail.latestVersion,
                detail.versions.contains(where: { $0.version == requested })
             {
+                let expectedSwitchGen = versionSwitchGeneration
                 let versionDetail = try await controller.apiClient.getArtifactVersion(
                     id: artifactId,
                     version: requested
                 )
                 guard loadGeneration == expectedGen else { return }
                 cachedContentByVersion[versionDetail.version] = versionDetail
-                versionSwitchGeneration += 1
-                isSwitchingVersion = false
-                selectedVersion = versionDetail.version
-                selectedContent = versionDetail.content
+                if versionSwitchGeneration == expectedSwitchGen {
+                    versionSwitchGeneration += 1
+                    isSwitchingVersion = false
+                    selectedVersion = versionDetail.version
+                    selectedContent = versionDetail.content
+                }
             } else {
                 versionSwitchGeneration += 1
                 isSwitchingVersion = false
@@ -113,7 +120,7 @@ final class ArtifactCanvasViewModel {
                 selectedContent = detail.content
             }
         } catch let error {
-            guard loadGeneration == expectedGen else { return }
+            guard loadGeneration == expectedGen, selectedContent.isEmpty else { return }
             if error.errorCode == .notFound {
                 errorMessage = NSLocalizedString("artifacts.error.not_found", comment: "")
             } else if error.isOfflineError {
@@ -186,6 +193,8 @@ final class ArtifactCanvasViewModel {
         do {
             let detail = try await controller.apiClient.getArtifact(id: artifactId)
             guard liveRefreshGeneration == expectedLiveGen else { return }
+            // Never downgrade already-committed newer metadata with an older detail response.
+            guard !hasCommittedDetail || detail.latestVersion >= latestVersion else { return }
             // Invalidate any older initial load or in-flight version switch before committing live data.
             loadGeneration += 1
             isLoading = false
@@ -249,6 +258,7 @@ final class ArtifactCanvasViewModel {
     }
 
     private func applyDetail(_ detail: ArtifactDetail) {
+        hasCommittedDetail = true
         title = detail.title
         kind = detail.kind
         language = detail.language

@@ -329,19 +329,26 @@ struct ArtifactsTests {
         #expect(builtSVG.contains("<circle r=\"10\"/>"))
         #expect(builtSVG.contains(ArtifactSandboxHTMLBuilder.svgCSP))
 
-        // Commented <head> / <html> tags must not trap CSP inside a comment.
-        let commentedHeadHTML = "<!-- <head> --><html><body><img src=\"https://example.invalid/pixel\"></body></html>"
-        let builtCommentedHead = ArtifactSandboxHTMLBuilder.buildHTMLDocument(rawHTML: commentedHeadHTML)
-        let commentEnd = try #require(builtCommentedHead.range(of: "-->")).upperBound
-        let cspStart = try #require(builtCommentedHead.range(of: "Content-Security-Policy")).lowerBound
-        #expect(cspStart >= commentEnd)
-        #expect(builtCommentedHead[commentEnd...].contains("<head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\""))
-
-        let commentedHtmlFragment = "<!-- <html> --><div>Hello</div>"
-        let builtCommentedFragment = ArtifactSandboxHTMLBuilder.buildHTMLDocument(rawHTML: commentedHtmlFragment)
-        let fragmentCspRange = try #require(builtCommentedFragment.range(of: "Content-Security-Policy"))
-        let fragmentCommentRange = try #require(builtCommentedFragment.range(of: "<!-- <html> -->"))
-        #expect(fragmentCspRange.upperBound < fragmentCommentRange.lowerBound)
+        // Adversarial markup (comments, <title><head>, <textarea><head>, quoted '>' in attributes)
+        // must never prevent the trusted CSP <meta> from appearing inside the byte-0 <head>...</head>
+        // strictly before any untrusted content.
+        let adversarialCases = [
+            "<!-- <head> --><html><body><img src=\"https://example.invalid/pixel\"></body></html>",
+            "<!-- <html> --><div>Hello</div>",
+            "<html><title><head></title><body><img src=\"https://example.invalid/pixel\"></body></html>",
+            "<html><head data-x=\"a>b\"><title>Quoted</title></head><body><img src=\"https://example.invalid/pixel\"></body></html>",
+            "<textarea><head></textarea><img src=\"https://example.invalid/pixel\">",
+        ]
+        for rawCase in adversarialCases {
+            let output = ArtifactSandboxHTMLBuilder.buildHTMLDocument(rawHTML: rawCase)
+            let headClose = try #require(output.range(of: "</head>"))
+            let trustedHeadPrefix = String(output[..<headClose.upperBound])
+            #expect(trustedHeadPrefix.contains("<head>"))
+            #expect(trustedHeadPrefix.contains("http-equiv=\"Content-Security-Policy\""))
+            #expect(trustedHeadPrefix.contains(ArtifactSandboxHTMLBuilder.htmlCSP))
+            let remainder = String(output[headClose.upperBound...])
+            #expect(remainder.contains(rawCase))
+        }
     }
 
     @Test("OfflineCacheStore sanitizes signed URLs in ChatDetail.artifacts before persistence")

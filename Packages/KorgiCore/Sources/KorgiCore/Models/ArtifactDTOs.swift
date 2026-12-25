@@ -436,41 +436,17 @@ public enum ArtifactSandboxHTMLBuilder {
         "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
         + "connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'; object-src 'none';"
 
+    /// Unconditionally prepends a trusted `<head>` containing the locked-down CSP and default
+    /// mobile viewport at byte 0 before any untrusted markup. Per WHATWG HTML5 tree construction
+    /// (`"after head"` insertion mode), WebKit activates the CSP before parsing a single untrusted
+    /// byte, ignores duplicate `<!doctype>` / `<head>` tokens, merges attributes from an author
+    /// `<html ...>`, hoists author `<title>` / `<style>` / `<meta name="viewport">` into `<head>`,
+    /// and preserves author `<body ...>` attributes (or auto-opens `<body>` for fragments) —
+    /// eliminating regex-vs-HTML5 parser differentials (comments, `<title>`, `<textarea>`, quoted `>`).
     public static func buildHTMLDocument(rawHTML: String) -> String {
         let sanitized = stripConflictingDirectives(from: rawHTML)
         let cspMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(htmlCSP)\">"
         let viewportMeta = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">"
-        let excludedRanges = nonDocumentMarkupRanges(in: sanitized)
-
-        if let headOpenRange = firstDocumentRange(
-            matching: #"<head\b[^>]*>"#,
-            in: sanitized,
-            excluding: excludedRanges
-        ) {
-            var output = sanitized
-            let hasViewport = firstDocumentRange(
-                matching: #"<meta\b[^>]*name\s*=\s*["']viewport["']"#,
-                in: sanitized,
-                excluding: excludedRanges
-            ) != nil
-            let injection = hasViewport ? "\n\(cspMeta)\n" : "\n\(cspMeta)\n\(viewportMeta)\n"
-            output.insert(contentsOf: injection, at: headOpenRange.upperBound)
-            return output
-        }
-
-        if let htmlOpenRange = firstDocumentRange(
-            matching: #"<html\b[^>]*>"#,
-            in: sanitized,
-            excluding: excludedRanges
-        ) {
-            var output = sanitized
-            output.insert(
-                contentsOf: "\n<head><meta charset=\"utf-8\">\(cspMeta)\(viewportMeta)</head>\n",
-                at: htmlOpenRange.upperBound
-            )
-            return output
-        }
-
         return """
         <!doctype html>
         <html>
@@ -479,10 +455,7 @@ public enum ArtifactSandboxHTMLBuilder {
           \(cspMeta)
           \(viewportMeta)
         </head>
-        <body>
         \(sanitized)
-        </body>
-        </html>
         """
     }
 
@@ -539,63 +512,20 @@ public enum ArtifactSandboxHTMLBuilder {
     }
 
     private static func stripConflictingDirectives(from html: String) -> String {
+        let attrChunk = #"(?:"[^"]*"|'[^']*'|[^'">])*"#
         var result = html
-        // Remove any <base ...> tags so relative URLs cannot be hijacked.
+        // Remove any <base ...> tags (quote-aware) so relative URLs cannot be hijacked.
         result = result.replacingOccurrences(
-            of: #"<base\b[^>]*>"#,
+            of: "<base\\b\(attrChunk)>",
             with: "",
             options: [.regularExpression, .caseInsensitive]
         )
-        // Remove any author-provided Content-Security-Policy meta tags so ours is authoritative.
+        // Remove any author-provided Content-Security-Policy meta tags (quote-aware).
         result = result.replacingOccurrences(
-            of: #"<meta\b[^>]*http-equiv\s*=\s*["']?Content-Security-Policy["']?[^>]*>"#,
+            of: "<meta\\b\(attrChunk)http-equiv\\s*=\\s*(?:\"Content-Security-Policy\"|'Content-Security-Policy'|Content-Security-Policy)\(attrChunk)>",
             with: "",
             options: [.regularExpression, .caseInsensitive]
         )
         return result
-    }
-
-    /// Returns ranges of HTML comments, `<script>`, and `<style>` blocks so tag matching never
-    /// inserts CSP metadata inside comments or raw-text elements.
-    private static func nonDocumentMarkupRanges(in html: String) -> [Range<String.Index>] {
-        let patterns = [
-            #"<!--[\s\S]*?-->"#,
-            #"<script\b[^>]*>[\s\S]*?</script>"#,
-            #"<style\b[^>]*>[\s\S]*?</style>"#,
-        ]
-        let nsRange = NSRange(html.startIndex..<html.endIndex, in: html)
-        var ranges: [Range<String.Index>] = []
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-                continue
-            }
-            for match in regex.matches(in: html, options: [], range: nsRange) {
-                if let range = Range(match.range, in: html) {
-                    ranges.append(range)
-                }
-            }
-        }
-        return ranges
-    }
-
-    private static func firstDocumentRange(
-        matching pattern: String,
-        in html: String,
-        excluding excludedRanges: [Range<String.Index>]
-    ) -> Range<String.Index>? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-            return nil
-        }
-        let nsRange = NSRange(html.startIndex..<html.endIndex, in: html)
-        for match in regex.matches(in: html, options: [], range: nsRange) {
-            guard let range = Range(match.range, in: html) else { continue }
-            let overlapsExcluded = excludedRanges.contains { excluded in
-                range.lowerBound < excluded.upperBound && excluded.lowerBound < range.upperBound
-            }
-            if !overlapsExcluded {
-                return range
-            }
-        }
-        return nil
     }
 }
