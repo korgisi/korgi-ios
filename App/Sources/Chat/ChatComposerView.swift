@@ -11,6 +11,7 @@ struct ChatComposerView: View {
 
     @FocusState private var isComposerFocused: Bool
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var trimmedText: String {
         viewModel.composerText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,6 +49,14 @@ struct ChatComposerView: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            if viewModel.showsDockedTodoStrip {
+                DockedTodoStripView(
+                    todos: viewModel.dockedLiveTodos,
+                    runId: viewModel.activeRunId ?? viewModel.waitingInputRunId
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             if !viewModel.queuedMessages.isEmpty {
                 queuedMessagesStrip
             }
@@ -240,6 +249,7 @@ struct ChatComposerView: View {
         .padding(.horizontal, 20)
         .padding(.top, 6)
         .padding(.bottom, 10)
+        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08), value: viewModel.showsDockedTodoStrip)
     }
 
     private var goalModeToggleButton: some View {

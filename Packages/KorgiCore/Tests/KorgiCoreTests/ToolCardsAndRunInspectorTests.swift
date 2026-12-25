@@ -474,6 +474,40 @@ struct ToolCardsAndRunInspectorTests {
         // Explicitly empty data-todo snapshot must not fall back to stale todo_write output
         #expect(presentation.inlineTodos.isEmpty)
 
+        // Failed / aborted stored turns demote stuck in_progress todos to pending
+        let failedRoutineMessage = ChatMessage(
+            id: "m-failed-routine",
+            role: .assistant,
+            parts: [
+                .data(.init(
+                    type: "data-todo",
+                    id: "todo:c1",
+                    data: .object([
+                        "todos": .array([
+                            .object([
+                                "id": .string("td-1"),
+                                "content": .string("Find UK roles"),
+                                "status": .string("in_progress"),
+                                "priority": .string("high"),
+                                "position": .integer(0),
+                            ]),
+                            .object([
+                                "id": .string("td-2"),
+                                "content": .string("Send digest"),
+                                "status": .string("pending"),
+                                "priority": .string("high"),
+                                "position": .integer(1),
+                            ]),
+                        ]),
+                    ])
+                )),
+            ],
+            metadata: ["runStatus": .string("failed")]
+        )
+        let failedPresentation = AssistantTurnPresentation.from(message: failedRoutineMessage)
+        try #require(failedPresentation.inlineTodos.count == 2)
+        #expect(failedPresentation.inlineTodos.map(\.status) == [.pending, .pending])
+
         // Synthetic fallback row IDs stay out of runId, and identical pending task calls stay separate
         try #require(presentation.subagents.count == 3)
         #expect(presentation.subagents[0].id == "subagent-0")

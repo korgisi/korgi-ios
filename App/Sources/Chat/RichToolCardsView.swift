@@ -1,12 +1,13 @@
 import KorgiCore
 import SwiftUI
 
-// MARK: - Todo List Card (`ChatDetail.todos`)
+// MARK: - Docked Compact Todo Strip (Above Composer)
 
-struct TodoListCardView: View {
+struct DockedTodoStripView: View {
     let todos: [TodoItem]
+    let runId: String?
 
-    @State private var isExpanded: Bool = true
+    @State private var isExpanded: Bool = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var orderedTodos: [TodoItem] {
@@ -24,27 +25,63 @@ struct TodoListCardView: View {
         orderedTodos.filter { $0.status != .cancelled }.count
     }
 
+    private var allActiveCompleted: Bool {
+        activeTotalCount > 0 && completedCount == activeTotalCount
+    }
+
+    /// Show priority pills only when priorities actually differentiate items.
+    private var showsPriorityBadges: Bool {
+        Set(orderedTodos.map(\.priority)).count > 1
+    }
+
+    private var activeStepSummary: String {
+        if let active = orderedTodos.first(where: { $0.status == .inProgress }) {
+            return active.content
+        }
+        if let nextPending = orderedTodos.first(where: { $0.status == .pending }) {
+            return nextPending.content
+        }
+        return NSLocalizedString("chat.todo.card.title", comment: "")
+    }
+
+    private var hasInProgressStep: Bool {
+        orderedTodos.contains { $0.status == .inProgress }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if isExpanded {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(orderedTodos) { item in
+                            todoRow(item)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                }
+                .frame(maxHeight: 200)
+                .scrollIndicators(.automatic)
+
+                Divider()
+                    .overlay(KorgiTheme.border.opacity(0.55))
+            }
+
             Button {
                 withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08)) {
                     isExpanded.toggle()
                 }
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "checklist")
+                    Image(systemName: hasInProgressStep ? "circle.inset.filled" : "checklist")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.primary)
+                        .foregroundStyle(allActiveCompleted ? Color.green : KorgiTheme.primary)
                         .accessibilityHidden(true)
-
-                    Text(NSLocalizedString("chat.todo.card.title", comment: ""))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(KorgiTheme.textPrimary)
 
                     Text("\(completedCount)/\(max(activeTotalCount, completedCount))")
                         .font(.caption2.monospacedDigit().weight(.semibold))
                         .foregroundStyle(
-                            activeTotalCount > 0 && completedCount == activeTotalCount
+                            allActiveCompleted
                                 ? Color.green
                                 : KorgiTheme.textSecondary
                         )
@@ -52,37 +89,44 @@ struct TodoListCardView: View {
                         .padding(.vertical, 2)
                         .background(KorgiTheme.surfaceSubtle, in: Capsule())
 
-                    Spacer(minLength: 8)
+                    Text("·")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.textMuted)
+                        .accessibilityHidden(true)
 
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                    Text(activeStepSummary)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.up")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(KorgiTheme.textMuted)
                         .accessibilityHidden(true)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.vertical, 9)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-            if isExpanded {
-                Divider()
-                    .overlay(KorgiTheme.border.opacity(0.55))
-
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(orderedTodos) { item in
-                        todoRow(item)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-            }
         }
-        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(KorgiTheme.surface.opacity(0.76))
+                )
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.75)
         )
+        .onChange(of: runId) { _, _ in
+            isExpanded = false
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat.todo.card")
     }
@@ -103,7 +147,9 @@ struct TodoListCardView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            priorityBadge(item.priority)
+            if showsPriorityBadges {
+                priorityBadge(item.priority)
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(
