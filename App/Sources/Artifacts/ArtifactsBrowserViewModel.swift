@@ -181,6 +181,9 @@ final class ArtifactsBrowserViewModel {
         do {
             _ = try await controller.apiClient.deleteArtifact(id: artifact.id)
             guard resetVersion == startResetVersion else { return }
+            // Invalidate any overlapping GET /api/v1/artifacts started while DELETE was in flight
+            // before deferred cleanup removes the ID from `pendingDeletionIds`.
+            mutationVersion += 1
             showToast(NSLocalizedString("artifacts.toast.deleted", comment: ""), systemImage: "trash")
         } catch let error {
             guard resetVersion == startResetVersion else { return }

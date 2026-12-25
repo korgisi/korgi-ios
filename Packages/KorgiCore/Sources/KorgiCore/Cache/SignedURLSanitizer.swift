@@ -36,8 +36,23 @@ public enum SignedURLSanitizer {
             answeredRequests: chat.answeredRequests.map(sanitize),
             queuedMessages: chat.queuedMessages.map(sanitize),
             todos: chat.todos,
-            artifacts: chat.artifacts,
+            artifacts: chat.artifacts.map(sanitize),
             activeGoal: chat.activeGoal
+        )
+    }
+
+    public static func sanitize(_ artifact: ArtifactSummary) -> ArtifactSummary {
+        ArtifactSummary(
+            id: artifact.id,
+            chatId: artifact.chatId,
+            botId: artifact.botId,
+            botName: artifact.botName.map(redactEmbeddedSignedURLs),
+            title: redactEmbeddedSignedURLs(artifact.title),
+            kind: artifact.kind,
+            language: artifact.language.map(redactEmbeddedSignedURLs),
+            latestVersion: artifact.latestVersion,
+            createdAt: artifact.createdAt,
+            updatedAt: artifact.updatedAt
         )
     }
 

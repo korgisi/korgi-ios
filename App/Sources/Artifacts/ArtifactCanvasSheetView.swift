@@ -280,6 +280,39 @@ struct ArtifactCanvasSheetView: View {
             }
 
             Spacer(minLength: 0)
+
+            if let pendingVersion = viewModel.pendingLiveUpdateVersion, pendingVersion > viewModel.latestVersion {
+                Button {
+                    triggerHaptic(.light)
+                    Task { await viewModel.retryPendingLiveUpdate() }
+                } label: {
+                    HStack(spacing: 4) {
+                        if viewModel.isRefreshingLiveUpdate {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(KorgiTheme.primary)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        Text("v\(pendingVersion)")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                    }
+                    .foregroundStyle(KorgiTheme.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(KorgiTheme.primarySoft, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isRefreshingLiveUpdate)
+                .accessibilityLabel(
+                    String(
+                        format: NSLocalizedString("artifacts.canvas.updated_to_version", comment: ""),
+                        pendingVersion
+                    )
+                )
+                .accessibilityIdentifier("artifacts.canvas.retry_live_update")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 7)

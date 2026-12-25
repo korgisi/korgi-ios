@@ -370,6 +370,7 @@ struct AuthenticatedHomeView: View {
                 performResetBotConversation(bot)
             },
             onOpenArtifacts: {
+                bookmarksViewModel.cancelPendingNavigation()
                 activeChatViewModel.disconnectStream()
                 activeDestination = .artifacts
                 syncActiveChatId()

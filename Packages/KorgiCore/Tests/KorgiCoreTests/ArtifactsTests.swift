@@ -304,7 +304,7 @@ struct ArtifactsTests {
     }
 
     @Test("ArtifactSandboxHTMLBuilder injects locked-down CSP and strips base/author CSP tags")
-    func sandboxHTMLBuilderHardening() {
+    func sandboxHTMLBuilderHardening() throws {
         let hostileHTML = """
         <!doctype html>
         <html>
@@ -328,5 +328,66 @@ struct ArtifactsTests {
         #expect(!builtSVG.lowercased().contains("<script"))
         #expect(builtSVG.contains("<circle r=\"10\"/>"))
         #expect(builtSVG.contains(ArtifactSandboxHTMLBuilder.svgCSP))
+
+        // Commented <head> / <html> tags must not trap CSP inside a comment.
+        let commentedHeadHTML = "<!-- <head> --><html><body><img src=\"https://example.invalid/pixel\"></body></html>"
+        let builtCommentedHead = ArtifactSandboxHTMLBuilder.buildHTMLDocument(rawHTML: commentedHeadHTML)
+        let commentEnd = try #require(builtCommentedHead.range(of: "-->")).upperBound
+        let cspStart = try #require(builtCommentedHead.range(of: "Content-Security-Policy")).lowerBound
+        #expect(cspStart >= commentEnd)
+        #expect(builtCommentedHead[commentEnd...].contains("<head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\""))
+
+        let commentedHtmlFragment = "<!-- <html> --><div>Hello</div>"
+        let builtCommentedFragment = ArtifactSandboxHTMLBuilder.buildHTMLDocument(rawHTML: commentedHtmlFragment)
+        let fragmentCspRange = try #require(builtCommentedFragment.range(of: "Content-Security-Policy"))
+        let fragmentCommentRange = try #require(builtCommentedFragment.range(of: "<!-- <html> -->"))
+        #expect(fragmentCspRange.upperBound < fragmentCommentRange.lowerBound)
+    }
+
+    @Test("OfflineCacheStore sanitizes signed URLs in ChatDetail.artifacts before persistence")
+    func offlineCacheSanitizesArtifactSummaries() async throws {
+        let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
+        let backend = InMemoryOfflineCacheBackend()
+        let store = OfflineCacheStore(backend: backend)
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let signedURL = "https://s3.example.com/bucket/file.png?X-Amz-Signature=supersecret123&X-Amz-Credential=AKIAEXAMPLE"
+        let safeURL = "https://korgi.si/docs"
+        let detail = ChatDetail(
+            id: "chat-art-sanitize",
+            title: "Artifacts Chat",
+            modelId: nil,
+            isIncognito: false,
+            pinnedAt: nil,
+            createdAt: now,
+            updatedAt: now,
+            messages: [],
+            artifacts: [
+                ArtifactSummary(
+                    id: "art-signed",
+                    chatId: "chat-art-sanitize",
+                    botId: "bot-1",
+                    botName: "Bot \(signedURL)",
+                    title: "Preview \(signedURL) and \(safeURL)",
+                    kind: .html,
+                    language: nil,
+                    latestVersion: 1,
+                    createdAt: now,
+                    updatedAt: now
+                ),
+            ]
+        )
+
+        let saved = try await store.saveChatDetail(detail, for: serverURL)
+        #expect(saved == true)
+
+        let rawData = try #require(
+            try await store.rawChatDetailPayload(id: "chat-art-sanitize", for: serverURL)
+        )
+        let rawText = String(decoding: rawData, as: UTF8.self)
+        #expect(!rawText.contains("X-Amz-Signature"))
+        #expect(!rawText.contains("supersecret123"))
+        #expect(!rawText.contains("AKIAEXAMPLE"))
+        #expect(rawText.contains(safeURL))
     }
 }

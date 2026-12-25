@@ -22,12 +22,15 @@ final class ArtifactCanvasViewModel {
     private(set) var versions: [ArtifactVersionSummary] = []
     private(set) var isLoading: Bool = false
     private(set) var isSwitchingVersion: Bool = false
+    private(set) var isRefreshingLiveUpdate: Bool = false
+    private(set) var pendingLiveUpdateVersion: Int?
     private(set) var errorMessage: String?
     private(set) var toast: KorgiToast?
 
     private var cachedContentByVersion: [Int: ArtifactVersionDetail] = [:]
     private var loadGeneration: Int = 0
     private var versionSwitchGeneration: Int = 0
+    private var liveRefreshGeneration: Int = 0
     private var toastDismissTask: Task<Void, Never>?
     private let controller: AppSessionController
 
@@ -84,14 +87,28 @@ final class ArtifactCanvasViewModel {
             let detail = try await controller.apiClient.getArtifact(id: artifactId)
             guard loadGeneration == expectedGen else { return }
             applyDetail(detail)
+            if let pending = pendingLiveUpdateVersion, detail.latestVersion >= pending {
+                pendingLiveUpdateVersion = nil
+            }
 
             if let requested = initialRequestedVersion,
                requested >= 1,
                requested != detail.latestVersion,
                detail.versions.contains(where: { $0.version == requested })
             {
-                await selectVersion(requested)
+                let versionDetail = try await controller.apiClient.getArtifactVersion(
+                    id: artifactId,
+                    version: requested
+                )
+                guard loadGeneration == expectedGen else { return }
+                cachedContentByVersion[versionDetail.version] = versionDetail
+                versionSwitchGeneration += 1
+                isSwitchingVersion = false
+                selectedVersion = versionDetail.version
+                selectedContent = versionDetail.content
             } else {
+                versionSwitchGeneration += 1
+                isSwitchingVersion = false
                 selectedVersion = detail.latestVersion
                 selectedContent = detail.content
             }
@@ -109,15 +126,17 @@ final class ArtifactCanvasViewModel {
 
     func selectVersion(_ version: Int) async {
         guard version >= 1 else { return }
+        versionSwitchGeneration += 1
+        let expectedGen = versionSwitchGeneration
+
         if let cached = cachedContentByVersion[version] {
+            isSwitchingVersion = false
             selectedVersion = cached.version
             selectedContent = cached.content
             errorMessage = nil
             return
         }
 
-        versionSwitchGeneration += 1
-        let expectedGen = versionSwitchGeneration
         isSwitchingVersion = true
         defer {
             if versionSwitchGeneration == expectedGen {
@@ -131,6 +150,7 @@ final class ArtifactCanvasViewModel {
             cachedContentByVersion[versionDetail.version] = versionDetail
             selectedVersion = versionDetail.version
             selectedContent = versionDetail.content
+            errorMessage = nil
         } catch let error {
             guard versionSwitchGeneration == expectedGen else { return }
             if error.isOfflineError {
@@ -144,16 +164,42 @@ final class ArtifactCanvasViewModel {
     /// Auto-refreshes and switches to the newest version when a live run updates this open artifact.
     func handleLiveVersionUpdate(_ incomingVersion: Int) async {
         guard incomingVersion > latestVersion else { return }
-        loadGeneration += 1
-        let expectedGen = loadGeneration
+        pendingLiveUpdateVersion = max(pendingLiveUpdateVersion ?? 0, incomingVersion)
+        await refreshLatestVersion(showFailureToast: false)
+    }
+
+    /// Retries a previously failed live-version refresh on user demand.
+    func retryPendingLiveUpdate() async {
+        await refreshLatestVersion(showFailureToast: true)
+    }
+
+    private func refreshLatestVersion(showFailureToast: Bool) async {
+        liveRefreshGeneration += 1
+        let expectedLiveGen = liveRefreshGeneration
+        isRefreshingLiveUpdate = true
+        defer {
+            if liveRefreshGeneration == expectedLiveGen {
+                isRefreshingLiveUpdate = false
+            }
+        }
 
         do {
             let detail = try await controller.apiClient.getArtifact(id: artifactId)
-            guard loadGeneration == expectedGen else { return }
+            guard liveRefreshGeneration == expectedLiveGen else { return }
+            // Invalidate any older initial load or in-flight version switch before committing live data.
+            loadGeneration += 1
+            isLoading = false
+            versionSwitchGeneration += 1
+            isSwitchingVersion = false
+
             let previousLatest = latestVersion
             applyDetail(detail)
             selectedVersion = detail.latestVersion
             selectedContent = detail.content
+            errorMessage = nil
+            if let pending = pendingLiveUpdateVersion, detail.latestVersion >= pending {
+                pendingLiveUpdateVersion = nil
+            }
             if detail.latestVersion > previousLatest {
                 showToast(
                     String(
@@ -163,8 +209,15 @@ final class ArtifactCanvasViewModel {
                     systemImage: "sparkles"
                 )
             }
-        } catch {
-            // Silent retry opportunity on next manual refresh; keep current version visible.
+        } catch let error {
+            guard liveRefreshGeneration == expectedLiveGen else { return }
+            if showFailureToast {
+                if error.isOfflineError {
+                    showToast(NSLocalizedString("offline.banner", comment: ""), systemImage: "wifi.slash")
+                } else if error.errorCode != .unauthorized && error.errorCode != .appOutdated {
+                    showToast(NSLocalizedString("artifacts.error.load_version", comment: ""), systemImage: "exclamationmark.triangle")
+                }
+            }
         }
     }
 

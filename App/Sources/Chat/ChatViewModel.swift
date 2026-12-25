@@ -171,6 +171,7 @@ final class ChatViewModel {
             let hasVisibleContent = !message.plainTextContent
                 .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 || !ChatFileAttachment.extract(from: message.parts).isEmpty
+                || hasInlineArtifacts(in: message)
 
             if !hasVisibleContent {
                 if message.isFailedAssistantTurn {
@@ -240,7 +241,21 @@ final class ChatViewModel {
         let hasVisibleContent = !message.plainTextContent
             .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !ChatFileAttachment.extract(from: message.parts).isEmpty
+            || hasInlineArtifacts(in: message)
         return hasVisibleContent
+    }
+
+    private func hasInlineArtifacts(in message: ChatMessage) -> Bool {
+        message.parts.contains { part in
+            guard case .data(let dataPart) = part, dataPart.type == "data-artifact" else {
+                return false
+            }
+            return InlineArtifactCardData.from(
+                dataPartId: dataPart.id,
+                data: dataPart.data,
+                knownBots: controller.cachedBots
+            ) != nil
+        }
     }
 
     var hasUploadingAttachments: Bool {

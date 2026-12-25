@@ -440,27 +440,34 @@ public enum ArtifactSandboxHTMLBuilder {
         let sanitized = stripConflictingDirectives(from: rawHTML)
         let cspMeta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(htmlCSP)\">"
         let viewportMeta = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">"
+        let excludedRanges = nonDocumentMarkupRanges(in: sanitized)
 
-        if let headCloseRange = sanitized.range(
-            of: #"<head\b[^>]*>"#,
-            options: [.regularExpression, .caseInsensitive]
+        if let headOpenRange = firstDocumentRange(
+            matching: #"<head\b[^>]*>"#,
+            in: sanitized,
+            excluding: excludedRanges
         ) {
             var output = sanitized
-            let hasViewport = sanitized.range(
-                of: #"<meta\b[^>]*name\s*=\s*["']viewport["']"#,
-                options: [.regularExpression, .caseInsensitive]
+            let hasViewport = firstDocumentRange(
+                matching: #"<meta\b[^>]*name\s*=\s*["']viewport["']"#,
+                in: sanitized,
+                excluding: excludedRanges
             ) != nil
             let injection = hasViewport ? "\n\(cspMeta)\n" : "\n\(cspMeta)\n\(viewportMeta)\n"
-            output.insert(contentsOf: injection, at: headCloseRange.upperBound)
+            output.insert(contentsOf: injection, at: headOpenRange.upperBound)
             return output
         }
 
-        if let htmlOpenRange = sanitized.range(
-            of: #"<html\b[^>]*>"#,
-            options: [.regularExpression, .caseInsensitive]
+        if let htmlOpenRange = firstDocumentRange(
+            matching: #"<html\b[^>]*>"#,
+            in: sanitized,
+            excluding: excludedRanges
         ) {
             var output = sanitized
-            output.insert(contentsOf: "\n<head><meta charset=\"utf-8\">\(cspMeta)\(viewportMeta)</head>\n", at: htmlOpenRange.upperBound)
+            output.insert(
+                contentsOf: "\n<head><meta charset=\"utf-8\">\(cspMeta)\(viewportMeta)</head>\n",
+                at: htmlOpenRange.upperBound
+            )
             return output
         }
 
@@ -546,5 +553,49 @@ public enum ArtifactSandboxHTMLBuilder {
             options: [.regularExpression, .caseInsensitive]
         )
         return result
+    }
+
+    /// Returns ranges of HTML comments, `<script>`, and `<style>` blocks so tag matching never
+    /// inserts CSP metadata inside comments or raw-text elements.
+    private static func nonDocumentMarkupRanges(in html: String) -> [Range<String.Index>] {
+        let patterns = [
+            #"<!--[\s\S]*?-->"#,
+            #"<script\b[^>]*>[\s\S]*?</script>"#,
+            #"<style\b[^>]*>[\s\S]*?</style>"#,
+        ]
+        let nsRange = NSRange(html.startIndex..<html.endIndex, in: html)
+        var ranges: [Range<String.Index>] = []
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+                continue
+            }
+            for match in regex.matches(in: html, options: [], range: nsRange) {
+                if let range = Range(match.range, in: html) {
+                    ranges.append(range)
+                }
+            }
+        }
+        return ranges
+    }
+
+    private static func firstDocumentRange(
+        matching pattern: String,
+        in html: String,
+        excluding excludedRanges: [Range<String.Index>]
+    ) -> Range<String.Index>? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let nsRange = NSRange(html.startIndex..<html.endIndex, in: html)
+        for match in regex.matches(in: html, options: [], range: nsRange) {
+            guard let range = Range(match.range, in: html) else { continue }
+            let overlapsExcluded = excludedRanges.contains { excluded in
+                range.lowerBound < excluded.upperBound && excluded.lowerBound < range.upperBound
+            }
+            if !overlapsExcluded {
+                return range
+            }
+        }
+        return nil
     }
 }
