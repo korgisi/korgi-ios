@@ -2580,7 +2580,7 @@ struct KorgiAppTests {
         try #require(vm.todos.count == 1)
         #expect(vm.todos[0].status == .completed)
         #expect(vm.todos[0].priority == .high)
-        #expect(vm.showsPersistedTodoCard == false)
+        #expect(vm.showsDockedTodoStrip == false)
 
         let storedAssistant = try #require(vm.storedMessages.last(where: { $0.role == .assistant }))
         let presentation = AssistantTurnPresentation.from(message: storedAssistant)
@@ -2591,9 +2591,9 @@ struct KorgiAppTests {
         #expect(presentation.botCalls[0].answer == "All green")
     }
 
-    @Test("Persisted todo card hides once a run finishes with all tasks resolved, and stays hidden across stale follow-up streams")
+    @Test("Docked todo strip is run-scoped: hides stale failed-routine todos on idle and new turns, and demotes in-progress while waiting")
     @MainActor
-    func showsPersistedTodoCardLifecycle() async throws {
+    func showsDockedTodoStripLifecycle() async throws {
         let now = Date(timeIntervalSince1970: 1_796_372_000)
 
         func makeTodo(id: String, status: TodoStatus, position: Int) -> TodoItem {
@@ -2608,7 +2608,7 @@ struct KorgiAppTests {
             )
         }
 
-        // 1. Idle chat with all completed / cancelled todos (e.g. after a routine run) hides card.
+        // 1. Idle chat with all completed / cancelled todos hides the docked strip.
         let completedTodos = [
             makeTodo(id: "t1", status: .completed, position: 0),
             makeTodo(id: "t2", status: .cancelled, position: 1),
@@ -2630,15 +2630,16 @@ struct KorgiAppTests {
                 todos: completedTodos
             )
         )
-        #expect(idleCompletedVM.showsPersistedTodoCard == false)
+        #expect(idleCompletedVM.showsDockedTodoStrip == false)
 
-        // 2. Idle chat with unfinished (.pending or .inProgress) todos keeps card visible.
+        // 2. Idle chat with stale unfinished (.pending or .inProgress) todos from a failed routine
+        //    must NOT show the docked strip or keep any task stuck in-progress.
         for unfinishedStatus in [TodoStatus.pending, TodoStatus.inProgress] {
-            let mixedVM = ChatViewModel(
+            let staleVM = ChatViewModel(
                 controller: controller1,
                 initialDetail: ChatDetail(
                     id: "chat-todo-open-\(unfinishedStatus.rawValue)",
-                    title: "Open Tasks",
+                    title: "Failed Routine",
                     modelId: "anthropic/claude-sonnet-4",
                     isIncognito: false,
                     pinnedAt: nil,
@@ -2651,10 +2652,43 @@ struct KorgiAppTests {
                     ]
                 )
             )
-            #expect(mixedVM.showsPersistedTodoCard == true)
+            #expect(staleVM.showsDockedTodoStrip == false)
+            #expect(staleVM.dockedLiveTodos.isEmpty)
         }
 
-        // 3. Incognito chat or chat with a visible goal banner never shows the standalone card.
+        // 3. Reopened chat actively waiting for user input shows unfinished todos with .inProgress demoted to .pending.
+        let waitingRequest = PendingRunRequest(
+            id: "req-todo-wait",
+            runId: "run-todo-wait",
+            kind: .question,
+            status: .pending,
+            toolCallId: "tc-q",
+            toolName: "question",
+            payload: ["questions": .array([])],
+            createdAt: now
+        )
+        let waitingVM = ChatViewModel(
+            controller: controller1,
+            initialDetail: ChatDetail(
+                id: "chat-todo-waiting",
+                title: "Waiting Run",
+                modelId: "anthropic/claude-sonnet-4",
+                isIncognito: false,
+                pinnedAt: nil,
+                createdAt: now,
+                updatedAt: now,
+                messages: [],
+                pendingRequests: [waitingRequest],
+                todos: [
+                    makeTodo(id: "t1", status: .inProgress, position: 0),
+                    makeTodo(id: "t2", status: .pending, position: 1),
+                ]
+            )
+        )
+        #expect(waitingVM.showsDockedTodoStrip == true)
+        #expect(waitingVM.dockedLiveTodos.map(\.status) == [.pending, .pending])
+
+        // 4. Incognito chat or chat with a visible goal banner never shows the standalone strip.
         let incognitoVM = ChatViewModel(
             controller: controller1,
             initialDetail: ChatDetail(
@@ -2669,7 +2703,7 @@ struct KorgiAppTests {
                 todos: [makeTodo(id: "t1", status: .inProgress, position: 0)]
             )
         )
-        #expect(incognitoVM.showsPersistedTodoCard == false)
+        #expect(incognitoVM.showsDockedTodoStrip == false)
 
         let goalBannerVM = ChatViewModel(
             controller: controller1,
@@ -2704,7 +2738,7 @@ struct KorgiAppTests {
             )
         )
         #expect(goalBannerVM.hasVisibleGoalBanner == true)
-        #expect(goalBannerVM.showsPersistedTodoCard == false)
+        #expect(goalBannerVM.showsDockedTodoStrip == false)
 
         // 4. Streaming turn that receives data-todo with all completed todos shows card live,
         //    then hides it once the turn finishes; a subsequent stream without data-todo keeps it hidden.
@@ -2808,12 +2842,12 @@ struct KorgiAppTests {
         await send1Task.value
         await streamVM.waitForActiveStream()
 
-        // After turn 1 completes with all completed todos, the persisted card is hidden.
+        // After turn 1 completes with all completed todos, the docked strip auto-dismisses.
         try #require(streamVM.todos.count == 1)
         #expect(streamVM.todos[0].status == .completed)
-        #expect(streamVM.showsPersistedTodoCard == false)
+        #expect(streamVM.showsDockedTodoStrip == false)
 
-        // Check active stream with hasReceivedTodos == true shows the card while streaming.
+        // Check active stream with hasReceivedTodos == true shows the strip while streaming.
         let chunk = try StreamChunk.decode(
             from: #"{"type":"data-todo","id":"todo:chat-todo-stream","data":{"id":"todo:chat-todo-stream","chatId":"chat-todo-stream","todos":[{"id":"td-1","content":"Run checks","status":"completed","priority":"high","position":0}]}}"#
         )
@@ -2821,7 +2855,7 @@ struct KorgiAppTests {
         ChatStreamReducer.reduce(&liveCompletedTurn, chunk: chunk)
         #expect(liveCompletedTurn.hasReceivedTodos == true)
 
-        // Start turn 2 (which does NOT emit data-todo) and ensure stale completed todos stay hidden while streaming.
+        // Start turn 2 (which does NOT emit data-todo) and ensure stale todos stay hidden while streaming.
         streamStarted.withLock { $0 = false }
         let send2Task = Task { await streamVM.sendPrompt("Second") }
         for _ in 0..<200 {
@@ -2830,12 +2864,12 @@ struct KorgiAppTests {
         }
         #expect(streamVM.isStreaming == true)
         #expect(streamVM.streamingTurn?.hasReceivedTodos == false)
-        #expect(streamVM.showsPersistedTodoCard == false)
+        #expect(streamVM.showsDockedTodoStrip == false)
 
         releaseStream.signal()
         await send2Task.value
         await streamVM.waitForActiveStream()
-        #expect(streamVM.showsPersistedTodoCard == false)
+        #expect(streamVM.showsDockedTodoStrip == false)
     }
 
     @Test("ChatViewModel hides duplicate or empty waiting assistant rows and suppresses actions on mid-turn messages")

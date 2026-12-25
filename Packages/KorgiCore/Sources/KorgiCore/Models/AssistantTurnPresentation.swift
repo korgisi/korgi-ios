@@ -1305,6 +1305,28 @@ public struct AssistantTurnPresentation: Equatable, Hashable, Sendable {
             }
         }
 
+        // Stored messages from terminated runs (completed/failed/aborted) must not display
+        // tasks stuck in an active `in_progress` state inside the Activity sheet.
+        let runStatusRaw = message.metadata?["runStatus"]?.stringValue?.lowercased()
+        let isTerminalStoredRun = message.isFailedAssistantTurn
+            || runStatusRaw == "failed"
+            || runStatusRaw == "aborted"
+            || runStatusRaw == "completed"
+        if isTerminalStoredRun {
+            inlineTodos = inlineTodos.map { item in
+                guard item.status == .inProgress else { return item }
+                return TodoItem(
+                    id: item.id,
+                    content: item.content,
+                    status: .pending,
+                    priority: item.priority,
+                    position: item.position,
+                    createdAt: item.createdAt,
+                    updatedAt: item.updatedAt
+                )
+            }
+        }
+
         let metadataDuration: Int? = {
             if let sec = message.metadata?["durationSeconds"]?.intValue { return sec }
             if let sec = message.metadata?["thinkingSeconds"]?.intValue { return sec }
