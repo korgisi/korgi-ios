@@ -147,10 +147,10 @@
 		1DF14F3742535210E40115C9 /* SettingsSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheetView.swift; sourceTree = "<group>"; };
 		2115693CC2846EA9F70CFA3D /* HighlightedCodeBlockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HighlightedCodeBlockView.swift; sourceTree = "<group>"; };
 		24B3B2312D03A8CAA967331A /* BotsDirectoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotsDirectoryView.swift; sourceTree = "<group>"; };
-		276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = KorgiNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		276BD36AB153A9664AC0C166 /* KorgiNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KorgiNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		27FE8901773C4C5C67A724C8 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		28432E786B31EAEE575F9D94 /* PushNotificationBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushNotificationBridge.swift; sourceTree = "<group>"; };
-		2ABDE477067627E71FA2952E /* Korgi.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Korgi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2ABDE477067627E71FA2952E /* Korgi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Korgi.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2FE3A5F44C8839F958AEA6CA /* InAppNotificationBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InAppNotificationBannerView.swift; sourceTree = "<group>"; };
 		311BE8379D8441AE87C3D830 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
 		31DCD3D30A36AE8F39314B27 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
@@ -158,7 +158,7 @@
 		3882CBAA7356825B634CFB0D /* KorgiPersistence */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KorgiPersistence; path = Packages/KorgiPersistence; sourceTree = SOURCE_ROOT; };
 		3A67F8E742247B74A10983AC /* McpServersViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpServersViewModel.swift; sourceTree = "<group>"; };
 		3D5C673A2060FC8ED0597064 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
-		3DB1413B66927D62C079C46A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		3DB1413B66927D62C079C46A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		3EFBA350A2F3C7261A17A898 /* OpenUIBlockView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenUIBlockView.swift; sourceTree = "<group>"; };
 		462545F8D6F9DA6B85E60245 /* AuthenticatedHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticatedHomeView.swift; sourceTree = "<group>"; };
 		479976CA21122B7D3C9C4FD1 /* AttachmentPreprocessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentPreprocessor.swift; sourceTree = "<group>"; };
@@ -175,9 +175,9 @@
 		6CA1B448A3E73C588EEA28D4 /* KorgiLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KorgiLocalization.swift; sourceTree = "<group>"; };
 		6D6A92941A1F03EFBCD5BB5D /* BotEditorSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BotEditorSheet.swift; sourceTree = "<group>"; };
 		73452AD077C6AD5FCBC287A9 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
-		7721C85EAD1E5040F8A3180A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		7721C85EAD1E5040F8A3180A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		79B375DDBBD5ED6C3B8421A2 /* RichToolCardsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RichToolCardsView.swift; sourceTree = "<group>"; };
-		7CF2F4793F57290BA3EE8AB9 /* KorgiUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KorgiUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		7CF2F4793F57290BA3EE8AB9 /* KorgiUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KorgiUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		7EE674A7E962CD0439E61580 /* UpdateRequiredView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateRequiredView.swift; sourceTree = "<group>"; };
 		8146DD8A463BBF5762F2D783 /* SandboxedArtifactWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SandboxedArtifactWebView.swift; sourceTree = "<group>"; };
 		8D538328D4FF3EF6B1D4DFD7 /* OfflineBannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineBannerView.swift; sourceTree = "<group>"; };
@@ -200,7 +200,7 @@
 		BB9503AEE1A85A3047182990 /* PendingRequestCardsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PendingRequestCardsView.swift; sourceTree = "<group>"; };
 		C10115D4F30D011673E33B4E /* ArtifactsBrowserViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactsBrowserViewModel.swift; sourceTree = "<group>"; };
 		C46571BBE7D1CCF145615E7B /* KorgiTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KorgiTheme.swift; sourceTree = "<group>"; };
-		C64596D69986DAF5815EF94A /* KorgiTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = KorgiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C64596D69986DAF5815EF94A /* KorgiTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = KorgiTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C98CC57BEBF19862B1DD55B6 /* AvatarPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarPalette.swift; sourceTree = "<group>"; };
 		CE98A2F9270E6A5E8055569B /* MarkdownMessageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownMessageView.swift; sourceTree = "<group>"; };
 		CEA1F7FFCD614DCB14C41CC7 /* InlineErrorBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineErrorBanner.swift; sourceTree = "<group>"; };
@@ -799,6 +799,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = NotificationService/KorgiNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K395PUM5Y2;
 				INFOPLIST_FILE = NotificationService/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -816,6 +817,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = NotificationService/KorgiNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K395PUM5Y2;
 				INFOPLIST_FILE = NotificationService/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -832,6 +834,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K395PUM5Y2;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -849,6 +852,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K395PUM5Y2;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -917,6 +921,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K395PUM5Y2;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -937,11 +942,13 @@
 				CODE_SIGN_ENTITLEMENTS = App/Korgi.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K395PUM5Y2;
 				INFOPLIST_FILE = App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = si.korgi.app;
 				SDKROOT = iphoneos;
 			};
@@ -1012,11 +1019,13 @@
 				CODE_SIGN_ENTITLEMENTS = App/Korgi.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K395PUM5Y2;
 				INFOPLIST_FILE = App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = si.korgi.app;
 				SDKROOT = iphoneos;
 			};
@@ -1027,6 +1036,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = K395PUM5Y2;
 				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
