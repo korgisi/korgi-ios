@@ -405,32 +405,62 @@ struct StreamingAssistantRow: View {
     let attachmentActions: AttachmentActions
     var knownBots: [BotSummary] = []
     var elapsedSeconds: Int? = nil
+    var frozenThoughtDurationSeconds: Int? = nil
+    var streamingStartedAt: Date? = nil
     var onOpenSources: (([SourceCitation]) -> Void)? = nil
     var onOpenActivity: (() -> Void)? = nil
     var onOpenArtifact: ((InlineArtifactCardData) -> Void)? = nil
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         let presentation = AssistantTurnPresentation.from(streamingTurn: turn, knownBots: knownBots)
-        let liveStatus = ChatStatusUpdateFormatter.resolve(from: presentation, turn: turn)
+        let baseStatus = ChatStatusUpdateFormatter.resolve(
+            from: presentation,
+            turn: turn,
+            elapsedSeconds: elapsedSeconds
+        )
         let canOpenActivity = presentation.hasActivityDetails && onOpenActivity != nil
+        let isCollapsedToSummary = baseStatus == nil && canOpenActivity
 
         VStack(alignment: .leading, spacing: 8) {
             if !turn.isCompacting && turn.compactionNoticeVisible {
                 CompactionDividerView()
             }
 
-            if let liveStatus {
-                LiveStatusTickerView(
-                    status: liveStatus,
-                    onTap: canOpenActivity ? onOpenActivity : nil
-                )
-            } else if canOpenActivity, let onOpenActivity {
-                TurnActivitySummaryLink(
-                    presentation: presentation,
-                    thoughtDurationSeconds: turn.isFinished ? elapsedSeconds : nil,
-                    onTap: onOpenActivity
-                )
+            Group {
+                if let baseStatus {
+                    if baseStatus.isThinking, let startedAt = streamingStartedAt {
+                        TimelineView(.periodic(from: startedAt, by: 1.0)) { context in
+                            let liveElapsed = max(1, Int(context.date.timeIntervalSince(startedAt).rounded()))
+                            let tickedStatus = ChatStatusUpdateFormatter.resolve(
+                                from: presentation,
+                                turn: turn,
+                                elapsedSeconds: liveElapsed
+                            ) ?? baseStatus
+                            LiveStatusTickerView(
+                                status: tickedStatus,
+                                onTap: canOpenActivity ? onOpenActivity : nil
+                            )
+                        }
+                    } else {
+                        LiveStatusTickerView(
+                            status: baseStatus,
+                            onTap: canOpenActivity ? onOpenActivity : nil
+                        )
+                    }
+                } else if canOpenActivity, let onOpenActivity {
+                    TurnActivitySummaryLink(
+                        presentation: presentation,
+                        thoughtDurationSeconds: frozenThoughtDurationSeconds ?? elapsedSeconds,
+                        onTap: onOpenActivity
+                    )
+                }
             }
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: 0.2),
+                value: isCollapsedToSummary
+            )
 
             if !turn.combinedText.isEmpty {
                 StreamingMarkdownMessageView(

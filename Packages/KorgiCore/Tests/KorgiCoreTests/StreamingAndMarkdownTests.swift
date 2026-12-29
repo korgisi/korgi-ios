@@ -266,4 +266,61 @@ struct StreamingAndMarkdownTests {
             .table(headers: ["Path", "Regex", "Literal"], rows: [["C:\\\\", "`\\\\d+`", "Tail |"]]),
         ])
     }
+
+    // MARK: - Live Reasoning Preview
+
+    @Test("LiveReasoningPreview extracts latest markdown heading and clean trailing clause")
+    func liveReasoningPreviewExtraction() throws {
+        var state = StreamingTurnState(runId: "run-think", runStatus: .running)
+
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"reasoning-start","id":"r1"}"#))
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"reasoning-delta","id":"r1","delta":"**Understanding the request**\nUser wants a summary.\n\n**Checking recent metrics**\nComparing **latency** across `openrouter` routes."}"#
+            )
+        )
+
+        let preview = try #require(state.liveReasoningPreview)
+        #expect(preview.headline == "Checking recent metrics")
+        #expect(preview.snippet == "Comparing latency across openrouter routes.")
+        #expect(preview.displayText == "Checking recent metrics — Comparing latency across openrouter routes.")
+
+        // Plain prose without headings extracts clean latest clause
+        let plain = try #require(
+            LiveReasoningPreview.extract(
+                from: "First I should review the inputs. Next I will verify the exact totals for Q4."
+            )
+        )
+        #expect(plain.headline == nil)
+        #expect(plain.snippet == "First I should review the inputs. Next I will verify the exact totals for Q4.")
+
+        // Empty or JSON-only payloads (including fenced JSON) return nil
+        #expect(LiveReasoningPreview.extract(from: "   \n  ") == nil)
+        #expect(LiveReasoningPreview.extract(from: #"{"encrypted":"abc"}"#) == nil)
+        #expect(LiveReasoningPreview.extract(from: "```json\n{\"encrypted\":\"abc\"}\n```") == nil)
+        #expect(LiveReasoningPreview.extract(from: "```json\n{\"a\":1,\n\n\"b\":2}\n```") == nil)
+        #expect(LiveReasoningPreview.extract(from: #"[1, 2, 3]"#) == nil)
+
+        // Reasoning starting with a Markdown link is preserved (not mistaken for a JSON array)
+        let linkLead = try #require(
+            LiveReasoningPreview.extract(
+                from: "[API docs](https://example.com) describe the response format."
+            )
+        )
+        #expect(linkLead.headline == nil)
+        #expect(linkLead.snippet == "API docs describe the response format.")
+
+        // Issue reference `#158` without whitespace after `#` is NOT treated as an ATX heading
+        let hashRef = try #require(
+            LiveReasoningPreview.extract(from: "**Reviewing issues**\n#158 needs review.")
+        )
+        #expect(hashRef.headline == "Reviewing issues")
+        #expect(hashRef.snippet == "#158 needs review.")
+
+        // When a long earlier sentence precedes a short final sentence, keep the latest sentence
+        let longEarlier = String(repeating: "Checking every single parameter in detail ", count: 5) + ". Done."
+        let tailPreview = try #require(LiveReasoningPreview.extract(from: longEarlier, maxSnippetLength: 100))
+        #expect(tailPreview.snippet == "Done.")
+    }
 }

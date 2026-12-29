@@ -7,15 +7,31 @@ import UIKit
 
 struct LiveStatusUpdate: Equatable, Hashable, Sendable {
     let text: String
+    let detail: String?
+    let isThinking: Bool
+    let transitionKey: String
 
-    /// Keyed by the visible text so identical consecutive states never re-trigger animation,
-    /// while every distinct update pushes the previous line upward and fades in from below.
-    var id: String { text }
+    init(
+        text: String,
+        detail: String? = nil,
+        isThinking: Bool = false,
+        transitionKey: String? = nil
+    ) {
+        self.text = text
+        self.detail = detail
+        self.isThinking = isThinking
+        self.transitionKey = transitionKey ?? text
+    }
+
+    /// Keyed by a stable status identity so elapsed-second ticks and streaming preview
+    /// deltas update smoothly in place without replaying the slide-up header transition.
+    var id: String { transitionKey }
 }
 
-/// Borderless, single-line status slot that animates live assistant updates upward:
+/// Borderless status slot that animates live assistant updates upward:
 /// each new update enters from the bottom (`opacity 0 -> 1`) and pushes the previous
-/// line upward out of view. When `onTap` is provided, tapping opens the live activity sheet.
+/// line upward out of view. When active reasoning is streaming, shows a muted 1-2 line
+/// rolling thought preview underneath. Tapping opens the live activity sheet.
 struct LiveStatusTickerView: View {
     let status: LiveStatusUpdate
     var onTap: (() -> Void)? = nil
@@ -39,46 +55,66 @@ struct LiveStatusTickerView: View {
             value: status.id
         )
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(status.text)
+        .accessibilityLabel(accessibilityText)
         .accessibilityIdentifier("chat.live_status_ticker")
     }
 
+    private var accessibilityText: String {
+        if let detail = status.detail, !detail.isEmpty {
+            return "\(status.text). \(detail)"
+        }
+        return status.text
+    }
+
     private func tickerContent(showChevron: Bool) -> some View {
-        HStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.mini)
-                .tint(KorgiTheme.textMuted)
-                .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(KorgiTheme.textMuted)
+                    .accessibilityHidden(true)
 
-            HStack(spacing: 5) {
-                ZStack(alignment: .leading) {
-                    Text(status.text)
-                        .font(.subheadline)
-                        .foregroundStyle(KorgiTheme.textSecondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .id(status.id)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .asymmetric(
-                                    insertion: .move(edge: .bottom).combined(with: .opacity),
-                                    removal: .move(edge: .top).combined(with: .opacity)
-                                )
-                        )
-                }
-                .frame(minHeight: lineHeight, maxHeight: lineHeight, alignment: .leading)
-                .clipped()
+                HStack(spacing: 5) {
+                    ZStack(alignment: .leading) {
+                        Text(status.text)
+                            .font(.subheadline)
+                            .foregroundStyle(KorgiTheme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .id(status.id)
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .asymmetric(
+                                        insertion: .move(edge: .bottom).combined(with: .opacity),
+                                        removal: .move(edge: .top).combined(with: .opacity)
+                                    )
+                            )
+                    }
+                    .frame(minHeight: lineHeight, maxHeight: lineHeight, alignment: .leading)
+                    .clipped()
 
-                if showChevron {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(KorgiTheme.textMuted.opacity(0.75))
-                        .accessibilityHidden(true)
+                    if showChevron {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(KorgiTheme.textMuted.opacity(0.75))
+                            .accessibilityHidden(true)
+                    }
                 }
+
+                Spacer(minLength: 0)
             }
 
-            Spacer(minLength: 0)
+            if let detail = status.detail, !detail.isEmpty {
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(KorgiTheme.textMuted)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+                    .padding(.leading, 22)
+                    .accessibilityIdentifier("chat.live_status_ticker.detail")
+            }
         }
         .contentShape(Rectangle())
     }
@@ -924,7 +960,8 @@ struct TurnActivitySheetView: View {
 enum ChatStatusUpdateFormatter {
     static func resolve(
         from presentation: AssistantTurnPresentation,
-        turn: StreamingTurnState
+        turn: StreamingTurnState,
+        elapsedSeconds: Int? = nil
     ) -> LiveStatusUpdate? {
         guard !turn.isFinished, turn.errorMessage == nil else {
             return nil
@@ -961,7 +998,10 @@ enum ChatStatusUpdateFormatter {
         // Keep the ticker visible when reasoning is actively streaming, even if earlier
         // preamble text already arrived before a tool call.
         if case .reasoning(let block) = lastContentSegment, !block.isClosed {
-            return LiveStatusUpdate(text: NSLocalizedString("chat.status.thinking", comment: ""))
+            return makeThinkingStatus(
+                reasoningText: block.text,
+                elapsedSeconds: elapsedSeconds
+            )
         }
 
         // Once final prose is actively streaming and no tool/subagent/bot/reasoning is active,
@@ -976,15 +1016,43 @@ enum ChatStatusUpdateFormatter {
             return LiveStatusUpdate(text: formatStepStatus(runningStep.step))
         }
 
-        if case .reasoning = lastContentSegment {
-            return LiveStatusUpdate(text: NSLocalizedString("chat.status.thinking", comment: ""))
+        if case .reasoning(let block) = lastContentSegment {
+            return makeThinkingStatus(
+                reasoningText: block.text,
+                elapsedSeconds: elapsedSeconds
+            )
         }
 
         if !presentation.reasoningBlocks.isEmpty && turn.combinedText.isEmpty {
-            return LiveStatusUpdate(text: NSLocalizedString("chat.status.thinking", comment: ""))
+            return makeThinkingStatus(
+                reasoningText: presentation.reasoningBlocks.last,
+                elapsedSeconds: elapsedSeconds
+            )
         }
 
         return LiveStatusUpdate(text: NSLocalizedString("chat.status.processing", comment: ""))
+    }
+
+    private static func makeThinkingStatus(
+        reasoningText: String?,
+        elapsedSeconds: Int?
+    ) -> LiveStatusUpdate {
+        let header: String
+        if let seconds = elapsedSeconds, seconds >= 1 {
+            header = String(
+                format: NSLocalizedString("chat.status.thinking_elapsed", comment: ""),
+                seconds
+            )
+        } else {
+            header = NSLocalizedString("chat.status.thinking", comment: "")
+        }
+        let detail = reasoningText.flatMap { LiveReasoningPreview.extract(from: $0)?.displayText }
+        return LiveStatusUpdate(
+            text: header,
+            detail: detail,
+            isThinking: true,
+            transitionKey: "thinking"
+        )
     }
 
     static func formatSubagentStatus(_ card: SubagentCardData) -> String {
