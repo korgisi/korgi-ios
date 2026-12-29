@@ -33,7 +33,7 @@ public struct LiveReasoningPreview: Equatable, Hashable, Sendable {
         maxSnippetLength: Int = 140
     ) -> LiveReasoningPreview? {
         let trimmed = rawReasoning.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.first != "{", trimmed.first != "[" else {
+        guard !trimmed.isEmpty, !looksLikeJSON(trimmed) else {
             return nil
         }
 
@@ -64,8 +64,9 @@ public struct LiveReasoningPreview: Equatable, Hashable, Sendable {
         let rawTail = latestNonEmptyParagraph(from: trailingLines)
         let cleanedTail = rawTail.flatMap { sanitizeInlineMarkdown($0) }
         let snippet: String?
-        if let cleanedTail, !cleanedTail.isEmpty {
-            let clause = extractLatestClause(from: cleanedTail, maxLength: maxSnippetLength)
+        if let cleanedTail, !cleanedTail.isEmpty, !looksLikeJSON(cleanedTail),
+           let clause = extractLatestClause(from: cleanedTail, maxLength: maxSnippetLength)
+        {
             if let headline, clause.caseInsensitiveCompare(headline) == .orderedSame {
                 snippet = nil
             } else {
@@ -83,15 +84,31 @@ public struct LiveReasoningPreview: Equatable, Hashable, Sendable {
 
     // MARK: - Private Parsing Helpers
 
+    private static func looksLikeJSON(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let first = trimmed.first else { return false }
+        if first == "{" {
+            return true
+        }
+        if first == "[" {
+            // Preserve Markdown links like `[API docs](https://example.com) ...`
+            if trimmed.range(of: #"^\[[^\]]+\]\([^)]+\)"#, options: .regularExpression) != nil {
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
     private static func extractHeading(from rawLine: String) -> String? {
         let line = rawLine.trimmingCharacters(in: .whitespaces)
         guard !line.isEmpty else { return nil }
 
-        // ATX markdown heading: `# Heading`, `## Heading`, `### Heading`
-        if line.hasPrefix("#") {
-            let stripped = line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)
+        // ATX markdown heading requires 1..6 `#` markers followed by whitespace (`# Heading`)
+        if let match = line.range(of: #"^#{1,6}[ \t]+"#, options: .regularExpression) {
+            let stripped = String(line[match.upperBound...]).trimmingCharacters(in: .whitespaces)
             let cleaned = sanitizeInlineMarkdown(stripped)
-            if !cleaned.isEmpty, cleaned.count <= 90 {
+            if !cleaned.isEmpty, !looksLikeJSON(cleaned), cleaned.count <= 90 {
                 return cleaned
             }
             return nil
@@ -106,7 +123,7 @@ public struct LiveReasoningPreview: Equatable, Hashable, Sendable {
                 if trailing.isEmpty || trailing == ":" {
                     let candidate = String(line[bodyStart..<closingRange.lowerBound])
                     let cleaned = sanitizeInlineMarkdown(candidate)
-                    if !cleaned.isEmpty, cleaned.count <= 90 {
+                    if !cleaned.isEmpty, !looksLikeJSON(cleaned), cleaned.count <= 90 {
                         return cleaned
                     }
                 }
@@ -166,12 +183,15 @@ public struct LiveReasoningPreview: Equatable, Hashable, Sendable {
         return result
     }
 
-    private static func extractLatestClause(from text: String, maxLength: Int) -> String {
+    private static func extractLatestClause(from text: String, maxLength: Int) -> String? {
+        guard !looksLikeJSON(text) else {
+            return nil
+        }
         guard text.count > maxLength else {
-            return text
+            return clampSingleLine(text, maxLength: maxLength)
         }
 
-        // Prefer the last complete sentence or tail segment that fits cleanly.
+        // Prefer the last complete sentence; only prepend the prior sentence if both fit.
         let sentences = text
             .replacingOccurrences(of: #"([.!?])\s+"#, with: "$1\n", options: .regularExpression)
             .components(separatedBy: "\n")
@@ -179,23 +199,23 @@ public struct LiveReasoningPreview: Equatable, Hashable, Sendable {
             .filter { !$0.isEmpty }
 
         if let lastSentence = sentences.last {
-            if lastSentence.count >= 24 {
-                return clampSingleLine(lastSentence, maxLength: maxLength) ?? lastSentence
-            }
-            if sentences.count >= 2 {
+            if lastSentence.count < 24, sentences.count >= 2 {
                 let combined = "\(sentences[sentences.count - 2]) \(lastSentence)"
-                return clampSingleLine(combined, maxLength: maxLength) ?? combined
+                if combined.count <= maxLength {
+                    return clampSingleLine(combined, maxLength: maxLength)
+                }
             }
+            return clampSingleLine(lastSentence, maxLength: maxLength)
         }
 
-        return clampSingleLine(text, maxLength: maxLength) ?? text
+        return clampSingleLine(text, maxLength: maxLength)
     }
 
     private static func clampSingleLine(_ text: String, maxLength: Int) -> String? {
         let cleaned = text
             .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, cleaned.first != "{", cleaned.first != "[" else {
+        guard !cleaned.isEmpty, !looksLikeJSON(cleaned) else {
             return nil
         }
         guard cleaned.count > maxLength else {

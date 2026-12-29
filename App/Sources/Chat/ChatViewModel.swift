@@ -103,7 +103,12 @@ final class ChatViewModel {
         }
         return nil
     }
-    private(set) var streamingTurnStartedAt: Date?
+    private(set) var streamingTurnStartedAt: Date? {
+        didSet {
+            streamingThoughtDurationSeconds = nil
+        }
+    }
+    private(set) var streamingThoughtDurationSeconds: Int?
     private(set) var thoughtDurationByRunId: [String: Int] = [:]
     private(set) var thoughtDurationByMessageId: [String: Int] = [:]
 
@@ -1929,8 +1934,14 @@ final class ChatViewModel {
     }
 
     private func recordCompletedTurnDuration(runId: String?, messageId: String?) {
-        guard let startedAt = streamingTurnStartedAt else { return }
-        let elapsed = max(1, Int(Date().timeIntervalSince(startedAt).rounded()))
+        let elapsed: Int
+        if let frozen = streamingThoughtDurationSeconds {
+            elapsed = frozen
+        } else if let startedAt = streamingTurnStartedAt {
+            elapsed = max(1, Int(Date().timeIntervalSince(startedAt).rounded()))
+        } else {
+            return
+        }
         if let runId, !runId.isEmpty {
             thoughtDurationByRunId[runId] = elapsed
         }
@@ -3431,6 +3442,24 @@ final class ChatViewModel {
         streamingTurn = staging
         if let runId = staging.runId {
             activeRunId = runId
+        }
+        if let startedAt = streamingTurnStartedAt {
+            let presentation = AssistantTurnPresentation.from(
+                streamingTurn: staging,
+                knownBots: controller.cachedBots
+            )
+            let liveStatus = ChatStatusUpdateFormatter.resolve(
+                from: presentation,
+                turn: staging
+            )
+            if liveStatus != nil {
+                streamingThoughtDurationSeconds = nil
+            } else if presentation.hasActivityDetails, streamingThoughtDurationSeconds == nil {
+                streamingThoughtDurationSeconds = max(
+                    1,
+                    Int(Date().timeIntervalSince(startedAt).rounded())
+                )
+            }
         }
         controller.recordRunHeartbeat(chatId: chatId, runId: staging.runId ?? activeRunId)
         queuedMessages = staging.queuedMessages

@@ -3699,14 +3699,21 @@ struct KorgiAppTests {
         #expect(reasoningAfterText?.detail == "Double checking dates.")
         #expect(reasoningAfterText?.isThinking == true)
 
-        // Elapsed seconds formats header as "Thinking · 4s" with rolling heading/snippet preview
+        // Elapsed seconds formats header as "Thinking · 4s" with stable transition identity
         let reasoningWithElapsed = ChatStatusUpdateFormatter.resolve(
             from: AssistantTurnPresentation.from(streamingTurn: state),
             turn: state,
             elapsedSeconds: 4
         )
+        let reasoningNextTick = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state,
+            elapsedSeconds: 5
+        )
         #expect(reasoningWithElapsed?.text == "Thinking · 4s")
         #expect(reasoningWithElapsed?.detail == "Double checking dates.")
+        #expect(reasoningNextTick?.text == "Thinking · 5s")
+        #expect(reasoningWithElapsed?.id == reasoningNextTick?.id)
 
         // Once reasoning ends and answer text starts streaming, ticker collapses to nil so
         // TurnActivitySummaryLink takes over with "Thought for Xs"

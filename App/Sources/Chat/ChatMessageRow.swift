@@ -405,13 +405,13 @@ struct StreamingAssistantRow: View {
     let attachmentActions: AttachmentActions
     var knownBots: [BotSummary] = []
     var elapsedSeconds: Int? = nil
+    var frozenThoughtDurationSeconds: Int? = nil
     var streamingStartedAt: Date? = nil
     var onOpenSources: (([SourceCitation]) -> Void)? = nil
     var onOpenActivity: (() -> Void)? = nil
     var onOpenArtifact: ((InlineArtifactCardData) -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var collapsedThoughtDuration: Int?
 
     var body: some View {
         let presentation = AssistantTurnPresentation.from(streamingTurn: turn, knownBots: knownBots)
@@ -452,7 +452,7 @@ struct StreamingAssistantRow: View {
                 } else if canOpenActivity, let onOpenActivity {
                     TurnActivitySummaryLink(
                         presentation: presentation,
-                        thoughtDurationSeconds: collapsedThoughtDuration ?? elapsedSeconds,
+                        thoughtDurationSeconds: frozenThoughtDurationSeconds ?? elapsedSeconds,
                         onTap: onOpenActivity
                     )
                 }
@@ -461,18 +461,6 @@ struct StreamingAssistantRow: View {
                 reduceMotion ? nil : .easeInOut(duration: 0.2),
                 value: isCollapsedToSummary
             )
-            .onChange(of: turn.runId) { _, _ in
-                collapsedThoughtDuration = nil
-            }
-            .onChange(of: isCollapsedToSummary, initial: true) { _, collapsed in
-                if collapsed, collapsedThoughtDuration == nil {
-                    if let startedAt = streamingStartedAt {
-                        collapsedThoughtDuration = max(1, Int(Date().timeIntervalSince(startedAt).rounded()))
-                    } else {
-                        collapsedThoughtDuration = elapsedSeconds
-                    }
-                }
-            }
 
             if !turn.combinedText.isEmpty {
                 StreamingMarkdownMessageView(

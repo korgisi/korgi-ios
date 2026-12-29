@@ -9,16 +9,23 @@ struct LiveStatusUpdate: Equatable, Hashable, Sendable {
     let text: String
     let detail: String?
     let isThinking: Bool
+    let transitionKey: String
 
-    init(text: String, detail: String? = nil, isThinking: Bool = false) {
+    init(
+        text: String,
+        detail: String? = nil,
+        isThinking: Bool = false,
+        transitionKey: String? = nil
+    ) {
         self.text = text
         self.detail = detail
         self.isThinking = isThinking
+        self.transitionKey = transitionKey ?? text
     }
 
-    /// Keyed by the header text so streaming preview deltas update smoothly in place
-    /// without re-triggering the header ticker transition on every token.
-    var id: String { text }
+    /// Keyed by a stable status identity so elapsed-second ticks and streaming preview
+    /// deltas update smoothly in place without replaying the slide-up header transition.
+    var id: String { transitionKey }
 }
 
 /// Borderless status slot that animates live assistant updates upward:
@@ -1040,7 +1047,12 @@ enum ChatStatusUpdateFormatter {
             header = NSLocalizedString("chat.status.thinking", comment: "")
         }
         let detail = reasoningText.flatMap { LiveReasoningPreview.extract(from: $0)?.displayText }
-        return LiveStatusUpdate(text: header, detail: detail, isThinking: true)
+        return LiveStatusUpdate(
+            text: header,
+            detail: detail,
+            isThinking: true,
+            transitionKey: "thinking"
+        )
     }
 
     static func formatSubagentStatus(_ card: SubagentCardData) -> String {
