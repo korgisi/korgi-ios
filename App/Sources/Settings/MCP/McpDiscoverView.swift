@@ -13,13 +13,12 @@ struct McpDiscoverView: View {
     @Bindable var viewModel: McpServersViewModel
     let onServerCreated: (String) -> Void
 
-    @Environment(\.dismiss) private var dismiss
-
     @State private var searchText: String = ""
     @State private var selectedCategoryId: String?
     @State private var visibleFilteredCount: Int = McpDiscoverView.pageSize
     @State private var selectedCatalogServer: McpCatalogServer?
     @State private var isShowingCustomSheet: Bool = false
+    @State private var pendingCreatedServerId: String?
 
     private var trimmedSearch: String {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -125,13 +124,20 @@ struct McpDiscoverView: View {
         .onChange(of: selectedCategoryId) { _, _ in
             visibleFilteredCount = Self.pageSize
         }
-        .sheet(item: $selectedCatalogServer) { server in
+        .sheet(
+            item: $selectedCatalogServer,
+            onDismiss: {
+                if let createdId = pendingCreatedServerId {
+                    pendingCreatedServerId = nil
+                    onServerCreated(createdId)
+                }
+            }
+        ) { server in
             McpServerEditorSheet(
                 mode: .createFromCatalog(server),
                 onCreate: { request in
                     let created = try await viewModel.createServer(request)
-                    dismiss()
-                    onServerCreated(created.id)
+                    pendingCreatedServerId = created.id
                 },
                 onUpdate: { _, _ in },
                 onProbe: { url in
@@ -139,13 +145,20 @@ struct McpDiscoverView: View {
                 }
             )
         }
-        .sheet(isPresented: $isShowingCustomSheet) {
+        .sheet(
+            isPresented: $isShowingCustomSheet,
+            onDismiss: {
+                if let createdId = pendingCreatedServerId {
+                    pendingCreatedServerId = nil
+                    onServerCreated(createdId)
+                }
+            }
+        ) {
             McpServerEditorSheet(
                 mode: .create(initialPreset: nil),
                 onCreate: { request in
                     let created = try await viewModel.createServer(request)
-                    dismiss()
-                    onServerCreated(created.id)
+                    pendingCreatedServerId = created.id
                 },
                 onUpdate: { _, _ in },
                 onProbe: { url in
@@ -218,10 +231,7 @@ struct McpDiscoverView: View {
                     McpCategoryCatalogView(
                         viewModel: viewModel,
                         scope: destinationScope,
-                        onServerCreated: { createdId in
-                            dismiss()
-                            onServerCreated(createdId)
-                        }
+                        onServerCreated: onServerCreated
                     )
                 } label: {
                     HStack {
@@ -407,11 +417,10 @@ struct McpCategoryCatalogView: View {
     let scope: McpCatalogCategoryScope
     let onServerCreated: (String) -> Void
 
-    @Environment(\.dismiss) private var dismiss
-
     @State private var searchText: String = ""
     @State private var visibleCount: Int = McpCategoryCatalogView.pageSize
     @State private var selectedCatalogServer: McpCatalogServer?
+    @State private var pendingCreatedServerId: String?
 
     private var scopedServers: [McpCatalogServer] {
         let base: [McpCatalogServer]
@@ -513,13 +522,20 @@ struct McpCategoryCatalogView: View {
         .onChange(of: searchText) { _, _ in
             visibleCount = Self.pageSize
         }
-        .sheet(item: $selectedCatalogServer) { server in
+        .sheet(
+            item: $selectedCatalogServer,
+            onDismiss: {
+                if let createdId = pendingCreatedServerId {
+                    pendingCreatedServerId = nil
+                    onServerCreated(createdId)
+                }
+            }
+        ) { server in
             McpServerEditorSheet(
                 mode: .createFromCatalog(server),
                 onCreate: { request in
                     let created = try await viewModel.createServer(request)
-                    dismiss()
-                    onServerCreated(created.id)
+                    pendingCreatedServerId = created.id
                 },
                 onUpdate: { _, _ in },
                 onProbe: { url in
