@@ -1,0 +1,65 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit review config for korgisi/korgi-ios.
+
+language: en-US
+
+reviews:
+  profile: assertive
+  request_changes_workflow: true
+  high_level_summary: true
+  poem: false
+  in_progress_fortune: false
+  sequence_diagrams: false
+  suggested_labels: false
+  suggested_reviewers: false
+  review_status: false
+  collapse_walkthrough: true
+
+  auto_review:
+    enabled: false
+    drafts: false
+    auto_incremental_review: false
+
+  path_filters:
+    - "!**/Korgi.xcodeproj/**"
+    - "!**/.build/**"
+    - "!**/.swiftpm/**"
+    - "!**/Package.resolved"
+
+  path_instructions:
+    - path: "**/*.swift"
+      instructions: |
+        Native SwiftUI iOS client (AGENTS.md, ARCHITECTURE.md).
+        - Runtime server URL only: never hardcode a production server URL in code or Release.xcconfig (KORGI_DEBUG_DEFAULT_SERVER_URL is Debug/Local.xcconfig only).
+        - Secrets (bearer session tokens, 32-byte push preview encryption keys) live only in the shared App Group Keychain (kSecAttrAccessibleAfterFirstUnlock), scoped to normalized ServerURL. Never store tokens or keys in UserDefaults, SwiftData, or logs.
+        - Never persist incognito chats or signed S3 file URLs: all offline caching must go through OfflineCacheStore and SignedURLSanitizer.
+        - Optimistic mutations must be atomic and transactional: keep unconfirmed mutations strictly in memory, never write speculative state to OfflineCacheStore or fire destructive side effects until server confirmation (or 404), guard background refreshes with mutation-generation counters, and roll back atomically on failure.
+        - Branch on ErrorBody.code (ApiErrorCode), never message. Every API enum must include an .unknown(String) fallback, and MessagePart must decode unknown future part types into .unknown without failing.
+
+  pre_merge_checks:
+    custom_checks:
+      - name: No secrets outside Keychain or persisted incognito data
+        mode: error
+        instructions: |
+          Fail if any change stores bearer tokens or push preview encryption keys in UserDefaults, SwiftData, or logs, persists incognito chats or unsanitized signed S3 URLs to disk, or hardcodes a production server URL outside Debug/Local xcconfig. Pass otherwise.
+      - name: No ticket references in code
+        mode: error
+        instructions: |
+          Fail if any added or modified line in source, test, config, or workflow files (anything except Markdown docs) references a tracker ticket key in a comment, test name, string, or config file (AGENTS.md). Explain the reason inline instead. Pass otherwise.
+
+  tools:
+    biome:
+      enabled: false
+    eslint:
+      enabled: false
+    gitleaks:
+      enabled: true
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "ARCHITECTURE.md"
+      - "AGENTS.md"
+      - "README.md"
