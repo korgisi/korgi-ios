@@ -3443,7 +3443,7 @@ final class ChatViewModel {
         if let runId = staging.runId {
             activeRunId = runId
         }
-        if let startedAt = streamingTurnStartedAt {
+        if streamingThoughtDurationSeconds == nil, let startedAt = streamingTurnStartedAt {
             let presentation = AssistantTurnPresentation.from(
                 streamingTurn: staging,
                 knownBots: controller.cachedBots
@@ -3452,9 +3452,7 @@ final class ChatViewModel {
                 from: presentation,
                 turn: staging
             )
-            if liveStatus != nil {
-                streamingThoughtDurationSeconds = nil
-            } else if presentation.hasActivityDetails, streamingThoughtDurationSeconds == nil {
+            if liveStatus == nil, presentation.hasActivityDetails {
                 streamingThoughtDurationSeconds = max(
                     1,
                     Int(Date().timeIntervalSince(startedAt).rounded())

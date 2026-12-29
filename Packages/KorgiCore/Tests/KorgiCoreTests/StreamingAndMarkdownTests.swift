@@ -299,6 +299,7 @@ struct StreamingAndMarkdownTests {
         #expect(LiveReasoningPreview.extract(from: "   \n  ") == nil)
         #expect(LiveReasoningPreview.extract(from: #"{"encrypted":"abc"}"#) == nil)
         #expect(LiveReasoningPreview.extract(from: "```json\n{\"encrypted\":\"abc\"}\n```") == nil)
+        #expect(LiveReasoningPreview.extract(from: "```json\n{\"a\":1,\n\n\"b\":2}\n```") == nil)
         #expect(LiveReasoningPreview.extract(from: #"[1, 2, 3]"#) == nil)
 
         // Reasoning starting with a Markdown link is preserved (not mistaken for a JSON array)

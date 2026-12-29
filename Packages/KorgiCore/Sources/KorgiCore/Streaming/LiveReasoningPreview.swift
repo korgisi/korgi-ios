@@ -65,7 +65,8 @@ public struct LiveReasoningPreview: Equatable, Hashable, Sendable {
         let cleanedTail = rawTail.flatMap { sanitizeInlineMarkdown($0) }
         let snippet: String?
         if let cleanedTail, !cleanedTail.isEmpty, !looksLikeJSON(cleanedTail),
-           let clause = extractLatestClause(from: cleanedTail, maxLength: maxSnippetLength)
+           let clause = extractLatestClause(from: cleanedTail, maxLength: maxSnippetLength),
+           hasBalancedDelimiters(clause)
         {
             if let headline, clause.caseInsensitiveCompare(headline) == .orderedSame {
                 snippet = nil
@@ -98,6 +99,28 @@ public struct LiveReasoningPreview: Equatable, Hashable, Sendable {
             return true
         }
         return false
+    }
+
+    private static func hasBalancedDelimiters(_ text: String) -> Bool {
+        var braceDepth = 0
+        var bracketDepth = 0
+        for ch in text {
+            switch ch {
+            case "{":
+                braceDepth += 1
+            case "}":
+                braceDepth -= 1
+                if braceDepth < 0 { return false }
+            case "[":
+                bracketDepth += 1
+            case "]":
+                bracketDepth -= 1
+                if bracketDepth < 0 { return false }
+            default:
+                break
+            }
+        }
+        return braceDepth == 0 && bracketDepth == 0
     }
 
     private static func extractHeading(from rawLine: String) -> String? {
