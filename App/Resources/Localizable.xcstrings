@@ -7399,6 +7399,23 @@
         }
       }
     },
+    "chat.status.thinking_elapsed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thinking · %ds"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Думает · %d с"
+          }
+        }
+      }
+    },
     "chat.status.updating_artifact" : {
       "extractionState" : "manual",
       "localizations" : {

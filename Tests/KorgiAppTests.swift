@@ -3696,6 +3696,29 @@ struct KorgiAppTests {
             turn: state
         )
         #expect(reasoningAfterText?.text == "Thinking…")
+        #expect(reasoningAfterText?.detail == "Double checking dates.")
+        #expect(reasoningAfterText?.isThinking == true)
+
+        // Elapsed seconds formats header as "Thinking · 4s" with rolling heading/snippet preview
+        let reasoningWithElapsed = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state,
+            elapsedSeconds: 4
+        )
+        #expect(reasoningWithElapsed?.text == "Thinking · 4s")
+        #expect(reasoningWithElapsed?.detail == "Double checking dates.")
+
+        // Once reasoning ends and answer text starts streaming, ticker collapses to nil so
+        // TurnActivitySummaryLink takes over with "Thought for Xs"
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"reasoning-end","id":"r-after"}"#))
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"text-start","id":"t2"}"#))
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"text-delta","id":"t2","delta":"Confirmed."}"#))
+        let collapsedToAnswer = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state,
+            elapsedSeconds: 4
+        )
+        #expect(collapsedToAnswer == nil)
 
         // Activity summary link provides concise label for opening the details sheet
         let finishedPresentation = AssistantTurnPresentation.from(streamingTurn: state)

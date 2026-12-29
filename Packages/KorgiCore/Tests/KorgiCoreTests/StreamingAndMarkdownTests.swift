@@ -266,4 +266,37 @@ struct StreamingAndMarkdownTests {
             .table(headers: ["Path", "Regex", "Literal"], rows: [["C:\\\\", "`\\\\d+`", "Tail |"]]),
         ])
     }
+
+    // MARK: - Live Reasoning Preview
+
+    @Test("LiveReasoningPreview extracts latest markdown heading and clean trailing clause")
+    func liveReasoningPreviewExtraction() throws {
+        var state = StreamingTurnState(runId: "run-think", runStatus: .running)
+
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"reasoning-start","id":"r1"}"#))
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"reasoning-delta","id":"r1","delta":"**Understanding the request**\nUser wants a summary.\n\n**Checking recent metrics**\nComparing **latency** across `openrouter` routes."}"#
+            )
+        )
+
+        let preview = try #require(state.liveReasoningPreview)
+        #expect(preview.headline == "Checking recent metrics")
+        #expect(preview.snippet == "Comparing latency across openrouter routes.")
+        #expect(preview.displayText == "Checking recent metrics — Comparing latency across openrouter routes.")
+
+        // Plain prose without headings extracts clean latest clause
+        let plain = try #require(
+            LiveReasoningPreview.extract(
+                from: "First I should review the inputs. Next I will verify the exact totals for Q4."
+            )
+        )
+        #expect(plain.headline == nil)
+        #expect(plain.snippet == "First I should review the inputs. Next I will verify the exact totals for Q4.")
+
+        // Empty or JSON-only payloads return nil
+        #expect(LiveReasoningPreview.extract(from: "   \n  ") == nil)
+        #expect(LiveReasoningPreview.extract(from: #"{"encrypted":"abc"}"#) == nil)
+    }
 }

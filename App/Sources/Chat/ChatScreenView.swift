@@ -837,6 +837,7 @@ struct ChatScreenView: View {
                                 attachmentActions: attachmentActions,
                                 knownBots: controller.cachedBots,
                                 elapsedSeconds: viewModel.currentStreamingElapsedSeconds,
+                                streamingStartedAt: viewModel.streamingTurnStartedAt,
                                 onOpenSources: { sources in
                                     activeDetailSheet = .sources(id: UUID(), items: sources)
                                 },
