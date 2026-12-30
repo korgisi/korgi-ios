@@ -26,15 +26,6 @@ struct RetrievalModelSettingsView: View {
         loadedSettings?.retrievalModel ?? controller.effectiveRetrievalModelId
     }
 
-    private var isOverridden: Bool {
-        guard let active = loadedSettings?.retrievalModel,
-              let serverDefault = loadedSettings?.defaultRetrievalModel
-        else {
-            return false
-        }
-        return active != serverDefault
-    }
-
     private var isMutating: Bool {
         savingModelId != nil || isResetting
     }
@@ -78,7 +69,7 @@ struct RetrievalModelSettingsView: View {
                             tone: .info
                         )
                     } else {
-                        if let serverDefaultId, isOverridden {
+                        if let serverDefaultId {
                             SettingsSectionCard {
                                 Button {
                                     Task { await resetToServerDefault() }
@@ -203,7 +194,8 @@ struct RetrievalModelSettingsView: View {
         let isSavingThis = savingModelId == model.id
 
         return Button {
-            guard !isSelected, !isMutating else { return }
+            guard !isMutating else { return }
+            if isSelected && !isServerDefault { return }
             Task {
                 if isServerDefault {
                     await resetToServerDefault()
@@ -312,6 +304,8 @@ struct RetrievalModelSettingsView: View {
     }
 
     private func reloadAll() async {
+        let sessionGeneration = controller.currentAuthSessionGeneration
+        let startVersion = controller.retrievalModelMutationVersion
         isLoading = true
         errorMessage = nil
         isUnsupportedByServer = false
@@ -319,12 +313,24 @@ struct RetrievalModelSettingsView: View {
 
         do {
             let settings = try await controller.apiClient.getSettings()
+            guard controller.currentAuthSessionGeneration == sessionGeneration,
+                  controller.retrievalModelMutationVersion == startVersion,
+                  !isMutating
+            else {
+                return
+            }
             loadedSettings = settings
             controller.effectiveRetrievalModelId = settings.retrievalModel
             if settings.retrievalModel == nil {
                 isUnsupportedByServer = true
             }
         } catch let error {
+            guard controller.currentAuthSessionGeneration == sessionGeneration,
+                  controller.retrievalModelMutationVersion == startVersion,
+                  !isMutating
+            else {
+                return
+            }
             if error.errorCode == .notFound {
                 isUnsupportedByServer = true
             } else {
@@ -350,6 +356,9 @@ struct RetrievalModelSettingsView: View {
     }
 
     private func selectModel(_ modelId: String) async {
+        let sessionGeneration = controller.currentAuthSessionGeneration
+        controller.retrievalModelMutationVersion += 1
+        let mutationVersion = controller.retrievalModelMutationVersion
         savingModelId = modelId
         errorMessage = nil
         successMessage = nil
@@ -359,10 +368,16 @@ struct RetrievalModelSettingsView: View {
             let updated = try await controller.apiClient.updateSettings(
                 UpdateUserSettingsRequest(retrievalModel: .set(modelId))
             )
+            guard controller.currentAuthSessionGeneration == sessionGeneration,
+                  controller.retrievalModelMutationVersion == mutationVersion
+            else {
+                return
+            }
             loadedSettings = updated
             controller.effectiveRetrievalModelId = updated.retrievalModel
             successMessage = NSLocalizedString("settings.retrieval_model.saved", comment: "")
         } catch let error {
+            guard controller.currentAuthSessionGeneration == sessionGeneration else { return }
             errorMessage = SettingsAPIErrorFormatter.message(
                 for: error,
                 fallbackKey: "settings.retrieval_model.error.save"
@@ -371,6 +386,9 @@ struct RetrievalModelSettingsView: View {
     }
 
     private func resetToServerDefault() async {
+        let sessionGeneration = controller.currentAuthSessionGeneration
+        controller.retrievalModelMutationVersion += 1
+        let mutationVersion = controller.retrievalModelMutationVersion
         isResetting = true
         errorMessage = nil
         successMessage = nil
@@ -380,10 +398,16 @@ struct RetrievalModelSettingsView: View {
             let updated = try await controller.apiClient.updateSettings(
                 UpdateUserSettingsRequest(retrievalModel: .resetToDefault)
             )
+            guard controller.currentAuthSessionGeneration == sessionGeneration,
+                  controller.retrievalModelMutationVersion == mutationVersion
+            else {
+                return
+            }
             loadedSettings = updated
             controller.effectiveRetrievalModelId = updated.retrievalModel
             successMessage = NSLocalizedString("settings.retrieval_model.saved", comment: "")
         } catch let error {
+            guard controller.currentAuthSessionGeneration == sessionGeneration else { return }
             errorMessage = SettingsAPIErrorFormatter.message(
                 for: error,
                 fallbackKey: "settings.retrieval_model.error.save"

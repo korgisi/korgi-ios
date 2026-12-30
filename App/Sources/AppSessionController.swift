@@ -95,6 +95,7 @@ final class AppSessionController {
     var appLanguage: AppLanguage = .english
     var preferredDefaultModelId: String?
     var effectiveRetrievalModelId: String?
+    var retrievalModelMutationVersion: Int = 0
 
     var appLocale: Locale {
         appLanguage.locale
@@ -2998,6 +2999,7 @@ final class AppSessionController {
         models = nil
         preferredDefaultModelId = nil
         effectiveRetrievalModelId = nil
+        retrievalModelMutationVersion = 0
         notifications = []
         unreadNotificationCount = 0
         notificationsError = nil

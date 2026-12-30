@@ -900,8 +900,13 @@ struct SettingsSheetView: View {
         guard !isRefreshingServer else { return }
         isRefreshingServer = true
         defer { isRefreshingServer = false }
+        let sessionGeneration = controller.currentAuthSessionGeneration
+        let startRetrievalVersion = controller.retrievalModelMutationVersion
         _ = await controller.refreshServerInfo()
-        if let settings = try? await controller.apiClient.getSettings() {
+        if let settings = try? await controller.apiClient.getSettings(),
+           controller.currentAuthSessionGeneration == sessionGeneration,
+           controller.retrievalModelMutationVersion == startRetrievalVersion
+        {
             controller.effectiveRetrievalModelId = settings.retrievalModel
         }
     }
