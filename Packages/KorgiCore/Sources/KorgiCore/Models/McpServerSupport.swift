@@ -538,6 +538,7 @@ extension McpServerResponse {
             error: error,
             toolCount: tools.count,
             enabledToolCount: tools.filter(\.enabled).count,
+            driftedToolCount: tools.filter(\.schemaDrifted).count,
             createdAt: createdAt,
             updatedAt: updatedAt
         )
