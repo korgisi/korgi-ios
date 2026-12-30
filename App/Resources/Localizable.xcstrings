@@ -14228,6 +14228,91 @@
         }
       }
     },
+    "settings.retrieval_model.error.load" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load attachment model setting."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось загрузить настройку модели для вложений."
+          }
+        }
+      }
+    },
+    "settings.retrieval_model.error.save" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not save attachment model."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось сохранить модель для вложений."
+          }
+        }
+      }
+    },
+    "settings.retrieval_model.footer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Used to inspect image, audio, video, and PDF attachments. Choose a multimodal model that supports the file types you upload."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Используется для анализа изображений, аудио, видео и PDF-вложений. Выберите мультимодальную модель с поддержкой нужных типов файлов."
+          }
+        }
+      }
+    },
+    "settings.retrieval_model.saved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attachment model updated."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Модель для вложений обновлена."
+          }
+        }
+      }
+    },
+    "settings.retrieval_model.unsupported" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This server does not support configuring the attachment model yet. Update your Korgi server to customize it."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот сервер пока не поддерживает настройку модели для вложений. Обновите сервер Korgi, чтобы изменить её."
+          }
+        }
+      }
+    },
     "settings.row.models" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14241,6 +14326,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Модели"
+          }
+        }
+      }
+    },
+    "settings.row.retrieval_model" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attachment Model"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Модель для вложений"
           }
         }
       }

@@ -94,6 +94,7 @@ final class AppSessionController {
     var appAppearance: AppAppearance = .system
     var appLanguage: AppLanguage = .english
     var preferredDefaultModelId: String?
+    var effectiveRetrievalModelId: String?
 
     var appLocale: Locale {
         appLanguage.locale
@@ -2996,6 +2997,7 @@ final class AppSessionController {
         confirmedDeletedBotIds = []
         models = nil
         preferredDefaultModelId = nil
+        effectiveRetrievalModelId = nil
         notifications = []
         unreadNotificationCount = 0
         notificationsError = nil

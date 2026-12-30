@@ -5,6 +5,7 @@ import UIKit
 enum SettingsDestination: Hashable {
     case changePassword
     case models
+    case retrievalModel
     case goalLimits
     case bots
     case persona
@@ -90,6 +91,14 @@ struct SettingsSheetView: View {
         return ModelProviderInfo.shortModelName(for: modelId)
     }
 
+    private var activeRetrievalModelDisplayName: String? {
+        guard let modelId = controller.effectiveRetrievalModelId else { return nil }
+        if let option = controller.models?.models.first(where: { $0.id == modelId }) {
+            return option.name
+        }
+        return ModelProviderInfo.shortModelName(for: modelId)
+    }
+
     private var appearanceBinding: Binding<AppAppearance> {
         Binding(
             get: { controller.appAppearance },
@@ -164,6 +173,8 @@ struct SettingsSheetView: View {
                     ChangePasswordView(controller: controller)
                 case .models:
                     DefaultModelSettingsView(controller: controller)
+                case .retrievalModel:
+                    RetrievalModelSettingsView(controller: controller)
                 case .goalLimits:
                     GoalLimitsSettingsView(controller: controller)
                 case .bots:
@@ -325,6 +336,17 @@ struct SettingsSheetView: View {
             activeModelDisplayName ?? "",
             "openrouter"
         )
+        let showRetrievalModel = matchesSearch(
+            NSLocalizedString("settings.row.retrieval_model", comment: ""),
+            activeRetrievalModelDisplayName ?? "",
+            "attachment",
+            "retrieval",
+            "multimodal",
+            "pdf",
+            "vision",
+            "audio",
+            "video"
+        )
         let showGoalLimits = matchesSearch(
             NSLocalizedString("settings.row.goal_limits", comment: ""),
             "goal",
@@ -342,7 +364,7 @@ struct SettingsSheetView: View {
             "oauth"
         )
 
-        if showModels || showGoalLimits || showMCP {
+        if showModels || showRetrievalModel || showGoalLimits || showMCP {
             SettingsSectionCard(title: NSLocalizedString("app.name", comment: "")) {
                 if showModels {
                     NavigationLink(value: Destination.models) {
@@ -357,6 +379,35 @@ struct SettingsSheetView: View {
                                 .foregroundStyle(KorgiTheme.textPrimary)
                             Spacer()
                             if let name = activeModelDisplayName {
+                                Text(name)
+                                    .font(.subheadline)
+                                    .foregroundStyle(KorgiTheme.textMuted)
+                                    .lineLimit(1)
+                            }
+                            chevron
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if showRetrievalModel || showGoalLimits || showMCP { cardDivider }
+                }
+
+                if showRetrievalModel {
+                    NavigationLink(value: Destination.retrievalModel) {
+                        HStack(spacing: 14) {
+                            if let activeRetrievalId = controller.effectiveRetrievalModelId {
+                                ModelProviderGlyphView(modelId: activeRetrievalId, isHighlighted: true, size: 24)
+                            } else {
+                                rowIcon("doc.text.magnifyingglass")
+                            }
+                            Text(NSLocalizedString("settings.row.retrieval_model", comment: ""))
+                                .font(.body)
+                                .foregroundStyle(KorgiTheme.textPrimary)
+                            Spacer()
+                            if let name = activeRetrievalModelDisplayName {
                                 Text(name)
                                     .font(.subheadline)
                                     .foregroundStyle(KorgiTheme.textMuted)
@@ -850,5 +901,8 @@ struct SettingsSheetView: View {
         isRefreshingServer = true
         defer { isRefreshingServer = false }
         _ = await controller.refreshServerInfo()
+        if let settings = try? await controller.apiClient.getSettings() {
+            controller.effectiveRetrievalModelId = settings.retrievalModel
+        }
     }
 }

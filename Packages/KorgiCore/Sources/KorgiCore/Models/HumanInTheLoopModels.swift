@@ -288,6 +288,10 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
         reason == "interrupted_mcp_tool_call"
     }
 
+    public var isMcpToolSchemaDrift: Bool {
+        reason == "mcp_tool_schema_drift"
+    }
+
     public var hasArguments: Bool {
         guard let arguments else { return false }
         switch arguments {

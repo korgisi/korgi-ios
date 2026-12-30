@@ -157,6 +157,7 @@ public struct McpServerResponse: Equatable, Hashable, Sendable, Codable, Identif
     public let error: String?
     public let toolCount: Int
     public let enabledToolCount: Int
+    public let driftedToolCount: Int
     public let createdAt: Date
     public let updatedAt: Date
 
@@ -174,6 +175,7 @@ public struct McpServerResponse: Equatable, Hashable, Sendable, Codable, Identif
         error: String? = nil,
         toolCount: Int = 0,
         enabledToolCount: Int = 0,
+        driftedToolCount: Int = 0,
         createdAt: Date,
         updatedAt: Date
     ) {
@@ -190,6 +192,7 @@ public struct McpServerResponse: Equatable, Hashable, Sendable, Codable, Identif
         self.error = error
         self.toolCount = toolCount
         self.enabledToolCount = enabledToolCount
+        self.driftedToolCount = driftedToolCount
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -209,6 +212,7 @@ public struct McpServerResponse: Equatable, Hashable, Sendable, Codable, Identif
         self.error = try container.decodeIfPresent(String.self, forKey: .error)
         self.toolCount = try container.decodeIfPresent(Int.self, forKey: .toolCount) ?? 0
         self.enabledToolCount = try container.decodeIfPresent(Int.self, forKey: .enabledToolCount) ?? 0
+        self.driftedToolCount = try container.decodeIfPresent(Int.self, forKey: .driftedToolCount) ?? 0
         self.createdAt = try container.decode(Date.self, forKey: .createdAt)
         self.updatedAt = try container.decode(Date.self, forKey: .updatedAt)
     }
@@ -219,6 +223,8 @@ public struct McpToolInfo: Equatable, Hashable, Sendable, Codable, Identifiable 
     public let namespacedName: String
     public let description: String?
     public let enabled: Bool
+    public let schemaDrifted: Bool
+    public let driftReason: String?
 
     public var id: String { name }
 
@@ -226,12 +232,16 @@ public struct McpToolInfo: Equatable, Hashable, Sendable, Codable, Identifiable 
         name: String,
         namespacedName: String,
         description: String? = nil,
-        enabled: Bool = true
+        enabled: Bool = true,
+        schemaDrifted: Bool = false,
+        driftReason: String? = nil
     ) {
         self.name = name
         self.namespacedName = namespacedName
         self.description = description
         self.enabled = enabled
+        self.schemaDrifted = schemaDrifted
+        self.driftReason = driftReason
     }
 
     public init(from decoder: any Decoder) throws {
@@ -240,6 +250,8 @@ public struct McpToolInfo: Equatable, Hashable, Sendable, Codable, Identifiable 
         self.namespacedName = try container.decode(String.self, forKey: .namespacedName)
         self.description = try container.decodeIfPresent(String.self, forKey: .description)
         self.enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.schemaDrifted = try container.decodeIfPresent(Bool.self, forKey: .schemaDrifted) ?? false
+        self.driftReason = try container.decodeIfPresent(String.self, forKey: .driftReason)
     }
 }
 
