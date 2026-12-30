@@ -315,6 +315,7 @@ struct RetrievalModelSettingsView: View {
             let settings = try await controller.apiClient.getSettings()
             guard controller.currentAuthSessionGeneration == sessionGeneration,
                   controller.retrievalModelMutationVersion == startVersion,
+                  controller.inFlightRetrievalModelMutations == 0,
                   !isMutating
             else {
                 return
@@ -327,6 +328,7 @@ struct RetrievalModelSettingsView: View {
         } catch let error {
             guard controller.currentAuthSessionGeneration == sessionGeneration,
                   controller.retrievalModelMutationVersion == startVersion,
+                  controller.inFlightRetrievalModelMutations == 0,
                   !isMutating
             else {
                 return
@@ -358,21 +360,31 @@ struct RetrievalModelSettingsView: View {
     private func selectModel(_ modelId: String) async {
         let sessionGeneration = controller.currentAuthSessionGeneration
         controller.retrievalModelMutationVersion += 1
-        let mutationVersion = controller.retrievalModelMutationVersion
+        let requestVersion = controller.retrievalModelMutationVersion
+        controller.inFlightRetrievalModelMutations += 1
         savingModelId = modelId
         errorMessage = nil
         successMessage = nil
-        defer { savingModelId = nil }
+        defer {
+            savingModelId = nil
+            if controller.currentAuthSessionGeneration == sessionGeneration {
+                controller.inFlightRetrievalModelMutations = max(
+                    0,
+                    controller.inFlightRetrievalModelMutations - 1
+                )
+            }
+        }
 
         do {
             let updated = try await controller.apiClient.updateSettings(
                 UpdateUserSettingsRequest(retrievalModel: .set(modelId))
             )
             guard controller.currentAuthSessionGeneration == sessionGeneration,
-                  controller.retrievalModelMutationVersion == mutationVersion
+                  controller.retrievalModelMutationVersion == requestVersion
             else {
                 return
             }
+            controller.retrievalModelMutationVersion += 1
             loadedSettings = updated
             controller.effectiveRetrievalModelId = updated.retrievalModel
             successMessage = NSLocalizedString("settings.retrieval_model.saved", comment: "")
@@ -388,21 +400,31 @@ struct RetrievalModelSettingsView: View {
     private func resetToServerDefault() async {
         let sessionGeneration = controller.currentAuthSessionGeneration
         controller.retrievalModelMutationVersion += 1
-        let mutationVersion = controller.retrievalModelMutationVersion
+        let requestVersion = controller.retrievalModelMutationVersion
+        controller.inFlightRetrievalModelMutations += 1
         isResetting = true
         errorMessage = nil
         successMessage = nil
-        defer { isResetting = false }
+        defer {
+            isResetting = false
+            if controller.currentAuthSessionGeneration == sessionGeneration {
+                controller.inFlightRetrievalModelMutations = max(
+                    0,
+                    controller.inFlightRetrievalModelMutations - 1
+                )
+            }
+        }
 
         do {
             let updated = try await controller.apiClient.updateSettings(
                 UpdateUserSettingsRequest(retrievalModel: .resetToDefault)
             )
             guard controller.currentAuthSessionGeneration == sessionGeneration,
-                  controller.retrievalModelMutationVersion == mutationVersion
+                  controller.retrievalModelMutationVersion == requestVersion
             else {
                 return
             }
+            controller.retrievalModelMutationVersion += 1
             loadedSettings = updated
             controller.effectiveRetrievalModelId = updated.retrievalModel
             successMessage = NSLocalizedString("settings.retrieval_model.saved", comment: "")

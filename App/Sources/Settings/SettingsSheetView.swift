@@ -901,11 +901,13 @@ struct SettingsSheetView: View {
         isRefreshingServer = true
         defer { isRefreshingServer = false }
         let sessionGeneration = controller.currentAuthSessionGeneration
-        let startRetrievalVersion = controller.retrievalModelMutationVersion
         _ = await controller.refreshServerInfo()
+        guard controller.currentAuthSessionGeneration == sessionGeneration else { return }
+        let startRetrievalVersion = controller.retrievalModelMutationVersion
         if let settings = try? await controller.apiClient.getSettings(),
            controller.currentAuthSessionGeneration == sessionGeneration,
-           controller.retrievalModelMutationVersion == startRetrievalVersion
+           controller.retrievalModelMutationVersion == startRetrievalVersion,
+           controller.inFlightRetrievalModelMutations == 0
         {
             controller.effectiveRetrievalModelId = settings.retrievalModel
         }
