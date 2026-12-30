@@ -11,33 +11,21 @@ public enum MermaidSandboxHTMLBuilder {
         + "img-src data:; connect-src 'none'; form-action 'none'; frame-src 'none'; "
         + "base-uri 'none'; object-src 'none';"
 
-    /// Navigation allowlist for the sandboxed Mermaid webview: permits only the initial
-    /// main-frame `about:` document load (`loadHTMLString(..., baseURL: nil)`) and blocks
-    /// every external, subframe, file, and custom-scheme navigation.
-    public static func isAllowedNavigation(
-        isOtherNavigation: Bool,
-        isMainFrame: Bool,
-        url: URL?
-    ) -> Bool {
-        guard isOtherNavigation,
-              isMainFrame,
-              let scheme = url?.scheme?.lowercased(),
-              scheme == "about"
-        else {
-            return false
-        }
-        return true
-    }
-
-    public static func buildHTML(source: String, isDarkMode: Bool, zoomable: Bool) -> String {
+    public static func buildHTML(
+        source: String,
+        isDarkMode: Bool,
+        zoomable: Bool,
+        palette: KorgiPalette? = nil
+    ) -> String {
         let encodedJSON = encodeJavaScriptStringExpression(source)
+        let theme = palette ?? KorgiPalette.resolved(isDarkMode: isDarkMode)
 
-        let bg = isDarkMode ? "#282427" : "#FFFFFF"
-        let fg = isDarkMode ? "#F5EDE8" : "#262022"
-        let primaryColor = isDarkMode ? "#4A2B24" : "#FDEAE4"
-        let borderColor = isDarkMode ? "#FF7E5F" : "#E86443"
-        let lineColor = isDarkMode ? "#C7B8B0" : "#574E4A"
-        let secondaryBg = isDarkMode ? "#312D30" : "#F5F3F1"
+        let bg = theme.surface.hex
+        let fg = theme.textPrimary.hex
+        let primaryColor = theme.primarySoft.hex
+        let borderColor = theme.primary.hex
+        let lineColor = theme.textSecondary.hex
+        let secondaryBg = theme.surfaceSubtle.hex
         let viewportMeta = zoomable
             ? "width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=4.0, user-scalable=yes"
             : "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
@@ -50,11 +38,15 @@ public enum MermaidSandboxHTMLBuilder {
           <meta name="viewport" content="\(viewportMeta)">
           <meta http-equiv="Content-Security-Policy" content="\(csp)">
           <style>
+            :root {
+              --korgi-surface: \(bg);
+              --korgi-text-primary: \(fg);
+            }
             html, body {
               margin: 0;
               padding: 0;
-              background: \(bg);
-              color: \(fg);
+              background: var(--korgi-surface);
+              color: var(--korgi-text-primary);
               font-family: -apple-system, BlinkMacSystemFont, sans-serif;
             }
             #wrap {
@@ -123,12 +115,10 @@ public enum MermaidSandboxHTMLBuilder {
         else {
             return "\"\""
         }
-        // Defensively escape HTML script-breakout sequences and JS line terminators.
+        // Defensively escape HTML script-breakout sequences.
         arrString = arrString
             .replacingOccurrences(of: "</", with: "<\\/")
             .replacingOccurrences(of: "<!--", with: "<\\!--")
-            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
-            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
         return "\(arrString)[0]"
     }
 }

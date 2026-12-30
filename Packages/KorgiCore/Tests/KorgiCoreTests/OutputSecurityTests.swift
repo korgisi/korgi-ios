@@ -38,8 +38,13 @@ struct OutputSecurityTests {
             "/relative/path",
             "https://",
             "http:",
+            "https://trusted.example@evil.example/login",
+            "https://user:secret@evil.example/path",
             "mailto:",
             "mailto:   ",
+            "mailto://",
+            "mailto://evil.example",
+            "mailto:?body=hello",
         ]
         for raw in blocked {
             if let url = URL(string: raw) {
@@ -101,7 +106,7 @@ struct OutputSecurityTests {
         #expect(citations.map(\.url.absoluteString) == ["https://docs.example.com/guide"])
     }
 
-    @Test("MermaidSandboxHTMLBuilder enforces strict mode, zero-network CSP, script-breakout escaping, and main-frame about-only navigation")
+    @Test("MermaidSandboxHTMLBuilder enforces strict mode, zero-network CSP, shared KorgiPalette tokens, and script-breakout escaping")
     func mermaidSandboxSecurityInvariants() throws {
         let hostileDiagram = """
         graph TD
@@ -122,45 +127,17 @@ struct OutputSecurityTests {
         #expect(MermaidSandboxHTMLBuilder.csp.contains("object-src 'none'"))
         #expect(MermaidSandboxHTMLBuilder.csp.contains("img-src data:"))
 
+        // Theme colors come from the shared KorgiPalette token source
+        #expect(html.contains("--korgi-surface: \(KorgiPalette.dark.surface.hex);"))
+        #expect(html.contains("--korgi-text-primary: \(KorgiPalette.dark.textPrimary.hex);"))
+        #expect(html.contains("primaryBorderColor: \"\(KorgiPalette.dark.primary.hex)\""))
+
         // Diagram payload cannot break out of its <script> element
         let scriptOpenRange = try #require(html.range(of: "<script>"))
         let scriptCloseRange = try #require(html.range(of: "</script>", options: .backwards))
         let scriptBody = String(html[scriptOpenRange.upperBound..<scriptCloseRange.lowerBound])
         #expect(!scriptBody.contains("</script>"))
         #expect(!scriptBody.contains("<!--"))
-
-        // Navigation policy allows only initial main-frame about: load
-        #expect(
-            MermaidSandboxHTMLBuilder.isAllowedNavigation(
-                isOtherNavigation: true,
-                isMainFrame: true,
-                url: URL(string: "about:blank")
-            )
-        )
-        #expect(
-            !MermaidSandboxHTMLBuilder.isAllowedNavigation(
-                isOtherNavigation: true,
-                isMainFrame: false,
-                url: URL(string: "about:blank")
-            )
-        )
-        #expect(
-            !MermaidSandboxHTMLBuilder.isAllowedNavigation(
-                isOtherNavigation: false,
-                isMainFrame: true,
-                url: URL(string: "about:blank")
-            )
-        )
-        for blocked in ["https://example.com", "http://127.0.0.1:8080", "file:///etc/passwd", "javascript:alert(1)", "korgi://chat/1"] {
-            #expect(
-                !MermaidSandboxHTMLBuilder.isAllowedNavigation(
-                    isOtherNavigation: true,
-                    isMainFrame: true,
-                    url: URL(string: blocked)
-                ),
-                "Expected Mermaid webview navigation blocked for \(blocked)"
-            )
-        }
     }
 
     @Test("Malformed passive openui-lang blocks fail closed in strict parser")

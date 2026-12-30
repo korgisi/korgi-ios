@@ -384,12 +384,15 @@ private struct SandboxedMermaidWebView: UIViewRepresentable {
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
         ) {
-            let allowed = MermaidSandboxHTMLBuilder.isAllowedNavigation(
-                isOtherNavigation: navigationAction.navigationType == .other,
-                isMainFrame: navigationAction.targetFrame?.isMainFrame == true,
-                url: navigationAction.request.url
-            )
-            decisionHandler(allowed ? .allow : .cancel)
+            // Strictly allow only the initial main-frame about:blank HTML load.
+            if navigationAction.navigationType == .other,
+               navigationAction.targetFrame?.isMainFrame == true,
+               navigationAction.request.url?.scheme?.lowercased() == "about"
+            {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+            }
         }
 
         func webView(
