@@ -36,6 +36,7 @@ struct McpServerEditorSheet: View {
     @State private var url: String = ""
     @State private var urlVariableValues: [String: String] = [:]
     @State private var authType: McpAuthType = .none
+    @State private var approvalPolicy: McpApprovalPolicy = .auto
     @State private var enabled: Bool = true
     @State private var headerRows: [McpHeaderDraftRow] = []
     @State private var isSaving: Bool = false
@@ -115,6 +116,7 @@ struct McpServerEditorSheet: View {
             self._name = State(initialValue: server.name)
             self._url = State(initialValue: server.url)
             self._authType = State(initialValue: server.authType)
+            self._approvalPolicy = State(initialValue: server.approvalPolicy)
             self._enabled = State(initialValue: server.enabled)
             let existingRows = server.headers.keys.sorted().map { key in
                 McpHeaderDraftRow.existing(key: key, maskedPreview: server.headers[key] ?? "")
@@ -187,6 +189,8 @@ struct McpServerEditorSheet: View {
                     }
 
                     authenticationSection
+
+                    approvalPolicySection
 
                     if authType == .headers {
                         headersEditorSection
@@ -683,6 +687,7 @@ struct McpServerEditorSheet: View {
                     transport: McpServerLimits.remoteTransport,
                     enabled: enabled,
                     authType: authType,
+                    approvalPolicy: approvalPolicy,
                     headers: headers
                 )
                 try await onCreate(request)
@@ -726,6 +731,7 @@ struct McpServerEditorSheet: View {
                     url: validatedURL != existing.url ? validatedURL : nil,
                     enabled: enabled != existing.enabled ? enabled : nil,
                     authType: authType != existing.authType ? authType : nil,
+                    approvalPolicy: approvalPolicy != existing.approvalPolicy ? approvalPolicy : nil,
                     headers: headersPatch
                 )
 
@@ -733,6 +739,7 @@ struct McpServerEditorSheet: View {
                    request.url == nil,
                    request.enabled == nil,
                    request.authType == nil,
+                   request.approvalPolicy == nil,
                    request.headers == nil
                 {
                     dismiss()
@@ -744,6 +751,50 @@ struct McpServerEditorSheet: View {
             }
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private var approvalPolicySection: some View {
+        SettingsSectionCard(
+            title: "Tool Approval",
+            footer: McpServerDetailView.approvalPolicySubtitle(for: approvalPolicy)
+        ) {
+            HStack {
+                Text("Default behavior")
+                    .font(.body)
+                    .foregroundStyle(KorgiTheme.textPrimary)
+
+                Spacer(minLength: 8)
+
+                Menu {
+                    ForEach([McpApprovalPolicy.auto, .allow, .ask], id: \.rawValue) { policy in
+                        Button {
+                            approvalPolicy = policy
+                        } label: {
+                            if approvalPolicy == policy {
+                                Label(McpServerDetailView.approvalPolicyLabel(for: policy), systemImage: "checkmark")
+                            } else {
+                                Text(McpServerDetailView.approvalPolicyLabel(for: policy))
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(McpServerDetailView.approvalPolicyLabel(for: approvalPolicy))
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(KorgiTheme.primary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(KorgiTheme.primarySoft, in: Capsule())
+                }
+                .disabled(isSaving)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
     }
 

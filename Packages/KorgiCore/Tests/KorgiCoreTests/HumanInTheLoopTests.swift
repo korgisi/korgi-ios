@@ -485,6 +485,53 @@ struct HumanInTheLoopTests {
         #expect(ReconstructedRequestAnswer.parse(from: openUI) == nil)
     }
 
+    @Test("PermissionDecision encodes trust scopes and PermissionRequestPayload parses MCP metadata")
+    func permissionScopedEncodingAndMcpPayloadParsing() throws {
+        #expect(
+            PermissionDecision.allow.answerJSON(scope: .once)
+                == .object(["decision": .string("allow"), "approved": .bool(true)])
+        )
+        #expect(
+            PermissionDecision.allow.answerJSON(scope: .bot)
+                == .object([
+                    "decision": .string("allow"),
+                    "approved": .bool(true),
+                    "scope": .string("bot"),
+                ])
+        )
+        #expect(
+            PermissionDecision.deny.answerJSON(scope: .server)
+                == .object(["decision": .string("deny"), "approved": .bool(false)])
+        )
+
+        let req = PendingRunRequest(
+            id: "req-mcp",
+            runId: "run-1",
+            kind: .permission,
+            status: .pending,
+            toolCallId: "tc-1",
+            toolName: "mcp__linear__delete_issue",
+            payload: [
+                "toolName": .string("mcp__linear__delete_issue"),
+                "rawToolName": .string("delete_issue"),
+                "serverSlug": .string("linear"),
+                "serverId": .string("srv-linear"),
+                "serverName": .string("Linear"),
+                "reason": .string("mcp_tool_approval"),
+                "destructiveHint": .bool(true),
+                "args": .object(["id": .string("ISS-9")]),
+            ],
+            createdAt: Date(timeIntervalSince1970: 1_796_370_800)
+        )
+        let parsed = PermissionRequestPayload.parse(from: req)
+        #expect(parsed.isMcpToolApproval)
+        #expect(parsed.destructiveHint)
+        #expect(parsed.serverId == "srv-linear")
+        #expect(parsed.displayServerLabel == "Linear")
+        #expect(parsed.displayToolLabel == "delete_issue")
+        #expect(parsed.hasArguments)
+    }
+
     private static func readBody(from request: URLRequest) -> Data {
         if let body = request.httpBody {
             return body

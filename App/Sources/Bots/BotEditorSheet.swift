@@ -170,6 +170,9 @@ struct BotEditorSheet: View {
                     personaSection
 
                     if let editingBot {
+                        if !draft.approvedMcpServerIds.isEmpty {
+                            approvedMcpServersSection
+                        }
                         manageSection(for: editingBot)
                         deleteSection(for: editingBot)
                     }
@@ -667,6 +670,40 @@ struct BotEditorSheet: View {
     }
 
     // MARK: - Manage & Delete Sections (Edit Mode)
+
+    private var approvedMcpServersSection: some View {
+        SettingsSectionCard(
+            title: "Auto-approved MCP Servers",
+            footer: "Tools on these servers run automatically in this bot's chat without asking."
+        ) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(
+                        draft.approvedMcpServerIds.count == 1
+                            ? "1 trusted MCP server"
+                            : "\(draft.approvedMcpServerIds.count) trusted MCP servers"
+                    )
+                    .font(.body)
+                    .foregroundStyle(KorgiTheme.textPrimary)
+                    Text("Reset to ask again before mutating tool calls.")
+                        .font(.caption)
+                        .foregroundStyle(KorgiTheme.textMuted)
+                }
+
+                Spacer(minLength: 8)
+
+                Button("Reset") {
+                    draft.approvedMcpServerIds = []
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.red)
+                .buttonStyle(.plain)
+                .disabled(isSaving || isDeleting || controller.isOffline)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+    }
 
     private func manageSection(for bot: BotSummary) -> some View {
         SettingsSectionCard(

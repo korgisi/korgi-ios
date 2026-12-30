@@ -855,13 +855,13 @@ struct ChatScreenView: View {
                             .id("streaming-assistant-turn")
                         }
 
-                        let activePendingRequests = viewModel.activeDisplayPendingRequests
-                        if !activePendingRequests.isEmpty {
-                            ForEach(activePendingRequests) { request in
+                        let activeInlineRequests = viewModel.activeInlinePendingRequests
+                        if !activeInlineRequests.isEmpty {
+                            ForEach(activeInlineRequests) { request in
                                 pendingRequestCard(request)
                                     .id(Self.pendingRequestAnchorID(for: request.id))
                             }
-                        } else if viewModel.waitingInputRunId != nil {
+                        } else if viewModel.waitingInputRunId != nil && !viewModel.showsDockedPermissionCard {
                             waitingInputBanner
                                 .id(waitingInputAnchorID)
                         }

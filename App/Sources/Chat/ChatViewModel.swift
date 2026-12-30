@@ -472,6 +472,20 @@ final class ChatViewModel {
         displayPendingRequests.filter { !isDisplayRequestAnswered($0) }
     }
 
+    /// Active non-permission pending requests (`question` / interactive UI) shown inline in the transcript.
+    var activeInlinePendingRequests: [PendingRunRequest] {
+        activeDisplayPendingRequests.filter { $0.kind != .permission }
+    }
+
+    /// Active `permission` requests docked above the chat composer for thumb-reachable approval.
+    var activeDockedPermissionRequests: [PendingRunRequest] {
+        activeDisplayPendingRequests.filter { $0.kind == .permission }
+    }
+
+    var showsDockedPermissionCard: Bool {
+        !activeDockedPermissionRequests.isEmpty
+    }
+
     /// Answered interactive `openui-lang` requests tied to a stored assistant turn (rendered
     /// inline with that turn after reload/relaunch).
     func answeredOpenUIRequests(for message: ChatMessage) -> [PendingRunRequest] {
@@ -2728,7 +2742,11 @@ final class ChatViewModel {
         )
     }
 
-    func submitPermissionDecision(_ decision: PermissionDecision, for request: PendingRunRequest) async {
+    func submitPermissionDecision(
+        _ decision: PermissionDecision,
+        scope: PermissionApprovalScope = .once,
+        for request: PendingRunRequest
+    ) async {
         if !isStreaming {
             settleSupersededUnacceptedSendIfAny()
         }
@@ -2742,7 +2760,7 @@ final class ChatViewModel {
         let record = AnsweredRequestRecord.permission(decision)
         await submitRunAnswer(
             request: request,
-            answer: decision.answerJSON,
+            answer: decision.answerJSON(scope: scope),
             record: record,
             permissionDecision: decision
         )

@@ -1007,3 +1007,327 @@ struct WrapFlowLayout: Layout {
         }
     }
 }
+
+// MARK: - Docked Permission Card (Above Composer)
+
+struct DockedPermissionCardView: View {
+    let request: PendingRunRequest
+    let payload: PermissionRequestPayload
+    let totalPendingCount: Int
+    let botName: String?
+    let isIncognito: Bool
+    let submissionState: PendingRequestSubmissionState
+    let isOffline: Bool
+    let onDecide: (PermissionDecision, PermissionApprovalScope) -> Void
+
+    @State private var isDetailsExpanded: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isSubmitting: Bool {
+        submissionState.isSubmitting
+    }
+
+    private var supportsScopedTrust: Bool {
+        payload.isMcpToolApproval && payload.serverId != nil
+    }
+
+    private var hasExpandableDetails: Bool {
+        payload.formattedArgumentsJSON != nil || payload.driftReason != nil
+    }
+
+    private var accentColor: Color {
+        (payload.destructiveHint || payload.isMcpToolSchemaDrift) ? .red : .orange
+    }
+
+    private var contextualScope: PermissionApprovalScope {
+        botName != nil ? .bot : .chat
+    }
+
+    private var contextualScopeLabel: String {
+        if let botName, !botName.isEmpty {
+            return "Allow for \(botName)"
+        }
+        return "Allow in Chat"
+    }
+
+    private var serverAllowLabel: String {
+        if let serverLabel = payload.displayServerLabel {
+            return "Always allow \(serverLabel)"
+        }
+        return "Always allow server"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            headerRow
+
+            if let subtitle = statusSubtitle {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(payload.isMcpToolSchemaDrift ? .red : KorgiTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if isDetailsExpanded && hasExpandableDetails {
+                Divider()
+                    .overlay(KorgiTheme.border.opacity(0.55))
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let driftReason = payload.driftReason {
+                            Text(driftReason)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if let formattedArgs = payload.formattedArgumentsJSON {
+                            Text(formattedArgs)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(KorgiTheme.textPrimary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(10)
+                }
+                .frame(maxHeight: 180)
+                .background(KorgiTheme.background.opacity(0.85), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(KorgiTheme.border.opacity(0.6), lineWidth: 0.6)
+                )
+            }
+
+            if let errorMessage = submissionState.errorMessage {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .padding(.top, 1)
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            actionButtons
+        }
+        .padding(12)
+        .background {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(KorgiTheme.surface.opacity(0.82))
+                )
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(accentColor.opacity(0.45), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.08), radius: 12, y: 3)
+        .onChange(of: request.id) { _, _ in
+            isDetailsExpanded = false
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat.docked_permission.\(request.id)")
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: payload.destructiveHint || payload.isMcpToolSchemaDrift ? "exclamationmark.shield.fill" : "lock.shield.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(accentColor)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 5) {
+                    if let serverLabel = payload.displayServerLabel {
+                        Text(serverLabel)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textSecondary)
+                            .lineLimit(1)
+                        Text("·")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textMuted)
+                    }
+                    Text(payload.displayToolLabel)
+                        .font(.caption.monospaced().weight(.semibold))
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                if payload.destructiveHint {
+                    Text("Destructive")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.red)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if totalPendingCount > 1 {
+                Text("1/\(totalPendingCount)")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(KorgiTheme.textSecondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(KorgiTheme.surfaceSubtle, in: Capsule())
+            }
+
+            if hasExpandableDetails {
+                Button {
+                    withAnimation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08)) {
+                        isDetailsExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Args")
+                            .font(.caption2.weight(.semibold))
+                        Image(systemName: isDetailsExpanded ? "chevron.down" : "chevron.up")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(KorgiTheme.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(KorgiTheme.surfaceSubtle, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat.docked_permission.\(request.id).args_toggle")
+            }
+        }
+    }
+
+    private var statusSubtitle: String? {
+        if payload.isMcpToolSchemaDrift {
+            return "Tool definition changed since last approval."
+        }
+        if payload.isInterruptedMCPToolCall {
+            return NSLocalizedString("chat.hitl.permission.interrupted_description", comment: "")
+        }
+        return nil
+    }
+
+    private var actionButtons: some View {
+        HStack(spacing: 8) {
+            Button {
+                onDecide(.deny, .once)
+            } label: {
+                Group {
+                    if submissionState.submittingDecision == .deny {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(NSLocalizedString("chat.hitl.permission.deny", comment: ""))
+                            .font(.footnote.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                }
+                .foregroundStyle(.red)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 38)
+                .frame(maxWidth: supportsScopedTrust ? nil : .infinity)
+                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .stroke(Color.red.opacity(0.32), lineWidth: 0.85)
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(isSubmitting || isOffline)
+            .accessibilityIdentifier("chat.docked_permission.\(request.id).deny")
+
+            if supportsScopedTrust {
+                Button {
+                    onDecide(.allow, .once)
+                } label: {
+                    Text("Once")
+                        .font(.footnote.weight(.semibold))
+                        .lineLimit(1)
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 38)
+                        .background(KorgiTheme.surfaceSubtle, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .stroke(KorgiTheme.border.opacity(0.75), lineWidth: 0.85)
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(isSubmitting || isOffline)
+                .accessibilityIdentifier("chat.docked_permission.\(request.id).allow_once")
+
+                Menu {
+                    Button {
+                        onDecide(.allow, contextualScope)
+                    } label: {
+                        Label(
+                            contextualScopeLabel,
+                            systemImage: botName != nil ? "sparkles" : "bubble.left.and.bubble.right"
+                        )
+                    }
+                    if !isIncognito {
+                        Button {
+                            onDecide(.allow, .server)
+                        } label: {
+                            Label(serverAllowLabel, systemImage: "checkmark.shield")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if submissionState.submittingDecision == .allow {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        } else {
+                            Text(contextualScopeLabel)
+                                .font(.footnote.weight(.semibold))
+                                .lineLimit(1)
+                            if !isIncognito {
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .background(
+                        (isSubmitting || isOffline) ? KorgiTheme.textMuted.opacity(0.45) : KorgiTheme.primary,
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    )
+                } primaryAction: {
+                    onDecide(.allow, contextualScope)
+                }
+                .disabled(isSubmitting || isOffline)
+                .accessibilityIdentifier("chat.docked_permission.\(request.id).allow_scoped")
+            } else {
+                Button {
+                    onDecide(.allow, .once)
+                } label: {
+                    Group {
+                        if submissionState.submittingDecision == .allow {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                        } else {
+                            Text(NSLocalizedString("chat.hitl.permission.allow", comment: ""))
+                                .font(.footnote.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .background(
+                        (isSubmitting || isOffline) ? KorgiTheme.textMuted.opacity(0.45) : KorgiTheme.primary,
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(isSubmitting || isOffline)
+                .accessibilityIdentifier("chat.docked_permission.\(request.id).allow")
+            }
+        }
+    }
+}

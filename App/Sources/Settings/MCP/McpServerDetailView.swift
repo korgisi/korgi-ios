@@ -41,6 +41,10 @@ struct McpServerDetailView: View {
         viewModel.togglingServerIds.contains(serverId)
     }
 
+    private var isUpdatingPolicy: Bool {
+        viewModel.updatingPolicyServerIds.contains(serverId)
+    }
+
     private var isAuthenticating: Bool {
         viewModel.authenticatingServerIds.contains(serverId)
     }
@@ -295,6 +299,74 @@ struct McpServerDetailView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+
+            Divider().padding(.leading, 16)
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Tool Approval")
+                        .font(.body)
+                        .foregroundStyle(KorgiTheme.textPrimary)
+                    Text(Self.approvalPolicySubtitle(for: server.approvalPolicy))
+                        .font(.caption)
+                        .foregroundStyle(KorgiTheme.textMuted)
+                }
+
+                Spacer(minLength: 8)
+
+                if isUpdatingPolicy {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Menu {
+                        ForEach([McpApprovalPolicy.auto, .allow, .ask], id: \.rawValue) { policy in
+                            Button {
+                                Task { await viewModel.updateServerApprovalPolicy(server, policy: policy) }
+                            } label: {
+                                if server.approvalPolicy == policy {
+                                    Label(Self.approvalPolicyLabel(for: policy), systemImage: "checkmark")
+                                } else {
+                                    Text(Self.approvalPolicyLabel(for: policy))
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(Self.approvalPolicyLabel(for: server.approvalPolicy))
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(KorgiTheme.primary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(KorgiTheme.primarySoft, in: Capsule())
+                    }
+                    .disabled(isDeleting)
+                    .accessibilityIdentifier("mcp.detail.approval_policy")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+    }
+
+    static func approvalPolicyLabel(for policy: McpApprovalPolicy) -> String {
+        switch policy {
+        case .auto: "Auto-run read-only"
+        case .allow: "Always allow"
+        case .ask: "Always ask"
+        case .unknown(let raw): raw
+        }
+    }
+
+    static func approvalPolicySubtitle(for policy: McpApprovalPolicy) -> String {
+        switch policy {
+        case .auto: "Read-only tools run automatically; writes ask first"
+        case .allow: "All enabled tools run without prompting"
+        case .ask: "Ask before every tool call in chat"
+        case .unknown: "Custom server policy"
         }
     }
 
@@ -713,9 +785,27 @@ struct McpServerDetailView: View {
         let inFlight = viewModel.isToolToggleInFlight(serverId: serverId, toolName: tool.name)
         return HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(tool.name)
-                    .font(.subheadline.monospaced().weight(.semibold))
-                    .foregroundStyle(tool.enabled ? KorgiTheme.textPrimary : KorgiTheme.textMuted)
+                HStack(spacing: 6) {
+                    Text(tool.name)
+                        .font(.subheadline.monospaced().weight(.semibold))
+                        .foregroundStyle(tool.enabled ? KorgiTheme.textPrimary : KorgiTheme.textMuted)
+
+                    if tool.destructive {
+                        Text("Destructive")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.red.opacity(0.12), in: Capsule())
+                    } else if tool.readOnly {
+                        Text("Read-only")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.green.opacity(0.12), in: Capsule())
+                    }
+                }
 
                 if let description = tool.description, !description.isEmpty {
                     Text(description)

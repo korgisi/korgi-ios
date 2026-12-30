@@ -55,6 +55,7 @@ final class McpServersViewModel {
     var loadingToolsServerIds: Set<String> = []
     var testingServerIds: Set<String> = []
     var togglingServerIds: Set<String> = []
+    var updatingPolicyServerIds: Set<String> = []
     var togglingToolKeys: Set<String> = []
     var authenticatingServerIds: Set<String> = []
     var deletingServerIds: Set<String> = []
@@ -251,6 +252,42 @@ final class McpServersViewModel {
             else {
                 return
             }
+            statusBannerByServerId[server.id] = McpBannerMessage(
+                text: Self.formatError(error, fallbackKey: "settings.mcp.error.save"),
+                tone: .error
+            )
+        }
+    }
+
+    func updateServerApprovalPolicy(_ server: McpServerResponse, policy: McpApprovalPolicy) async {
+        guard server.approvalPolicy != policy, !updatingPolicyServerIds.contains(server.id) else { return }
+        updatingPolicyServerIds.insert(server.id)
+        let previousServer = server
+        mutationVersion += 1
+        serverMutationEpochById[server.id, default: 0] += 1
+        let expectedEpoch = serverMutationEpochById[server.id, default: 0]
+        upsertServer(server.withApprovalPolicy(policy), insertAtTop: false)
+        defer { updatingPolicyServerIds.remove(server.id) }
+
+        do {
+            let updated = try await apiClient.updateMcpServer(
+                id: server.id,
+                UpdateMcpServerRequest(approvalPolicy: policy)
+            )
+            guard serverMutationEpochById[server.id, default: 0] == expectedEpoch,
+                  self.server(id: server.id) != nil
+            else {
+                return
+            }
+            upsertServer(updated, insertAtTop: false)
+            statusBannerByServerId[server.id] = nil
+        } catch let error {
+            guard serverMutationEpochById[server.id, default: 0] == expectedEpoch,
+                  self.server(id: server.id) != nil
+            else {
+                return
+            }
+            upsertServer(previousServer, insertAtTop: false)
             statusBannerByServerId[server.id] = McpBannerMessage(
                 text: Self.formatError(error, fallbackKey: "settings.mcp.error.save"),
                 tone: .error
