@@ -12191,6 +12191,17 @@
               }
             ],
             "title": "Driftreason"
+          },
+          "pendingDescription": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pendingdescription"
           }
         },
         "type": "object",

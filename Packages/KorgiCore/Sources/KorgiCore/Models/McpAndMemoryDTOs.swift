@@ -225,6 +225,7 @@ public struct McpToolInfo: Equatable, Hashable, Sendable, Codable, Identifiable 
     public let enabled: Bool
     public let schemaDrifted: Bool
     public let driftReason: String?
+    public let pendingDescription: String?
 
     public var id: String { name }
 
@@ -234,7 +235,8 @@ public struct McpToolInfo: Equatable, Hashable, Sendable, Codable, Identifiable 
         description: String? = nil,
         enabled: Bool = true,
         schemaDrifted: Bool = false,
-        driftReason: String? = nil
+        driftReason: String? = nil,
+        pendingDescription: String? = nil
     ) {
         self.name = name
         self.namespacedName = namespacedName
@@ -242,6 +244,7 @@ public struct McpToolInfo: Equatable, Hashable, Sendable, Codable, Identifiable 
         self.enabled = enabled
         self.schemaDrifted = schemaDrifted
         self.driftReason = driftReason
+        self.pendingDescription = pendingDescription
     }
 
     public init(from decoder: any Decoder) throws {
@@ -252,6 +255,7 @@ public struct McpToolInfo: Equatable, Hashable, Sendable, Codable, Identifiable 
         self.enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         self.schemaDrifted = try container.decodeIfPresent(Bool.self, forKey: .schemaDrifted) ?? false
         self.driftReason = try container.decodeIfPresent(String.self, forKey: .driftReason)
+        self.pendingDescription = try container.decodeIfPresent(String.self, forKey: .pendingDescription)
     }
 }
 

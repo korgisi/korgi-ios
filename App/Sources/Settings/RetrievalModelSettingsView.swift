@@ -11,6 +11,7 @@ struct RetrievalModelSettingsView: View {
     @State private var savingModelId: String?
     @State private var isResetting: Bool = false
     @State private var isUnsupportedByServer: Bool = false
+    @State private var needsSettingsReloadAfterMutation: Bool = false
     @State private var errorMessage: String?
     @State private var successMessage: String?
 
@@ -149,6 +150,15 @@ struct RetrievalModelSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await reloadAll()
+        }
+        .onChange(of: controller.inFlightRetrievalModelMutations) { _, newCount in
+            guard newCount == 0,
+                  !isMutating,
+                  needsSettingsReloadAfterMutation || loadedSettings == nil
+            else {
+                return
+            }
+            Task { await loadSettingsOnly() }
         }
     }
 
@@ -304,44 +314,11 @@ struct RetrievalModelSettingsView: View {
     }
 
     private func reloadAll() async {
-        let sessionGeneration = controller.currentAuthSessionGeneration
-        let startVersion = controller.retrievalModelMutationVersion
         isLoading = true
         errorMessage = nil
-        isUnsupportedByServer = false
         defer { isLoading = false }
 
-        do {
-            let settings = try await controller.apiClient.getSettings()
-            guard controller.currentAuthSessionGeneration == sessionGeneration,
-                  controller.retrievalModelMutationVersion == startVersion,
-                  controller.inFlightRetrievalModelMutations == 0,
-                  !isMutating
-            else {
-                return
-            }
-            loadedSettings = settings
-            controller.effectiveRetrievalModelId = settings.retrievalModel
-            if settings.retrievalModel == nil {
-                isUnsupportedByServer = true
-            }
-        } catch let error {
-            guard controller.currentAuthSessionGeneration == sessionGeneration,
-                  controller.retrievalModelMutationVersion == startVersion,
-                  controller.inFlightRetrievalModelMutations == 0,
-                  !isMutating
-            else {
-                return
-            }
-            if error.errorCode == .notFound {
-                isUnsupportedByServer = true
-            } else {
-                errorMessage = SettingsAPIErrorFormatter.message(
-                    for: error,
-                    fallbackKey: "settings.retrieval_model.error.load"
-                )
-            }
-        }
+        await loadSettingsOnly()
 
         if controller.models == nil {
             do {
@@ -353,6 +330,51 @@ struct RetrievalModelSettingsView: View {
                         fallbackKey: "settings.models.error.load"
                     )
                 }
+            }
+        }
+    }
+
+    private func loadSettingsOnly() async {
+        let sessionGeneration = controller.currentAuthSessionGeneration
+        let startVersion = controller.retrievalModelMutationVersion
+        if controller.inFlightRetrievalModelMutations > 0 {
+            needsSettingsReloadAfterMutation = true
+        }
+        isUnsupportedByServer = false
+
+        do {
+            let settings = try await controller.apiClient.getSettings()
+            guard controller.currentAuthSessionGeneration == sessionGeneration else { return }
+            guard controller.retrievalModelMutationVersion == startVersion,
+                  controller.inFlightRetrievalModelMutations == 0,
+                  !isMutating
+            else {
+                needsSettingsReloadAfterMutation = true
+                return
+            }
+            needsSettingsReloadAfterMutation = false
+            loadedSettings = settings
+            controller.effectiveRetrievalModelId = settings.retrievalModel
+            if settings.retrievalModel == nil {
+                isUnsupportedByServer = true
+            }
+        } catch let error {
+            guard controller.currentAuthSessionGeneration == sessionGeneration else { return }
+            guard controller.retrievalModelMutationVersion == startVersion,
+                  controller.inFlightRetrievalModelMutations == 0,
+                  !isMutating
+            else {
+                needsSettingsReloadAfterMutation = true
+                return
+            }
+            needsSettingsReloadAfterMutation = false
+            if error.errorCode == .notFound {
+                isUnsupportedByServer = true
+            } else {
+                errorMessage = SettingsAPIErrorFormatter.message(
+                    for: error,
+                    fallbackKey: "settings.retrieval_model.error.load"
+                )
             }
         }
     }

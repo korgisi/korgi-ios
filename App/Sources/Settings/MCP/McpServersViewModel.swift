@@ -353,7 +353,8 @@ final class McpServersViewModel {
                 description: current.description,
                 enabled: enabled,
                 schemaDrifted: current.schemaDrifted,
-                driftReason: current.driftReason
+                driftReason: current.driftReason,
+                pendingDescription: current.pendingDescription
             )
             toolsByServerId[serverId] = optimistic
             syncServerToolCounts(serverId: serverId, tools: optimistic)
@@ -400,7 +401,8 @@ final class McpServersViewModel {
                     description: current.description,
                     enabled: previousEnabled,
                     schemaDrifted: current.schemaDrifted,
-                    driftReason: current.driftReason
+                    driftReason: current.driftReason,
+                    pendingDescription: current.pendingDescription
                 )
             }
             toolsByServerId[serverId] = currentTools

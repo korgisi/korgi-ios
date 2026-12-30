@@ -180,6 +180,8 @@ final class AppSessionController {
         didSet {
             let current = authSessionGeneration
             authGenerationLock.withLock { $0 = current }
+            inFlightRetrievalModelMutations = 0
+            retrievalModelMutationVersion += 1
             pendingPinChatIds.removeAll()
             pendingDeletedChatIds.removeAll()
             pendingDeletedBotIds.removeAll()
