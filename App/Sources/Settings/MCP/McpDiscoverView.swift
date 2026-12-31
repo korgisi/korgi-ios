@@ -135,6 +135,7 @@ struct McpDiscoverView: View {
         ) { server in
             McpServerEditorSheet(
                 mode: .createFromCatalog(server),
+                supportsApprovalPolicy: viewModel.supportsApprovalPolicy,
                 onCreate: { request in
                     let created = try await viewModel.createServer(request)
                     pendingCreatedServerId = created.id
@@ -156,6 +157,7 @@ struct McpDiscoverView: View {
         ) {
             McpServerEditorSheet(
                 mode: .create(initialPreset: nil),
+                supportsApprovalPolicy: viewModel.supportsApprovalPolicy,
                 onCreate: { request in
                     let created = try await viewModel.createServer(request)
                     pendingCreatedServerId = created.id
@@ -533,6 +535,7 @@ struct McpCategoryCatalogView: View {
         ) { server in
             McpServerEditorSheet(
                 mode: .createFromCatalog(server),
+                supportsApprovalPolicy: viewModel.supportsApprovalPolicy,
                 onCreate: { request in
                     let created = try await viewModel.createServer(request)
                     pendingCreatedServerId = created.id

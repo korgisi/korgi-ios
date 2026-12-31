@@ -855,13 +855,13 @@ struct ChatScreenView: View {
                             .id("streaming-assistant-turn")
                         }
 
-                        let activePendingRequests = viewModel.activeDisplayPendingRequests
-                        if !activePendingRequests.isEmpty {
-                            ForEach(activePendingRequests) { request in
+                        let activeInlineRequests = viewModel.activeInlinePendingRequests
+                        if !activeInlineRequests.isEmpty {
+                            ForEach(activeInlineRequests) { request in
                                 pendingRequestCard(request)
                                     .id(Self.pendingRequestAnchorID(for: request.id))
                             }
-                        } else if viewModel.waitingInputRunId != nil {
+                        } else if viewModel.waitingInputRunId != nil && !viewModel.showsDockedPermissionCard {
                             waitingInputBanner
                                 .id(waitingInputAnchorID)
                         }
@@ -1287,7 +1287,26 @@ struct ChatScreenView: View {
                 proxy.scrollTo(goalBannerAnchorID, anchor: .top)
             }
         case .pendingRequest(let requestId):
-            let visibleRequests = viewModel.displayPendingRequests
+            let dockedPermissions = viewModel.activeDockedPermissionRequests
+            if let requestId, dockedPermissions.contains(where: { $0.id == requestId }) {
+                _ = viewModel.consumePendingScrollTarget()
+                viewModel.selectDockedPermissionRequest(requestId)
+                viewModel.highlightPendingRequest(requestId)
+                initialScrolledChatId = viewModel.chatId
+                hasConsumedCustomScrollTarget = true
+                shouldAutoFollowStream = false
+                return
+            }
+            if requestId == nil, let firstDocked = dockedPermissions.first {
+                _ = viewModel.consumePendingScrollTarget()
+                viewModel.selectDockedPermissionRequest(firstDocked.id)
+                viewModel.highlightPendingRequest(firstDocked.id)
+                initialScrolledChatId = viewModel.chatId
+                hasConsumedCustomScrollTarget = true
+                shouldAutoFollowStream = false
+                return
+            }
+            let visibleRequests = viewModel.activeInlinePendingRequests
             if let requestId, viewModel.renderedRequestCardIds.contains(requestId) {
                 _ = viewModel.consumePendingScrollTarget()
                 viewModel.highlightPendingRequest(requestId)

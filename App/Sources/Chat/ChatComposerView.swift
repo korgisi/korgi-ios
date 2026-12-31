@@ -49,6 +49,34 @@ struct ChatComposerView: View {
 
     var body: some View {
         VStack(spacing: 8) {
+            if let permissionRequest = viewModel.currentDockedPermissionRequest {
+                DockedPermissionCardView(
+                    request: permissionRequest,
+                    payload: PermissionRequestPayload.parse(from: permissionRequest),
+                    currentIndex: viewModel.currentDockedPermissionIndex,
+                    totalPendingCount: viewModel.activeDockedPermissionRequests.count,
+                    isBotChat: viewModel.activeBotId != nil || viewModel.activeBot != nil,
+                    botName: viewModel.activeBot?.name,
+                    isIncognito: viewModel.isIncognito,
+                    isHighlighted: viewModel.highlightedRequestId == permissionRequest.id,
+                    submissionState: viewModel.submissionState(for: permissionRequest.id),
+                    isOffline: viewModel.isOffline,
+                    onDecide: { decision, scope in
+                        if hapticsEnabled {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        }
+                        Task {
+                            await viewModel.submitPermissionDecision(
+                                decision,
+                                scope: scope,
+                                for: permissionRequest
+                            )
+                        }
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             if viewModel.showsDockedTodoStrip {
                 DockedTodoStripView(
                     todos: viewModel.dockedLiveTodos,
@@ -250,6 +278,7 @@ struct ChatComposerView: View {
         .padding(.top, 6)
         .padding(.bottom, 10)
         .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08), value: viewModel.showsDockedTodoStrip)
+        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08), value: viewModel.activeDockedPermissionRequests.first?.id)
     }
 
     private var goalModeToggleButton: some View {

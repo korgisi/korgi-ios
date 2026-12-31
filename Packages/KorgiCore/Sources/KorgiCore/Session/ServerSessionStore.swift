@@ -10,6 +10,7 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
     public let minAppVersion: String?
     public let pushFeatureEnabled: Bool?
     public let mcpFeatureEnabled: Bool?
+    public let mcpApprovalFeatureEnabled: Bool?
     public let pushConfig: PushConfig?
     public let userId: String?
     public let username: String?
@@ -22,6 +23,7 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
         minAppVersion: String? = nil,
         pushFeatureEnabled: Bool? = nil,
         mcpFeatureEnabled: Bool? = nil,
+        mcpApprovalFeatureEnabled: Bool? = nil,
         pushConfig: PushConfig? = nil,
         userId: String? = nil,
         username: String? = nil,
@@ -33,6 +35,7 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
         self.minAppVersion = minAppVersion
         self.pushFeatureEnabled = pushFeatureEnabled
         self.mcpFeatureEnabled = mcpFeatureEnabled
+        self.mcpApprovalFeatureEnabled = mcpApprovalFeatureEnabled
         self.pushConfig = pushConfig
         self.userId = userId
         self.username = username
@@ -47,6 +50,7 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
             minAppVersion: info.minAppVersion,
             pushFeatureEnabled: info.features.push,
             mcpFeatureEnabled: info.features.mcp,
+            mcpApprovalFeatureEnabled: info.features.mcpApproval,
             pushConfig: info.push,
             userId: userId,
             username: username,
@@ -62,6 +66,7 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
             minAppVersion: minAppVersion,
             pushFeatureEnabled: pushFeatureEnabled,
             mcpFeatureEnabled: mcpFeatureEnabled,
+            mcpApprovalFeatureEnabled: mcpApprovalFeatureEnabled,
             pushConfig: pushConfig,
             userId: user.id,
             username: user.username,
@@ -77,6 +82,7 @@ public struct ActiveServerSession: Equatable, Hashable, Sendable, Codable {
             minAppVersion: minAppVersion,
             pushFeatureEnabled: pushFeatureEnabled,
             mcpFeatureEnabled: mcpFeatureEnabled,
+            mcpApprovalFeatureEnabled: mcpApprovalFeatureEnabled,
             pushConfig: pushConfig,
             userId: nil,
             username: nil,
