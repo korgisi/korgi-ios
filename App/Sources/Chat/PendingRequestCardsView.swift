@@ -1013,9 +1013,11 @@ struct WrapFlowLayout: Layout {
 struct DockedPermissionCardView: View {
     let request: PendingRunRequest
     let payload: PermissionRequestPayload
+    let currentIndex: Int
     let totalPendingCount: Int
     let botName: String?
     let isIncognito: Bool
+    let isHighlighted: Bool
     let submissionState: PendingRequestSubmissionState
     let isOffline: Bool
     let onDecide: (PermissionDecision, PermissionApprovalScope) -> Void
@@ -1045,16 +1047,22 @@ struct DockedPermissionCardView: View {
 
     private var contextualScopeLabel: String {
         if let botName, !botName.isEmpty {
-            return "Allow for \(botName)"
+            return String(
+                format: NSLocalizedString("chat.hitl.permission.allow_for_bot", comment: ""),
+                botName
+            )
         }
-        return "Allow in Chat"
+        return NSLocalizedString("chat.hitl.permission.allow_in_chat", comment: "")
     }
 
     private var serverAllowLabel: String {
         if let serverLabel = payload.displayServerLabel {
-            return "Always allow \(serverLabel)"
+            return String(
+                format: NSLocalizedString("chat.hitl.permission.always_allow_named_server", comment: ""),
+                serverLabel
+            )
         }
-        return "Always allow server"
+        return NSLocalizedString("chat.hitl.permission.always_allow_server", comment: "")
     }
 
     var body: some View {
@@ -1124,9 +1132,14 @@ struct DockedPermissionCardView: View {
         }
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(accentColor.opacity(0.45), lineWidth: 1)
+                .stroke(accentColor.opacity(isHighlighted ? 0.9 : 0.45), lineWidth: isHighlighted ? 1.8 : 1)
         )
-        .shadow(color: .black.opacity(0.08), radius: 12, y: 3)
+        .shadow(
+            color: isHighlighted ? accentColor.opacity(0.24) : .black.opacity(0.08),
+            radius: isHighlighted ? 14 : 12,
+            y: 3
+        )
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: isHighlighted)
         .onChange(of: request.id) { _, _ in
             isDetailsExpanded = false
         }
@@ -1160,7 +1173,7 @@ struct DockedPermissionCardView: View {
                 }
 
                 if payload.destructiveHint {
-                    Text("Destructive")
+                    Text(NSLocalizedString("settings.mcp.tool.badge.destructive", comment: ""))
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.red)
                 }
@@ -1168,7 +1181,7 @@ struct DockedPermissionCardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if totalPendingCount > 1 {
-                Text("1/\(totalPendingCount)")
+                Text("\(currentIndex + 1)/\(totalPendingCount)")
                     .font(.caption2.monospacedDigit().weight(.semibold))
                     .foregroundStyle(KorgiTheme.textSecondary)
                     .padding(.horizontal, 7)
@@ -1183,7 +1196,7 @@ struct DockedPermissionCardView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text("Args")
+                        Text(NSLocalizedString("chat.hitl.permission.args", comment: ""))
                             .font(.caption2.weight(.semibold))
                         Image(systemName: isDetailsExpanded ? "chevron.down" : "chevron.up")
                             .font(.caption2.weight(.semibold))
@@ -1201,7 +1214,7 @@ struct DockedPermissionCardView: View {
 
     private var statusSubtitle: String? {
         if payload.isMcpToolSchemaDrift {
-            return "Tool definition changed since last approval."
+            return NSLocalizedString("chat.hitl.permission.schema_drift_subtitle", comment: "")
         }
         if payload.isInterruptedMCPToolCall {
             return NSLocalizedString("chat.hitl.permission.interrupted_description", comment: "")
@@ -1241,7 +1254,7 @@ struct DockedPermissionCardView: View {
                 Button {
                     onDecide(.allow, .once)
                 } label: {
-                    Text("Once")
+                    Text(NSLocalizedString("chat.hitl.permission.once", comment: ""))
                         .font(.footnote.weight(.semibold))
                         .lineLimit(1)
                         .foregroundStyle(KorgiTheme.textPrimary)

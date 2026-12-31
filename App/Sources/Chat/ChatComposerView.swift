@@ -49,13 +49,15 @@ struct ChatComposerView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if let permissionRequest = viewModel.activeDockedPermissionRequests.first {
+            if let permissionRequest = viewModel.currentDockedPermissionRequest {
                 DockedPermissionCardView(
                     request: permissionRequest,
                     payload: PermissionRequestPayload.parse(from: permissionRequest),
+                    currentIndex: viewModel.currentDockedPermissionIndex,
                     totalPendingCount: viewModel.activeDockedPermissionRequests.count,
                     botName: viewModel.activeBot?.name,
                     isIncognito: viewModel.isIncognito,
+                    isHighlighted: viewModel.highlightedRequestId == permissionRequest.id,
                     submissionState: viewModel.submissionState(for: permissionRequest.id),
                     isOffline: viewModel.isOffline,
                     onDecide: { decision, scope in

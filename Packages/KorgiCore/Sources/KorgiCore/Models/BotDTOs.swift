@@ -291,6 +291,7 @@ public struct BotDraft: Equatable, Hashable, Sendable {
     public var persona: String
     public var defaultModelId: String?
     public var approvedMcpServerIds: [String]
+    private let initialApprovedMcpServerIds: [String]
 
     public init(
         name: String = "",
@@ -306,6 +307,7 @@ public struct BotDraft: Equatable, Hashable, Sendable {
         self.persona = persona
         self.defaultModelId = defaultModelId
         self.approvedMcpServerIds = approvedMcpServerIds
+        self.initialApprovedMcpServerIds = approvedMcpServerIds
     }
 
     public init(bot: BotSummary) {
@@ -315,6 +317,7 @@ public struct BotDraft: Equatable, Hashable, Sendable {
         self.persona = bot.persona ?? ""
         self.defaultModelId = bot.defaultModelId
         self.approvedMcpServerIds = bot.approvedMcpServerIds
+        self.initialApprovedMcpServerIds = bot.approvedMcpServerIds
     }
 
     public var trimmedName: String {
@@ -419,7 +422,7 @@ public struct BotDraft: Equatable, Hashable, Sendable {
         let effectiveOriginalModel = (originalModel?.isEmpty == false) ? originalModel : nil
         let modelPatch = Self.optionalPatch(from: effectiveOriginalModel, to: normalizedDefaultModelId)
 
-        let approvedMcpPatch: PatchValue<[String]> = approvedMcpServerIds == original.approvedMcpServerIds
+        let approvedMcpPatch: PatchValue<[String]> = approvedMcpServerIds == initialApprovedMcpServerIds
             ? .unchanged
             : .set(approvedMcpServerIds)
 

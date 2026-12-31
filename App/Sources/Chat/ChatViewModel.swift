@@ -48,6 +48,7 @@ final class ChatViewModel {
     var pendingScrollTarget: ChatScrollTarget?
     private(set) var startedWithCustomScrollTarget: Bool = false
     private(set) var highlightedRequestId: String?
+    private(set) var selectedDockedPermissionRequestId: String?
     private(set) var highlightedMessageId: String?
     private(set) var isGoalBannerHighlighted: Bool = false
 
@@ -482,8 +483,28 @@ final class ChatViewModel {
         activeDisplayPendingRequests.filter { $0.kind == .permission }
     }
 
+    var currentDockedPermissionIndex: Int {
+        let requests = activeDockedPermissionRequests
+        if let selectedId = selectedDockedPermissionRequestId,
+           let index = requests.firstIndex(where: { $0.id == selectedId })
+        {
+            return index
+        }
+        return 0
+    }
+
+    var currentDockedPermissionRequest: PendingRunRequest? {
+        let requests = activeDockedPermissionRequests
+        guard !requests.isEmpty else { return nil }
+        return requests[currentDockedPermissionIndex]
+    }
+
     var showsDockedPermissionCard: Bool {
         !activeDockedPermissionRequests.isEmpty
+    }
+
+    func selectDockedPermissionRequest(_ requestId: String) {
+        selectedDockedPermissionRequestId = requestId
     }
 
     /// Answered interactive `openui-lang` requests tied to a stored assistant turn (rendered
@@ -582,7 +603,8 @@ final class ChatViewModel {
 
     /// All request IDs currently rendered as anchors in `ChatScreenView` (pending, streaming, or restored).
     var renderedRequestCardIds: Set<String> {
-        var ids = Set(displayPendingRequests.map(\.id))
+        let dockedIds = Set(activeDockedPermissionRequests.map(\.id))
+        var ids = Set(displayPendingRequests.map(\.id)).subtracting(dockedIds)
         ids.formUnion(streamingAnsweredOpenUIRequests.map(\.id))
         ids.formUnion(unattachedAnsweredOpenUIRequests.map(\.id))
         for msg in visibleStoredMessages {
@@ -912,6 +934,7 @@ final class ChatViewModel {
         pendingScrollTarget = nil
         startedWithCustomScrollTarget = false
         highlightedRequestId = nil
+        selectedDockedPermissionRequestId = nil
         highlightedMessageId = nil
         isGoalBannerHighlighted = false
         storedMessages = []
@@ -1159,6 +1182,7 @@ final class ChatViewModel {
         pendingScrollTarget = nil
         startedWithCustomScrollTarget = false
         highlightedRequestId = nil
+        selectedDockedPermissionRequestId = nil
         highlightedMessageId = nil
         isGoalBannerHighlighted = false
         storedMessages = []

@@ -295,7 +295,7 @@ struct McpServerDetailView: View {
                     }
                 }
                 .tint(KorgiTheme.primary)
-                .disabled(isTogglingServer || isDeleting)
+                .disabled(isTogglingServer || isUpdatingPolicy || isDeleting)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -304,7 +304,7 @@ struct McpServerDetailView: View {
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Tool Approval")
+                    Text(NSLocalizedString("settings.mcp.approval_policy.title", comment: ""))
                         .font(.body)
                         .foregroundStyle(KorgiTheme.textPrimary)
                     Text(Self.approvalPolicySubtitle(for: server.approvalPolicy))
@@ -343,7 +343,7 @@ struct McpServerDetailView: View {
                         .padding(.vertical, 6)
                         .background(KorgiTheme.primarySoft, in: Capsule())
                     }
-                    .disabled(isDeleting)
+                    .disabled(isTogglingServer || isDeleting)
                     .accessibilityIdentifier("mcp.detail.approval_policy")
                 }
             }
@@ -354,19 +354,19 @@ struct McpServerDetailView: View {
 
     static func approvalPolicyLabel(for policy: McpApprovalPolicy) -> String {
         switch policy {
-        case .auto: "Auto-run read-only"
-        case .allow: "Always allow"
-        case .ask: "Always ask"
+        case .auto: NSLocalizedString("settings.mcp.approval_policy.auto", comment: "")
+        case .allow: NSLocalizedString("settings.mcp.approval_policy.allow", comment: "")
+        case .ask: NSLocalizedString("settings.mcp.approval_policy.ask", comment: "")
         case .unknown(let raw): raw
         }
     }
 
     static func approvalPolicySubtitle(for policy: McpApprovalPolicy) -> String {
         switch policy {
-        case .auto: "Read-only tools run automatically; writes ask first"
-        case .allow: "All enabled tools run without prompting"
-        case .ask: "Ask before every tool call in chat"
-        case .unknown: "Custom server policy"
+        case .auto: NSLocalizedString("settings.mcp.approval_policy.auto_subtitle", comment: "")
+        case .allow: NSLocalizedString("settings.mcp.approval_policy.allow_subtitle", comment: "")
+        case .ask: NSLocalizedString("settings.mcp.approval_policy.ask_subtitle", comment: "")
+        case .unknown: NSLocalizedString("settings.mcp.approval_policy.unknown_subtitle", comment: "")
         }
     }
 
@@ -791,14 +791,14 @@ struct McpServerDetailView: View {
                         .foregroundStyle(tool.enabled ? KorgiTheme.textPrimary : KorgiTheme.textMuted)
 
                     if tool.destructive {
-                        Text("Destructive")
+                        Text(NSLocalizedString("settings.mcp.tool.badge.destructive", comment: ""))
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.red)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.red.opacity(0.12), in: Capsule())
                     } else if tool.readOnly {
-                        Text("Read-only")
+                        Text(NSLocalizedString("settings.mcp.tool.badge.read_only", comment: ""))
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.green)
                             .padding(.horizontal, 6)

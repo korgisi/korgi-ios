@@ -89,6 +89,7 @@ public struct StoredBotRecord: Equatable, Sendable {
     public let botDescription: String?
     public let persona: String?
     public let modelId: String?
+    public let approvedMcpServerIds: [String]
     public let avatarEmoji: String?
     public let unreadNotificationCount: Int
     public let waitingRunId: String?
@@ -106,6 +107,7 @@ public struct StoredBotRecord: Equatable, Sendable {
         botDescription: String? = nil,
         persona: String?,
         modelId: String?,
+        approvedMcpServerIds: [String] = [],
         avatarEmoji: String?,
         unreadNotificationCount: Int = 0,
         waitingRunId: String? = nil,
@@ -122,6 +124,7 @@ public struct StoredBotRecord: Equatable, Sendable {
         self.botDescription = botDescription
         self.persona = persona
         self.modelId = modelId
+        self.approvedMcpServerIds = approvedMcpServerIds
         self.avatarEmoji = avatarEmoji
         self.unreadNotificationCount = max(0, unreadNotificationCount)
         self.waitingRunId = waitingRunId

@@ -756,11 +756,11 @@ struct McpServerEditorSheet: View {
 
     private var approvalPolicySection: some View {
         SettingsSectionCard(
-            title: "Tool Approval",
+            title: NSLocalizedString("settings.mcp.approval_policy.title", comment: ""),
             footer: McpServerDetailView.approvalPolicySubtitle(for: approvalPolicy)
         ) {
             HStack {
-                Text("Default behavior")
+                Text(NSLocalizedString("settings.mcp.approval_policy.default_behavior", comment: ""))
                     .font(.body)
                     .foregroundStyle(KorgiTheme.textPrimary)
 

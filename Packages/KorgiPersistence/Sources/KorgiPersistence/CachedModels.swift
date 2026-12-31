@@ -89,6 +89,7 @@ public final class CachedBot {
     public var botDescription: String?
     public var persona: String?
     public var modelId: String?
+    public var approvedMcpServerIds: [String]?
     public var avatarEmoji: String?
     public var unreadNotificationCount: Int?
     public var waitingRunId: String?
@@ -106,6 +107,7 @@ public final class CachedBot {
         botDescription: String? = nil,
         persona: String?,
         modelId: String?,
+        approvedMcpServerIds: [String]? = nil,
         avatarEmoji: String?,
         unreadNotificationCount: Int? = nil,
         waitingRunId: String? = nil,
@@ -123,6 +125,7 @@ public final class CachedBot {
         self.botDescription = botDescription
         self.persona = persona
         self.modelId = modelId
+        self.approvedMcpServerIds = approvedMcpServerIds
         self.avatarEmoji = avatarEmoji
         self.unreadNotificationCount = unreadNotificationCount
         self.waitingRunId = waitingRunId

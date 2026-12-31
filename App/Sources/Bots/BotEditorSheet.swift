@@ -673,26 +673,29 @@ struct BotEditorSheet: View {
 
     private var approvedMcpServersSection: some View {
         SettingsSectionCard(
-            title: "Auto-approved MCP Servers",
-            footer: "Tools on these servers run automatically in this bot's chat without asking."
+            title: NSLocalizedString("bots.editor.approved_mcp.title", comment: ""),
+            footer: NSLocalizedString("bots.editor.approved_mcp.footer", comment: "")
         ) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(
                         draft.approvedMcpServerIds.count == 1
-                            ? "1 trusted MCP server"
-                            : "\(draft.approvedMcpServerIds.count) trusted MCP servers"
+                            ? NSLocalizedString("bots.editor.approved_mcp.count_one", comment: "")
+                            : String(
+                                format: NSLocalizedString("bots.editor.approved_mcp.count_many", comment: ""),
+                                draft.approvedMcpServerIds.count
+                            )
                     )
                     .font(.body)
                     .foregroundStyle(KorgiTheme.textPrimary)
-                    Text("Reset to ask again before mutating tool calls.")
+                    Text(NSLocalizedString("bots.editor.approved_mcp.reset_hint", comment: ""))
                         .font(.caption)
                         .foregroundStyle(KorgiTheme.textMuted)
                 }
 
                 Spacer(minLength: 8)
 
-                Button("Reset") {
+                Button(NSLocalizedString("bots.editor.approved_mcp.reset", comment: "")) {
                     draft.approvedMcpServerIds = []
                 }
                 .font(.subheadline.weight(.semibold))

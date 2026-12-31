@@ -363,6 +363,12 @@ struct McpServersTests {
         let tool = try decoder.decode(McpToolInfo.self, from: Data(toolJSON.utf8))
         #expect(!tool.readOnly)
         #expect(tool.destructive)
+
+        let allowServer = server.withApprovalPolicy(.allow)
+        let updatedCounts = allowServer.updatingToolCounts(from: [tool])
+        #expect(updatedCounts.approvalPolicy == .allow)
+        #expect(updatedCounts.toolCount == 1)
+        #expect(updatedCounts.enabledToolCount == 1)
     }
 
     private static func readBody(from request: URLRequest) -> Data? {

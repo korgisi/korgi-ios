@@ -222,7 +222,7 @@ final class McpServersViewModel {
     }
 
     func toggleServerEnabled(_ server: McpServerResponse, enabled: Bool) async {
-        guard !togglingServerIds.contains(server.id) else { return }
+        guard !togglingServerIds.contains(server.id), !updatingPolicyServerIds.contains(server.id) else { return }
         togglingServerIds.insert(server.id)
         let startServerEpoch = serverMutationEpochById[server.id, default: 0]
         defer { togglingServerIds.remove(server.id) }
@@ -260,7 +260,10 @@ final class McpServersViewModel {
     }
 
     func updateServerApprovalPolicy(_ server: McpServerResponse, policy: McpApprovalPolicy) async {
-        guard server.approvalPolicy != policy, !updatingPolicyServerIds.contains(server.id) else { return }
+        guard server.approvalPolicy != policy,
+              !updatingPolicyServerIds.contains(server.id),
+              !togglingServerIds.contains(server.id)
+        else { return }
         updatingPolicyServerIds.insert(server.id)
         let previousServer = server
         mutationVersion += 1
@@ -279,6 +282,7 @@ final class McpServersViewModel {
             else {
                 return
             }
+            mutationVersion += 1
             upsertServer(updated, insertAtTop: false)
             statusBannerByServerId[server.id] = nil
         } catch let error {
@@ -287,6 +291,7 @@ final class McpServersViewModel {
             else {
                 return
             }
+            mutationVersion += 1
             upsertServer(previousServer, insertAtTop: false)
             statusBannerByServerId[server.id] = McpBannerMessage(
                 text: Self.formatError(error, fallbackKey: "settings.mcp.error.save"),
@@ -389,6 +394,8 @@ final class McpServersViewModel {
                 namespacedName: current.namespacedName,
                 description: current.description,
                 enabled: enabled,
+                readOnly: current.readOnly,
+                destructive: current.destructive,
                 schemaDrifted: current.schemaDrifted,
                 driftReason: current.driftReason,
                 pendingDescription: current.pendingDescription
@@ -437,6 +444,8 @@ final class McpServersViewModel {
                     namespacedName: current.namespacedName,
                     description: current.description,
                     enabled: previousEnabled,
+                    readOnly: current.readOnly,
+                    destructive: current.destructive,
                     schemaDrifted: current.schemaDrifted,
                     driftReason: current.driftReason,
                     pendingDescription: current.pendingDescription
