@@ -64,6 +64,14 @@ final class McpServersViewModel {
     var statusBannerByServerId: [String: McpBannerMessage] = [:]
 
     private var mutationVersion: Int = 0
+    private let initialSupportsApprovalPolicy: Bool
+
+    var supportsApprovalPolicy: Bool {
+        if hasLoaded, !servers.isEmpty {
+            return servers.contains(where: \.hasApprovalPolicy)
+        }
+        return initialSupportsApprovalPolicy
+    }
     private var toolResetEpochByServerId: [String: Int] = [:]
     private var toolWriteVersionByServerId: [String: Int] = [:]
     private var serverMutationEpochById: [String: Int] = [:]
@@ -77,9 +85,11 @@ final class McpServersViewModel {
 
     init(
         apiClient: KorgiAPIClient,
+        initialSupportsApprovalPolicy: Bool = false,
         webAuthStarter: any McpWebAuthSessionStarting = SystemMcpWebAuthSessionStarter()
     ) {
         self.apiClient = apiClient
+        self.initialSupportsApprovalPolicy = initialSupportsApprovalPolicy
         self.webAuthStarter = webAuthStarter
     }
 
@@ -260,12 +270,14 @@ final class McpServersViewModel {
     }
 
     func updateServerApprovalPolicy(_ server: McpServerResponse, policy: McpApprovalPolicy) async {
-        guard server.approvalPolicy != policy,
+        guard server.hasApprovalPolicy,
+              server.approvalPolicy != policy,
               !updatingPolicyServerIds.contains(server.id),
-              !togglingServerIds.contains(server.id)
+              !togglingServerIds.contains(server.id),
+              !authenticatingServerIds.contains(server.id)
         else { return }
         updatingPolicyServerIds.insert(server.id)
-        let previousServer = server
+        let previousPolicy = server.approvalPolicy
         mutationVersion += 1
         serverMutationEpochById[server.id, default: 0] += 1
         let expectedEpoch = serverMutationEpochById[server.id, default: 0]
@@ -287,12 +299,12 @@ final class McpServersViewModel {
             statusBannerByServerId[server.id] = nil
         } catch let error {
             guard serverMutationEpochById[server.id, default: 0] == expectedEpoch,
-                  self.server(id: server.id) != nil
+                  let current = self.server(id: server.id)
             else {
                 return
             }
             mutationVersion += 1
-            upsertServer(previousServer, insertAtTop: false)
+            upsertServer(current.withApprovalPolicy(previousPolicy), insertAtTop: false)
             statusBannerByServerId[server.id] = McpBannerMessage(
                 text: Self.formatError(error, fallbackKey: "settings.mcp.error.save"),
                 tone: .error
@@ -571,7 +583,9 @@ final class McpServersViewModel {
     }
 
     func signOutOAuth(for serverId: String) async {
-        guard !authenticatingServerIds.contains(serverId) else { return }
+        guard !authenticatingServerIds.contains(serverId),
+              !updatingPolicyServerIds.contains(serverId)
+        else { return }
         authenticatingServerIds.insert(serverId)
         defer { authenticatingServerIds.remove(serverId) }
 

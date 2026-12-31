@@ -2104,9 +2104,19 @@ final class ChatViewModel {
 
         // If the chat is waiting on pending question requests, sending a normal chat message
         // answers those pending questions ("The user replied instead: …") and resumes the run.
+        // When only pending permission requests are waiting, sending a steering message auto-denies
+        // them ("User sent a new message instead") and resumes the run.
         let pendingQuestionsToAnswer = pendingRequests.filter {
             $0.status == .pending && $0.kind == .question
         }
+        let pendingPermissionsToAutoDeny: [PendingRunRequest] = {
+            guard pendingQuestionsToAnswer.isEmpty, resolvedMode != .queue else { return [] }
+            let activePending = pendingRequests.filter { $0.status == .pending }
+            guard !activePending.isEmpty, activePending.allSatisfy({ $0.kind == .permission }) else {
+                return []
+            }
+            return activePending
+        }()
         let previousWaitingRunId = waitingInputRunId
         let sendTransactionId = UUID()
         var answeredQuestionEntries: [AnsweredQuestionRollbackEntry] = []
@@ -2128,6 +2138,26 @@ final class ChatViewModel {
                 markRequestLocallyAnswered(
                     pendingQuestion,
                     record: replyRecord,
+                    clearDrafts: false,
+                    ownerToken: sendTransactionId
+                )
+            }
+            if !hasActivePendingRequests {
+                controller.updateLocalChatWaitingState(chatId: chatId, waitingRunId: nil)
+            }
+        } else if !pendingPermissionsToAutoDeny.isEmpty {
+            let denyRecord = AnsweredRequestRecord.permission(.deny)
+            for pendingPermission in pendingPermissionsToAutoDeny {
+                answeredQuestionEntries.append(
+                    AnsweredQuestionRollbackEntry(
+                        requestId: pendingPermission.id,
+                        previousSubmissionState: requestSubmissionStates[pendingPermission.id],
+                        previousLocallyAnsweredEntry: locallyAnsweredRequests.first(where: { $0.id == pendingPermission.id })
+                    )
+                )
+                markRequestLocallyAnswered(
+                    pendingPermission,
+                    record: denyRecord,
                     clearDrafts: false,
                     ownerToken: sendTransactionId
                 )
@@ -2179,7 +2209,7 @@ final class ChatViewModel {
             consumedAttachments: consumedComposerAttachments,
             originatedFromComposer: originatedFromComposer,
             insertedOptimisticChat: insertedOptimisticChat,
-            wasAnsweringWaitingRun: !pendingQuestionsToAnswer.isEmpty && previousWaitingRunId != nil,
+            wasAnsweringWaitingRun: (!pendingQuestionsToAnswer.isEmpty || !pendingPermissionsToAutoDeny.isEmpty) && previousWaitingRunId != nil,
             previousWaitingRunId: previousWaitingRunId,
             answeredQuestions: answeredQuestionEntries
         )
@@ -2786,7 +2816,8 @@ final class ChatViewModel {
             request: request,
             answer: decision.answerJSON(scope: scope),
             record: record,
-            permissionDecision: decision
+            permissionDecision: decision,
+            permissionScope: scope
         )
     }
 
@@ -2794,7 +2825,8 @@ final class ChatViewModel {
         request: PendingRunRequest,
         answer: JSONValue,
         record: AnsweredRequestRecord,
-        permissionDecision: PermissionDecision?
+        permissionDecision: PermissionDecision?,
+        permissionScope: PermissionApprovalScope = .once
     ) async {
         let resolvedRunId = request.runId.isEmpty ? (waitingInputRunId ?? activeRunId ?? "") : request.runId
         guard !resolvedRunId.isEmpty else {
@@ -2818,6 +2850,29 @@ final class ChatViewModel {
 
             isOffline = false
             markRequestLocallyAnswered(request, record: record)
+            if permissionDecision == .allow,
+               permissionScope != .once,
+               request.kind == .permission
+            {
+                let approvedPayload = PermissionRequestPayload.parse(from: request)
+                if approvedPayload.isMcpToolApproval,
+                   let approvedServerId = approvedPayload.serverId,
+                   !approvedServerId.isEmpty
+                {
+                    let autoApprovedSiblings = pendingRequests.filter { sibling in
+                        guard sibling.id != request.id,
+                              sibling.runId == resolvedRunId,
+                              sibling.status == .pending,
+                              sibling.kind == .permission
+                        else { return false }
+                        let siblingPayload = PermissionRequestPayload.parse(from: sibling)
+                        return siblingPayload.isMcpToolApproval && siblingPayload.serverId == approvedServerId
+                    }
+                    for sibling in autoApprovedSiblings {
+                        markRequestLocallyAnswered(sibling, record: record)
+                    }
+                }
+            }
 
             let serverWaitingOnMoreRequests = connection.metadata.activeRunId != nil
                 && connection.metadata.runId == nil

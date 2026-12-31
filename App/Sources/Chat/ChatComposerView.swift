@@ -55,6 +55,7 @@ struct ChatComposerView: View {
                     payload: PermissionRequestPayload.parse(from: permissionRequest),
                     currentIndex: viewModel.currentDockedPermissionIndex,
                     totalPendingCount: viewModel.activeDockedPermissionRequests.count,
+                    isBotChat: viewModel.activeBotId != nil || viewModel.activeBot != nil,
                     botName: viewModel.activeBot?.name,
                     isIncognito: viewModel.isIncognito,
                     isHighlighted: viewModel.highlightedRequestId == permissionRequest.id,

@@ -95,6 +95,7 @@ struct McpServerDetailView: View {
             if let server {
                 McpServerEditorSheet(
                     mode: .edit(server),
+                    supportsApprovalPolicy: server.hasApprovalPolicy,
                     onCreate: { _ in },
                     onUpdate: { id, request in
                         _ = try await viewModel.updateServer(id: id, request)
@@ -300,55 +301,57 @@ struct McpServerDetailView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
 
-            Divider().padding(.leading, 16)
+            if server.hasApprovalPolicy {
+                Divider().padding(.leading, 16)
 
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(NSLocalizedString("settings.mcp.approval_policy.title", comment: ""))
-                        .font(.body)
-                        .foregroundStyle(KorgiTheme.textPrimary)
-                    Text(Self.approvalPolicySubtitle(for: server.approvalPolicy))
-                        .font(.caption)
-                        .foregroundStyle(KorgiTheme.textMuted)
-                }
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(NSLocalizedString("settings.mcp.approval_policy.title", comment: ""))
+                            .font(.body)
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                        Text(Self.approvalPolicySubtitle(for: server.approvalPolicy))
+                            .font(.caption)
+                            .foregroundStyle(KorgiTheme.textMuted)
+                    }
 
-                Spacer(minLength: 8)
+                    Spacer(minLength: 8)
 
-                if isUpdatingPolicy {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Menu {
-                        ForEach([McpApprovalPolicy.auto, .allow, .ask], id: \.rawValue) { policy in
-                            Button {
-                                Task { await viewModel.updateServerApprovalPolicy(server, policy: policy) }
-                            } label: {
-                                if server.approvalPolicy == policy {
-                                    Label(Self.approvalPolicyLabel(for: policy), systemImage: "checkmark")
-                                } else {
-                                    Text(Self.approvalPolicyLabel(for: policy))
+                    if isUpdatingPolicy {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Menu {
+                            ForEach([McpApprovalPolicy.auto, .allow, .ask], id: \.rawValue) { policy in
+                                Button {
+                                    Task { await viewModel.updateServerApprovalPolicy(server, policy: policy) }
+                                } label: {
+                                    if server.approvalPolicy == policy {
+                                        Label(Self.approvalPolicyLabel(for: policy), systemImage: "checkmark")
+                                    } else {
+                                        Text(Self.approvalPolicyLabel(for: policy))
+                                    }
                                 }
                             }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(Self.approvalPolicyLabel(for: server.approvalPolicy))
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(KorgiTheme.primary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(KorgiTheme.primarySoft, in: Capsule())
                         }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(Self.approvalPolicyLabel(for: server.approvalPolicy))
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        .foregroundStyle(KorgiTheme.primary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(KorgiTheme.primarySoft, in: Capsule())
+                        .disabled(isTogglingServer || isAuthenticating || isDeleting)
+                        .accessibilityIdentifier("mcp.detail.approval_policy")
                     }
-                    .disabled(isTogglingServer || isDeleting)
-                    .accessibilityIdentifier("mcp.detail.approval_policy")
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
         }
     }
 

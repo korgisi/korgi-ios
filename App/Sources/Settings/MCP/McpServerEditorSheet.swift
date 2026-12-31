@@ -21,6 +21,7 @@ struct McpServerEditorSheet: View {
     }
 
     let mode: Mode
+    let supportsApprovalPolicy: Bool
     let onCreate: (CreateMcpServerRequest) async throws -> Void
     let onUpdate: (String, UpdateMcpServerRequest) async throws -> Void
     let onProbe: ((String) async throws -> McpProbeResponse)?
@@ -48,11 +49,13 @@ struct McpServerEditorSheet: View {
 
     init(
         mode: Mode,
+        supportsApprovalPolicy: Bool = true,
         onCreate: @escaping (CreateMcpServerRequest) async throws -> Void,
         onUpdate: @escaping (String, UpdateMcpServerRequest) async throws -> Void,
         onProbe: ((String) async throws -> McpProbeResponse)? = nil
     ) {
         self.mode = mode
+        self.supportsApprovalPolicy = supportsApprovalPolicy
         self.onCreate = onCreate
         self.onUpdate = onUpdate
         self.onProbe = onProbe
@@ -190,7 +193,9 @@ struct McpServerEditorSheet: View {
 
                     authenticationSection
 
-                    approvalPolicySection
+                    if supportsApprovalPolicy {
+                        approvalPolicySection
+                    }
 
                     if authType == .headers {
                         headersEditorSection
@@ -687,7 +692,7 @@ struct McpServerEditorSheet: View {
                     transport: McpServerLimits.remoteTransport,
                     enabled: enabled,
                     authType: authType,
-                    approvalPolicy: approvalPolicy,
+                    approvalPolicy: supportsApprovalPolicy ? approvalPolicy : nil,
                     headers: headers
                 )
                 try await onCreate(request)
@@ -731,7 +736,7 @@ struct McpServerEditorSheet: View {
                     url: validatedURL != existing.url ? validatedURL : nil,
                     enabled: enabled != existing.enabled ? enabled : nil,
                     authType: authType != existing.authType ? authType : nil,
-                    approvalPolicy: approvalPolicy != existing.approvalPolicy ? approvalPolicy : nil,
+                    approvalPolicy: (supportsApprovalPolicy && approvalPolicy != existing.approvalPolicy) ? approvalPolicy : nil,
                     headers: headersPatch
                 )
 

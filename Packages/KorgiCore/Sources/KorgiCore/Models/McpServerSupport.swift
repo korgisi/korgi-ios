@@ -534,6 +534,7 @@ extension McpServerResponse {
             authType: authType,
             authState: authState,
             approvalPolicy: approvalPolicy,
+            hasApprovalPolicy: hasApprovalPolicy,
             status: status,
             headers: headers,
             error: error,

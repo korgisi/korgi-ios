@@ -5003,6 +5003,23 @@
         }
       }
     },
+    "chat.hitl.permission.allow_for_this_bot" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow for Bot"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить для бота"
+          }
+        }
+      }
+    },
     "chat.hitl.permission.allow_in_chat" : {
       "extractionState" : "manual",
       "localizations" : {

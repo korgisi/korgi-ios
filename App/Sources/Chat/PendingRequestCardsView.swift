@@ -1015,6 +1015,7 @@ struct DockedPermissionCardView: View {
     let payload: PermissionRequestPayload
     let currentIndex: Int
     let totalPendingCount: Int
+    let isBotChat: Bool
     let botName: String?
     let isIncognito: Bool
     let isHighlighted: Bool
@@ -1042,15 +1043,18 @@ struct DockedPermissionCardView: View {
     }
 
     private var contextualScope: PermissionApprovalScope {
-        botName != nil ? .bot : .chat
+        isBotChat ? .bot : .chat
     }
 
     private var contextualScopeLabel: String {
-        if let botName, !botName.isEmpty {
-            return String(
-                format: NSLocalizedString("chat.hitl.permission.allow_for_bot", comment: ""),
-                botName
-            )
+        if isBotChat {
+            if let botName, !botName.isEmpty {
+                return String(
+                    format: NSLocalizedString("chat.hitl.permission.allow_for_bot", comment: ""),
+                    botName
+                )
+            }
+            return NSLocalizedString("chat.hitl.permission.allow_for_this_bot", comment: "")
         }
         return NSLocalizedString("chat.hitl.permission.allow_in_chat", comment: "")
     }
@@ -1276,7 +1280,7 @@ struct DockedPermissionCardView: View {
                     } label: {
                         Label(
                             contextualScopeLabel,
-                            systemImage: botName != nil ? "sparkles" : "bubble.left.and.bubble.right"
+                            systemImage: isBotChat ? "sparkles" : "bubble.left.and.bubble.right"
                         )
                     }
                     if !isIncognito {

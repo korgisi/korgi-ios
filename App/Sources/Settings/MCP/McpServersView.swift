@@ -16,7 +16,12 @@ struct McpServersView: View {
 
     init(controller: AppSessionController) {
         self.controller = controller
-        self._viewModel = State(initialValue: McpServersViewModel(apiClient: controller.apiClient))
+        self._viewModel = State(
+            initialValue: McpServersViewModel(
+                apiClient: controller.apiClient,
+                initialSupportsApprovalPolicy: controller.activeSession?.mcpApprovalFeatureEnabled ?? false
+            )
+        )
     }
 
     var body: some View {
@@ -207,6 +212,7 @@ struct McpServersView: View {
         ) {
             McpServerEditorSheet(
                 mode: .create(initialPreset: nil),
+                supportsApprovalPolicy: viewModel.supportsApprovalPolicy,
                 onCreate: { request in
                     let created = try await viewModel.createServer(request)
                     pendingNavigationServerId = created.id
@@ -220,6 +226,7 @@ struct McpServersView: View {
         .sheet(item: $editingServer) { server in
             McpServerEditorSheet(
                 mode: .edit(server),
+                supportsApprovalPolicy: server.hasApprovalPolicy,
                 onCreate: { _ in },
                 onUpdate: { id, request in
                     _ = try await viewModel.updateServer(id: id, request)
