@@ -304,7 +304,7 @@ struct McpServerDetailView: View {
             if server.hasApprovalPolicy {
                 Divider().padding(.leading, 16)
 
-                HStack(spacing: 12) {
+                HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(NSLocalizedString("settings.mcp.approval_policy.title", comment: ""))
                             .font(.body)
@@ -312,13 +312,14 @@ struct McpServerDetailView: View {
                         Text(Self.approvalPolicySubtitle(for: server.approvalPolicy))
                             .font(.caption)
                             .foregroundStyle(KorgiTheme.textMuted)
+                            .lineLimit(2, reservesSpace: true)
                     }
-
-                    Spacer(minLength: 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                     if isUpdatingPolicy {
                         ProgressView()
                             .controlSize(.small)
+                            .frame(minHeight: 30)
                     } else {
                         McpApprovalPolicyPicker(selection: server.approvalPolicy) { policy in
                             Task { await viewModel.updateServerApprovalPolicy(server, policy: policy) }
@@ -896,18 +897,32 @@ struct McpApprovalPolicyPicker: View {
     let selection: McpApprovalPolicy
     let onSelect: (McpApprovalPolicy) -> Void
 
-    @State private var isPresented = false
-
     private static let policies: [McpApprovalPolicy] = [.auto, .allow, .ask]
 
     var body: some View {
-        Button {
-            isPresented = true
+        Menu {
+            Picker(
+                "",
+                selection: Binding(
+                    get: { selection },
+                    set: { newValue in
+                        if newValue != selection {
+                            onSelect(newValue)
+                        }
+                    }
+                )
+            ) {
+                ForEach(Self.policies, id: \.rawValue) { policy in
+                    Text(McpServerDetailView.approvalPolicyLabel(for: policy))
+                        .tag(policy)
+                }
+            }
         } label: {
             HStack(spacing: 5) {
                 Text(McpServerDetailView.approvalPolicyLabel(for: selection))
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2.weight(.semibold))
             }
@@ -915,43 +930,8 @@ struct McpApprovalPolicyPicker: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(KorgiTheme.primarySoft, in: Capsule())
+            .fixedSize(horizontal: true, vertical: false)
         }
-        .buttonStyle(.plain)
-        .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(Self.policies.enumerated()), id: \.element.rawValue) { index, policy in
-                    let isSelected = selection == policy
-                    Button {
-                        isPresented = false
-                        onSelect(policy)
-                    } label: {
-                        HStack(spacing: 12) {
-                            Text(McpServerDetailView.approvalPolicyLabel(for: policy))
-                                .font(.body)
-                                .foregroundStyle(KorgiTheme.textPrimary)
-                                .fixedSize(horizontal: true, vertical: false)
-                            Spacer(minLength: 16)
-                            Image(systemName: "checkmark")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(KorgiTheme.primary)
-                                .opacity(isSelected ? 1 : 0)
-                                .accessibilityHidden(!isSelected)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-
-                    if index < Self.policies.count - 1 {
-                        Divider().padding(.horizontal, 12)
-                    }
-                }
-            }
-            .padding(.vertical, 4)
-            .frame(minWidth: 210)
-            .presentationCompactAdaptation(.popover)
-        }
+        .layoutPriority(1)
     }
 }
