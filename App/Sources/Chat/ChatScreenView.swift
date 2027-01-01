@@ -66,6 +66,8 @@ struct ChatScreenView: View {
     @State private var isContentOverflowing: Bool = false
     @State private var shouldAutoFollowStream: Bool = true
     @State private var isUserScrolling: Bool = false
+    @State private var isJumpingToBottom: Bool = false
+    @State private var jumpToBottomTrigger: Int = 0
     @State private var isBottomSnapScheduled: Bool = false
     @State private var isOverscrollClampScheduled: Bool = false
     @State private var isPendingScrollScheduled: Bool = false
@@ -936,6 +938,12 @@ struct ChatScreenView: View {
                         startsAtBottom: !viewModel.startedWithCustomScrollTarget
                     )
                 )
+                .modifier(
+                    ChatScrollPositionBridgeModifier(
+                        jumpToBottomTrigger: jumpToBottomTrigger,
+                        reduceMotion: reduceMotion
+                    )
+                )
                 .scrollDismissesKeyboard(.immediately)
                 .modifier(SoftTopScrollEdgeModifier())
                 .modifier(
@@ -943,12 +951,34 @@ struct ChatScreenView: View {
                         onMetricsChange: { oldMetrics, newMetrics in
                             handleScrollMetricsChange(old: oldMetrics, new: newMetrics, proxy: proxy)
                         },
-                        onUserScrollingChange: { scrolling in
-                            isUserScrolling = scrolling
-                            if scrolling {
+                        onScrollPhaseChange: { phase in
+                            switch phase {
+                            case .interacting:
+                                isJumpingToBottom = false
+                                isUserScrolling = true
                                 hasConsumedCustomScrollTarget = false
                                 if !isNearBottom {
                                     shouldAutoFollowStream = false
+                                }
+                            case .decelerating:
+                                if isJumpingToBottom {
+                                    isUserScrolling = false
+                                } else {
+                                    isUserScrolling = true
+                                    hasConsumedCustomScrollTarget = false
+                                    if !isNearBottom {
+                                        shouldAutoFollowStream = false
+                                    }
+                                }
+                            case .animating:
+                                isUserScrolling = false
+                            case .idle:
+                                isUserScrolling = false
+                                if isJumpingToBottom {
+                                    if !isNearBottom && isContentOverflowing {
+                                        scrollToBottom(proxy: proxy, animated: false)
+                                    }
+                                    isJumpingToBottom = false
                                 }
                             }
                         },
@@ -1061,9 +1091,10 @@ struct ChatScreenView: View {
 
                 if isContentOverflowing && !isNearBottom {
                     Button {
-                        hasConsumedCustomScrollTarget = false
-                        shouldAutoFollowStream = true
-                        scrollToBottom(proxy: proxy, animated: true)
+                        if hapticsEnabled {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        }
+                        jumpToBottom(proxy: proxy)
                     } label: {
                         Image(systemName: "arrow.down")
                             .font(.subheadline.weight(.semibold))
@@ -1078,6 +1109,7 @@ struct ChatScreenView: View {
                     .buttonStyle(.plain)
                     .padding(.trailing, 14)
                     .padding(.bottom, 10)
+                    .zIndex(10)
                     .accessibilityLabel(NSLocalizedString("chat.scroll_to_latest", comment: ""))
                 }
             }
@@ -1094,6 +1126,7 @@ struct ChatScreenView: View {
         shouldAutoFollowStream = (viewModel.pendingScrollTarget == nil)
         hasConsumedCustomScrollTarget = false
         isUserScrolling = false
+        isJumpingToBottom = false
         isBottomSnapScheduled = false
         isOverscrollClampScheduled = false
         isPendingScrollScheduled = false
@@ -1125,10 +1158,11 @@ struct ChatScreenView: View {
         }
 
         if new.isNearBottom {
+            isJumpingToBottom = false
             if !shouldAutoFollowStream && viewModel.pendingScrollTarget == nil && !hasConsumedCustomScrollTarget {
                 shouldAutoFollowStream = true
             }
-        } else if isUserScrolling {
+        } else if isUserScrolling && !isJumpingToBottom {
             if shouldAutoFollowStream {
                 shouldAutoFollowStream = false
             }
@@ -1296,6 +1330,19 @@ struct ChatScreenView: View {
             }
         } else if shouldAutoFollowStream && (!wasOverflowing || shouldSnapToBottom || contentShrank) {
             scrollToBottom(proxy: proxy, animated: false)
+        }
+    }
+
+    private func jumpToBottom(proxy: ScrollViewProxy) {
+        isJumpingToBottom = true
+        isUserScrolling = false
+        hasConsumedCustomScrollTarget = false
+        shouldAutoFollowStream = true
+        if #available(iOS 18.0, *) {
+            jumpToBottomTrigger += 1
+        } else {
+            scrollToBottom(proxy: proxy, animated: true)
+            scheduleBottomSnap(proxy: proxy, animated: false, retriesRemaining: 1)
         }
     }
 
@@ -1713,9 +1760,57 @@ struct ChatScrollMetrics: Equatable {
     }
 }
 
+private enum ChatScrollPhase {
+    case idle
+    case interacting
+    case decelerating
+    case animating
+}
+
+private struct ChatScrollPositionBridgeModifier: ViewModifier {
+    let jumpToBottomTrigger: Int
+    let reduceMotion: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.modifier(
+                ChatScrollPositionBridgeIOS18Modifier(
+                    jumpToBottomTrigger: jumpToBottomTrigger,
+                    reduceMotion: reduceMotion
+                )
+            )
+        } else {
+            content
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+private struct ChatScrollPositionBridgeIOS18Modifier: ViewModifier {
+    let jumpToBottomTrigger: Int
+    let reduceMotion: Bool
+
+    @State private var position = ScrollPosition(idType: String.self)
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onChange(of: jumpToBottomTrigger) { _, _ in
+                if reduceMotion {
+                    position.scrollTo(edge: .bottom)
+                } else {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        position.scrollTo(edge: .bottom)
+                    }
+                }
+            }
+    }
+}
+
 private struct ChatScrollObserverModifier: ViewModifier {
     let onMetricsChange: (ChatScrollMetrics, ChatScrollMetrics) -> Void
-    let onUserScrollingChange: (Bool) -> Void
+    let onScrollPhaseChange: (ChatScrollPhase) -> Void
     let onLegacyViewportHeightChange: (CGFloat) -> Void
 
     @ViewBuilder
@@ -1728,7 +1823,16 @@ private struct ChatScrollObserverModifier: ViewModifier {
                     onMetricsChange(oldMetrics, newMetrics)
                 }
                 .onScrollPhaseChange { _, newPhase in
-                    onUserScrollingChange(newPhase == .interacting || newPhase == .decelerating)
+                    switch newPhase {
+                    case .interacting:
+                        onScrollPhaseChange(.interacting)
+                    case .decelerating:
+                        onScrollPhaseChange(.decelerating)
+                    case .animating:
+                        onScrollPhaseChange(.animating)
+                    default:
+                        onScrollPhaseChange(.idle)
+                    }
                 }
         } else {
             content.background {
