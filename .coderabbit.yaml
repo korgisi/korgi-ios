@@ -1,11 +1,14 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 #
 # CodeRabbit review config for korgisi/korgi-ios.
+# Encodes the architectural boundaries and hard invariants from AGENTS.md and
+# ARCHITECTURE.md. Keep path_instructions and pre_merge_checks in sync with
+# those docs.
 
 language: en-US
 
 reviews:
-  profile: assertive
+  profile: chill
   request_changes_workflow: true
   high_level_summary: true
   poem: false
@@ -17,36 +20,80 @@ reviews:
   collapse_walkthrough: true
 
   auto_review:
-    enabled: false
+    enabled: true
     drafts: false
     auto_incremental_review: false
 
   path_filters:
     - "!**/Korgi.xcodeproj/**"
+    - "!**/Package.resolved"
     - "!**/.build/**"
     - "!**/.swiftpm/**"
-    - "!**/Package.resolved"
+    - "!**/DerivedData/**"
+    - "!**/*.xcassets/**"
 
   path_instructions:
-    - path: "**/*.swift"
+    - path: "Packages/KorgiCore/**"
       instructions: |
-        Native SwiftUI iOS client (AGENTS.md, ARCHITECTURE.md).
-        - Runtime server URL only: never hardcode a production server URL in code or Release.xcconfig (KORGI_DEBUG_DEFAULT_SERVER_URL is Debug/Local.xcconfig only).
-        - Secrets (bearer session tokens, 32-byte push preview encryption keys) live only in the shared App Group Keychain (kSecAttrAccessibleAfterFirstUnlock), scoped to normalized ServerURL. Never store tokens or keys in UserDefaults, SwiftData, or logs.
-        - Never persist incognito chats or signed S3 file URLs: all offline caching must go through OfflineCacheStore and SignedURLSanitizer.
-        - Optimistic mutations must be atomic and transactional: keep unconfirmed mutations strictly in memory, never write speculative state to OfflineCacheStore or fire destructive side effects until server confirmation (or 404), guard background refreshes with mutation-generation counters, and roll back atomically on failure.
-        - Branch on ErrorBody.code (ApiErrorCode), never message. Every API enum must include an .unknown(String) fallback, and MessagePart must decode unknown future part types into .unknown without failing.
+        Pure Swift core package (AGENTS.md, ARCHITECTURE.md "Layers and Module Boundaries").
+        - Must stay pure Swift with no `SwiftUI` or `UIKit` imports and pass `swift test` on macOS.
+        - Runtime server URL only: never hardcode a production server URL.
+        - Secrets (bearer session tokens and 32-byte push preview `encryptionKey`s) live only in the shared App Group Keychain (`kSecAttrAccessibleAfterFirstUnlock`) scoped to the normalized `ServerURL` — never in `UserDefaults`, SwiftData, or logs.
+        - Incognito chats and signed S3 file URLs must never be persisted to disk: all offline caching goes through `OfflineCacheStore` and `SignedURLSanitizer`, preserving durable quarantine and account-binding invariants (`OfflineCacheError.quarantined` / `.accountMismatch`).
+        - API error handling must branch on `ErrorBody.code` (`ApiErrorCode`), never `message`; preserve global `426` (`app_outdated`) and `401` (`unauthorized`) routing across REST and SSE clients.
+        - Defensive decoding: every API enum must include `.unknown(String)` and `MessagePart` must decode unknown future part types into `.unknown` without failing.
+        - State machines, reducers, parsers, policies, and reconciliation logic belong here as `Sendable` types or actors with deterministic unit tests in `KorgiCoreTests`.
+
+    - path: "Packages/KorgiPersistence/**"
+      instructions: |
+        SwiftData persistence adapter (ARCHITECTURE.md "Layers and Module Boundaries", "Caching, Staleness, and iOS Memory Constraints").
+        - Contains SwiftData `@Model` schemas and `SwiftDataOfflineCacheBackend` (`@ModelActor`) implementing `OfflineCacheBackend`.
+        - Never accessed directly by views; always mediated by `OfflineCacheStore`.
+        - Never persist secrets, incognito chats, speculative optimistic state, or unsanitized signed file URLs.
+
+    - path: "App/Sources/**"
+      instructions: |
+        SwiftUI app target (AGENTS.md, ARCHITECTURE.md "State Ownership", "Optimistic Mutations", "Streaming, Realtime SSE, and iOS Lifecycle Recovery").
+        - State ownership: cross-screen and turn-boundary truth lives in `AppSessionController` + `ChatTruthStore`; frame-rate (~30fps) streaming deltas (`streamingTurn`), composer drafts, scroll position, and sheet state stay local to `ChatViewModel` and must never be pumped through `AppSessionController`.
+        - Atomic & transactional optimistic updates: keep unconfirmed in-flight mutations strictly in memory in dedicated pending-mutation state. Never mark an optimistic mutation as server-confirmed, never write speculative state to `OfflineCacheStore`, and never fire irreversible or destructive side effects (`resetForNewChat()`, clearing drafts/attachments, cancelling uploads, or evicting offline details) until the server confirms the change or returns `404`. Advance mutation-generation counters on every optimistic mutation and guard background refresh/snapshot commits against them. On failure, roll back all optimistic state atomically.
+        - Streaming & lifecycle recovery: preserve concurrent `attachStream` + `getChat` applying `storedMessages` before publishing `streamingTurn`, foreground-only `RunReconciliationWatchdog` when runs are active, and event-driven foreground / `/api/v1/events` reconnect recovery.
+        - Branch on `KorgiAPIError.errorCode` (`ApiErrorCode`), never `message`. Never hardcode a production server URL or store secrets in `UserDefaults`, SwiftData, or logs.
+
+    - path: "NotificationService/**"
+      instructions: |
+        Notification Service Extension (ARCHITECTURE.md "Layers and Module Boundaries", AGENTS.md).
+        - Stateless `UNNotificationServiceExtension` (`APPLICATION_EXTENSION_API_ONLY = YES`) reading per-server 32-byte encryption keys from the shared App Group Keychain to decrypt AES-256-GCM push payloads.
+        - Flag any use of app-only APIs, persistent storage of keys/payloads, or logging of keys, tokens, or decrypted notification content.
+
+    - path: "{Config/**,project.yml,App/Info.plist}"
+      instructions: |
+        Build config, ATS, and XcodeGen manifest (AGENTS.md "Hard invariants", "Project structure & commands").
+        - Never hardcode a production server URL in `Release.xcconfig` (an optional `KORGI_DEBUG_DEFAULT_SERVER_URL` is allowed in `Debug.xcconfig` or untracked `Config/Local.xcconfig` only).
+        - ATS must require HTTPS (`NSAllowsArbitraryLoads = false`) with `NSAllowsLocalNetworking = true` for self-hosted LAN servers.
+        - `Korgi.xcodeproj` is generated from `project.yml` via `xcodegen generate`.
 
   pre_merge_checks:
     custom_checks:
-      - name: No secrets outside Keychain or persisted incognito data
+      - name: No hardcoded production URLs or leaked secrets
         mode: error
         instructions: |
-          Fail if any change stores bearer tokens or push preview encryption keys in UserDefaults, SwiftData, or logs, persists incognito chats or unsanitized signed S3 URLs to disk, or hardcodes a production server URL outside Debug/Local xcconfig. Pass otherwise.
+          Fail if any added or modified code or `Config/Release.xcconfig` hardcodes a production server URL, or if bearer tokens, push preview `encryptionKey`s, or decrypted push contents are written to `UserDefaults`, SwiftData, disk files, or logs instead of the shared App Group Keychain. Pass otherwise.
+      - name: Incognito and signed URL persistence guard
+        mode: error
+        instructions: |
+          Fail if any change writes incognito chats or unsanitized signed S3 file URLs to disk or bypasses `OfflineCacheStore` / `SignedURLSanitizer`. Pass otherwise.
+      - name: Atomic optimistic mutations
+        mode: warning
+        instructions: |
+          Fail if any optimistic mutation writes speculative state to `OfflineCacheStore`, marks unconfirmed changes as server-confirmed, omits mutation-generation guards on snapshot commits, fails to roll back atomically on error, or fires destructive side effects (`resetForNewChat()`, clearing drafts/attachments, cancelling uploads, evicting offline details) before server confirmation or `404`. Pass otherwise.
+      - name: Structured API errors and defensive decoding
+        mode: warning
+        instructions: |
+          Fail if API error handling branches on `ErrorBody.message` instead of `ErrorBody.code` (`ApiErrorCode`), or if a new API enum omits an `.unknown(String)` fallback or breaks defensive `.unknown` decoding in `MessagePart`. Pass otherwise.
       - name: No ticket references in code
         mode: error
         instructions: |
-          Fail if any added or modified line in source, test, config, or workflow files (anything except Markdown docs) references a tracker ticket key in a comment, test name, string, or config file (AGENTS.md). Explain the reason inline instead. Pass otherwise.
+          Fail if any added or modified line in source, test, config, or workflow files (anything except Markdown docs) references a tracker ticket key in a comment, string, test name, or config value (AGENTS.md "Hard invariants"). Explain the reason inline; ticket keys belong in the branch name, commit message, or PR description. Pass otherwise.
 
   tools:
     biome:
