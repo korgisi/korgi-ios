@@ -7,18 +7,15 @@ import UIKit
 
 struct LiveStatusUpdate: Equatable, Hashable, Sendable {
     let text: String
-    let detail: String?
     let isThinking: Bool
     let transitionKey: String
 
     init(
         text: String,
-        detail: String? = nil,
         isThinking: Bool = false,
         transitionKey: String? = nil
     ) {
         self.text = text
-        self.detail = detail
         self.isThinking = isThinking
         self.transitionKey = transitionKey ?? text
     }
@@ -28,16 +25,20 @@ struct LiveStatusUpdate: Equatable, Hashable, Sendable {
     var id: String { transitionKey }
 }
 
-/// Borderless status slot that animates live assistant updates upward:
+/// Borderless single-line status slot that animates live assistant updates upward:
 /// each new update enters from the bottom (`opacity 0 -> 1`) and pushes the previous
-/// line upward out of view. When active reasoning is streaming, shows a muted 1-2 line
-/// rolling thought preview underneath. Tapping opens the live activity sheet.
+/// line upward out of view. When active reasoning is streaming, its headline or rolling
+/// snippet replaces the "Thinking…" label inline next to the elapsed counter and chevron.
+/// Tapping opens the live activity sheet.
 struct LiveStatusTickerView: View {
     let status: LiveStatusUpdate
+    var elapsedStartDate: Date? = nil
+    var fallbackElapsedSeconds: Int? = nil
     var onTap: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .subheadline) private var lineHeight: CGFloat = 22
+    @State private var hasAppeared = false
 
     var body: some View {
         Group {
@@ -50,73 +51,106 @@ struct LiveStatusTickerView: View {
                 tickerContent(showChevron: false)
             }
         }
+        .opacity(hasAppeared || reduceMotion ? 1 : 0)
+        .onAppear {
+            guard !hasAppeared else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                hasAppeared = true
+            }
+        }
         .animation(
             reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88),
             value: status.id
         )
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: 0.16),
+            value: status.text
+        )
+        .animation(
+            reduceMotion ? nil : .easeInOut(duration: 0.2),
+            value: status.isThinking
+        )
+        .animation(
+            reduceMotion ? nil : .easeInOut(duration: 0.2),
+            value: onTap != nil
+        )
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityText)
+        .accessibilityLabel(status.text)
         .accessibilityIdentifier("chat.live_status_ticker")
     }
 
-    private var accessibilityText: String {
-        if let detail = status.detail, !detail.isEmpty {
-            return "\(status.text). \(detail)"
-        }
-        return status.text
-    }
-
     private func tickerContent(showChevron: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(KorgiTheme.textMuted)
-                    .accessibilityHidden(true)
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.mini)
+                .tint(KorgiTheme.textMuted)
+                .accessibilityHidden(true)
 
-                HStack(spacing: 5) {
-                    ZStack(alignment: .leading) {
-                        Text(status.text)
-                            .font(.subheadline)
-                            .foregroundStyle(KorgiTheme.textSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .id(status.id)
-                            .transition(
-                                reduceMotion
-                                    ? .opacity
-                                    : .asymmetric(
-                                        insertion: .move(edge: .bottom).combined(with: .opacity),
-                                        removal: .move(edge: .top).combined(with: .opacity)
-                                    )
-                            )
-                    }
-                    .frame(minHeight: lineHeight, maxHeight: lineHeight, alignment: .leading)
-                    .clipped()
+            HStack(spacing: 6) {
+                ZStack(alignment: .leading) {
+                    Text(status.text)
+                        .font(.subheadline)
+                        .foregroundStyle(KorgiTheme.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .contentTransition(reduceMotion ? .identity : .opacity)
+                        .id(status.id)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .asymmetric(
+                                    insertion: .move(edge: .bottom).combined(with: .opacity),
+                                    removal: .move(edge: .top).combined(with: .opacity)
+                                )
+                        )
+                }
+                .frame(minHeight: lineHeight, maxHeight: lineHeight, alignment: .leading)
+                .clipped()
+                .layoutPriority(0)
 
-                    if showChevron {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(KorgiTheme.textMuted.opacity(0.75))
-                            .accessibilityHidden(true)
-                    }
+                if status.isThinking {
+                    elapsedLabelView
+                        .transition(.opacity)
+                        .layoutPriority(1)
                 }
 
-                Spacer(minLength: 0)
+                if showChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KorgiTheme.textMuted.opacity(0.75))
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                        .layoutPriority(1)
+                }
             }
 
-            if let detail = status.detail, !detail.isEmpty {
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(KorgiTheme.textMuted)
-                    .lineLimit(2)
-                    .truncationMode(.tail)
-                    .multilineTextAlignment(.leading)
-                    .padding(.leading, 22)
-                    .accessibilityIdentifier("chat.live_status_ticker.detail")
-            }
+            Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var elapsedLabelView: some View {
+        if let startDate = elapsedStartDate {
+            TimelineView(.periodic(from: startDate, by: 1.0)) { context in
+                let seconds = Int(context.date.timeIntervalSince(startDate))
+                if seconds >= 1 {
+                    elapsedText(seconds: seconds)
+                }
+            }
+        } else if let seconds = fallbackElapsedSeconds, seconds >= 1 {
+            elapsedText(seconds: seconds)
+        }
+    }
+
+    private func elapsedText(seconds: Int) -> some View {
+        Text("\(seconds)s")
+            .font(.subheadline)
+            .monospacedDigit()
+            .foregroundStyle(KorgiTheme.textMuted)
+            .fixedSize(horizontal: true, vertical: false)
+            .contentTransition(reduceMotion ? .identity : .numericText())
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: seconds)
     }
 }
 
@@ -1037,19 +1071,24 @@ enum ChatStatusUpdateFormatter {
         reasoningText: String?,
         elapsedSeconds: Int?
     ) -> LiveStatusUpdate {
-        let header: String
-        if let seconds = elapsedSeconds, seconds >= 1 {
-            header = String(
-                format: NSLocalizedString("chat.status.thinking_elapsed", comment: ""),
-                seconds
+        _ = elapsedSeconds
+        let preview = reasoningText.flatMap { LiveReasoningPreview.extract(from: $0) }
+        if let headline = preview?.headline, !headline.isEmpty {
+            return LiveStatusUpdate(
+                text: headline,
+                isThinking: true,
+                transitionKey: "thinking.headline:\(headline)"
             )
-        } else {
-            header = NSLocalizedString("chat.status.thinking", comment: "")
         }
-        let detail = reasoningText.flatMap { LiveReasoningPreview.extract(from: $0)?.displayText }
+        if let snippet = preview?.snippet, !snippet.isEmpty {
+            return LiveStatusUpdate(
+                text: snippet,
+                isThinking: true,
+                transitionKey: "thinking.snippet"
+            )
+        }
         return LiveStatusUpdate(
-            text: header,
-            detail: detail,
+            text: NSLocalizedString("chat.status.thinking", comment: ""),
             isThinking: true,
             transitionKey: "thinking"
         )

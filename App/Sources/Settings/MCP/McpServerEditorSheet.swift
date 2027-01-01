@@ -771,30 +771,8 @@ struct McpServerEditorSheet: View {
 
                 Spacer(minLength: 8)
 
-                Menu {
-                    ForEach([McpApprovalPolicy.auto, .allow, .ask], id: \.rawValue) { policy in
-                        Button {
-                            approvalPolicy = policy
-                        } label: {
-                            if approvalPolicy == policy {
-                                Label(McpServerDetailView.approvalPolicyLabel(for: policy), systemImage: "checkmark")
-                            } else {
-                                Text(McpServerDetailView.approvalPolicyLabel(for: policy))
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(McpServerDetailView.approvalPolicyLabel(for: approvalPolicy))
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(KorgiTheme.primary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(KorgiTheme.primarySoft, in: Capsule())
+                McpApprovalPolicyPicker(selection: approvalPolicy) { policy in
+                    approvalPolicy = policy
                 }
                 .disabled(isSaving)
             }
