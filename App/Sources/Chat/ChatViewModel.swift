@@ -59,6 +59,11 @@ final class ChatViewModel {
     }
 
     private(set) var storedMessages: [ChatMessage] = []
+    private(set) var hasMoreMessages: Bool = false
+    private(set) var nextMessageCursor: String?
+    private(set) var isLoadingOlderMessages: Bool = false
+    private(set) var olderMessagesError: String?
+    private var loadOlderGeneration: Int = 0
     private var pendingUserMessageEntries: [PendingUserMessageEntry] = []
     var pendingUserMessages: [ChatMessage] {
         pendingUserMessageEntries.map(\.message)
@@ -757,6 +762,8 @@ final class ChatViewModel {
                 controller.cachedBots.first { $0.id == id }
             }
             self.storedMessages = resolvedInitialDetail.messages
+            self.hasMoreMessages = resolvedInitialDetail.hasMoreMessages && resolvedInitialDetail.nextCursor != nil
+            self.nextMessageCursor = self.hasMoreMessages ? resolvedInitialDetail.nextCursor : nil
             self.queuedMessages = resolvedInitialDetail.queuedMessages
             self.todos = resolvedInitialDetail.todos
             self.pendingRequests = resolvedInitialDetail.pendingRequests
@@ -849,6 +856,89 @@ final class ChatViewModel {
         hasResolvedInitialMessages = true
     }
 
+    /// Loads the next older page of messages strictly before `nextMessageCursor` and prepends
+    /// them to `storedMessages`. Returns `true` if a page was fetched and applied.
+    @discardableResult
+    func loadOlderMessages() async -> Bool {
+        guard isExistingChat,
+              !isOffline,
+              !isLoadingOlderMessages,
+              hasMoreMessages,
+              let cursor = nextMessageCursor,
+              !cursor.isEmpty
+        else {
+            return false
+        }
+
+        let requestedChatId = chatId
+        let startSessionGeneration = controller.currentAuthSessionGeneration
+        let startChatGeneration = chatGeneration
+        let startLoadOlderGeneration = loadOlderGeneration
+
+        isLoadingOlderMessages = true
+        olderMessagesError = nil
+        defer {
+            if chatId == requestedChatId && loadOlderGeneration == startLoadOlderGeneration {
+                isLoadingOlderMessages = false
+            }
+        }
+
+        do {
+            let page = try await controller.apiClient.listChatMessages(
+                chatId: requestedChatId,
+                before: cursor
+            )
+            guard !Task.isCancelled,
+                  controller.currentAuthSessionGeneration == startSessionGeneration,
+                  chatId == requestedChatId,
+                  chatGeneration == startChatGeneration,
+                  loadOlderGeneration == startLoadOlderGeneration
+            else {
+                return false
+            }
+
+            let merged = ChatMessagePagination.prependOlderPage(
+                existing: storedMessages,
+                olderPage: page
+            )
+            storedMessages = merged.messages
+            hasMoreMessages = merged.hasMore
+            nextMessageCursor = merged.nextCursor
+            return true
+        } catch let error {
+            guard !Task.isCancelled,
+                  controller.currentAuthSessionGeneration == startSessionGeneration,
+                  chatId == requestedChatId,
+                  chatGeneration == startChatGeneration,
+                  loadOlderGeneration == startLoadOlderGeneration
+            else {
+                return false
+            }
+            if error.isOfflineError {
+                isOffline = true
+            }
+            olderMessagesError = NSLocalizedString("chat.pagination.load_error", comment: "")
+            return false
+        }
+    }
+
+    /// Pages backward until `messageId` is present in `visibleStoredMessages`, `hasMoreMessages`
+    /// is exhausted, or `maxPages` have been fetched (used when jumping to an older bookmark).
+    func loadOlderMessagesUntil(messageId: String, maxPages: Int = 10) async {
+        var loadedPages = 0
+        while hasMoreMessages,
+              !isOffline,
+              loadedPages < maxPages,
+              !visibleStoredMessages.contains(where: { $0.id == messageId })
+        {
+            let loaded = await loadOlderMessages()
+            if !loaded {
+                break
+            }
+            loadedPages += 1
+        }
+    }
+
     /// Called when returning to foreground (`scenePhase == .active`) or after SSE reconnect.
     /// Drops partial in-memory stream state and replays from start via `GET /api/v1/chats/{id}/stream`.
     func handleForegroundResume() async {
@@ -901,6 +991,11 @@ final class ChatViewModel {
         highlightedMessageId = nil
         isGoalBannerHighlighted = false
         storedMessages = []
+        hasMoreMessages = false
+        nextMessageCursor = nil
+        isLoadingOlderMessages = false
+        olderMessagesError = nil
+        loadOlderGeneration += 1
         pendingUserMessageEntries = []
         failedTurnErrorByRunId = [:]
         hasLoadedChatFromServer = false
@@ -1148,6 +1243,11 @@ final class ChatViewModel {
         highlightedMessageId = nil
         isGoalBannerHighlighted = false
         storedMessages = []
+        hasMoreMessages = false
+        nextMessageCursor = nil
+        isLoadingOlderMessages = false
+        olderMessagesError = nil
+        loadOlderGeneration += 1
         pendingUserMessageEntries = []
         failedTurnErrorByRunId = [:]
         hasLoadedChatFromServer = true
@@ -3698,8 +3798,16 @@ final class ChatViewModel {
         if pendingModelOverride == nil {
             selectedModelId = detail.modelId
         }
-        storedMessages = detail.messages
-        let confirmedIds = Set(detail.messages.map(\.id))
+        let merged = ChatMessagePagination.mergeLatestPage(
+            existing: storedMessages,
+            existingHasMore: hasMoreMessages,
+            existingNextCursor: nextMessageCursor,
+            latest: detail
+        )
+        storedMessages = merged.messages
+        hasMoreMessages = merged.hasMore
+        nextMessageCursor = merged.nextCursor
+        let confirmedIds = Set(storedMessages.map(\.id))
         if !pendingUserMessageEntries.isEmpty {
             pendingUserMessageEntries.removeAll { confirmedIds.contains($0.message.id) }
         }
@@ -3770,8 +3878,16 @@ final class ChatViewModel {
                 if pendingModelOverride == nil {
                     selectedModelId = detail.modelId
                 }
-                storedMessages = detail.messages
-                let confirmedIds = Set(detail.messages.map(\.id))
+                let merged = ChatMessagePagination.mergeLatestPage(
+                    existing: storedMessages,
+                    existingHasMore: hasMoreMessages,
+                    existingNextCursor: nextMessageCursor,
+                    latest: detail
+                )
+                storedMessages = merged.messages
+                hasMoreMessages = merged.hasMore
+                nextMessageCursor = merged.nextCursor
+                let confirmedIds = Set(storedMessages.map(\.id))
                 if !pendingUserMessageEntries.isEmpty {
                     pendingUserMessageEntries.removeAll { confirmedIds.contains($0.message.id) }
                 }
@@ -3830,6 +3946,8 @@ final class ChatViewModel {
                         createdAt: detail.createdAt,
                         updatedAt: detail.updatedAt,
                         messages: detail.messages,
+                        hasMoreMessages: detail.hasMoreMessages,
+                        nextCursor: detail.nextCursor,
                         pendingRequests: detail.pendingRequests,
                         answeredRequests: detail.answeredRequests,
                         queuedMessages: detail.queuedMessages,
@@ -3951,7 +4069,15 @@ final class ChatViewModel {
             } else {
                 activeBot = nil
             }
-            storedMessages = cached.messages
+            let merged = ChatMessagePagination.mergeLatestPage(
+                existing: storedMessages,
+                existingHasMore: hasMoreMessages,
+                existingNextCursor: nextMessageCursor,
+                latest: cached
+            )
+            storedMessages = merged.messages
+            hasMoreMessages = merged.hasMore
+            nextMessageCursor = merged.nextCursor
             queuedMessages = cached.queuedMessages
             todos = cached.todos
             pendingRequests = cached.pendingRequests

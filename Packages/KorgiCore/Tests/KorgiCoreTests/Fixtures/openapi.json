@@ -503,8 +503,8 @@
         "tags": [
           "settings"
         ],
-        "summary": "Read default goal caps and server run limits",
-        "description": "Returns effective default goal caps (user overrides falling back to\nserver env defaults) alongside the server's per-turn run limits.",
+        "summary": "Read default goal caps and per-turn run limits",
+        "description": "Returns effective default goal caps and per-turn run limits (user\noverrides falling back to server env defaults).",
         "operationId": "getSettings",
         "parameters": [
           {
@@ -601,8 +601,8 @@
         "tags": [
           "settings"
         ],
-        "summary": "Update default goal caps",
-        "description": "Updates user-editable default goal caps applied to subsequent goals.\nOmitted fields remain unchanged; `null` resets a field to the server default.",
+        "summary": "Update default goal caps and per-turn run limits",
+        "description": "Updates user-editable default goal caps and per-turn run limits applied\nto subsequent runs/goals. Omitted fields remain unchanged; `null` resets a\nfield to the server default.",
         "operationId": "updateSettings",
         "parameters": [
           {
@@ -2941,7 +2941,7 @@
         "tags": [
           "chats"
         ],
-        "summary": "A chat with its messages",
+        "summary": "A chat with its latest messages",
         "operationId": "getChat",
         "parameters": [
           {
@@ -2952,6 +2952,20 @@
               "type": "string",
               "title": "Chat Id"
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Maximum number of latest UI messages to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Maximum number of latest UI messages to return."
           },
           {
             "name": "X-App-Version",
@@ -3286,6 +3300,324 @@
           },
           "409": {
             "description": "`conflict`: the chat has an active run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/chats/{chat_id}/messages": {
+      "get": {
+        "tags": [
+          "chats"
+        ],
+        "summary": "Paginated messages of a chat",
+        "description": "Returns up to `limit` delivered UI messages in chronological order\n(oldest to newest). Pass `nextCursor` as `before` to page backward.",
+        "operationId": "listChatMessages",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Chat Id"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cursor (`nextCursor` from a previous response) to fetch messages strictly older than this message.",
+              "title": "Before"
+            },
+            "description": "Cursor (`nextCursor` from a previous response) to fetch messages strictly older than this message."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Maximum number of UI messages to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Maximum number of UI messages to return."
+          },
+          {
+            "name": "X-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            },
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            },
+            "description": "`Bearer <session token>`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessagesPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`bad_request`: invalid `before` cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "`app_outdated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such chat of the user's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Send a message and stream the run",
+        "description": "Starts a run in the chat (created on its first message) and streams its\noutput. While another run owns the chat, the message is queued (`steer`\ninjects it at the next step; `queue` runs it once the current run finishes)\nand the active run's stream is returned (`x-active-run-id`,\n`x-queued-message-id`). If a pending question is open, the message answers\nit and resumes the run.",
+        "operationId": "sendMessage",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Chat Id"
+            }
+          },
+          {
+            "name": "x-timezone",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "IANA timezone of the user, e.g. `Europe/Ljubljana`.",
+              "title": "X-Timezone"
+            },
+            "description": "IANA timezone of the user, e.g. `Europe/Ljubljana`."
+          },
+          {
+            "name": "x-korgi-capabilities",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated client UI capabilities, e.g. `openui-v1`.",
+              "title": "X-Korgi-Capabilities"
+            },
+            "description": "Comma-separated client UI capabilities, e.g. `openui-v1`."
+          },
+          {
+            "name": "X-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            },
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            },
+            "description": "`Bearer <session token>`."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "AI SDK UI message stream (`data: <json chunk>` frames, heartbeat comments, ends with `data: [DONE]`). Disconnecting does not stop the run.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`validation_error` or `bad_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "`app_outdated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`upstream_error`",
             "content": {
               "application/json": {
                 "schema": {
@@ -4635,174 +4967,6 @@
         }
       }
     },
-    "/api/v1/chats/{chat_id}/messages": {
-      "post": {
-        "tags": [
-          "runs"
-        ],
-        "summary": "Send a message and stream the run",
-        "description": "Starts a run in the chat (created on its first message) and streams its\noutput. While another run owns the chat, the message is queued (`steer`\ninjects it at the next step; `queue` runs it once the current run finishes)\nand the active run's stream is returned (`x-active-run-id`,\n`x-queued-message-id`). If a pending question is open, the message answers\nit and resumes the run.",
-        "operationId": "sendMessage",
-        "parameters": [
-          {
-            "name": "chat_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Chat Id"
-            }
-          },
-          {
-            "name": "x-timezone",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "IANA timezone of the user, e.g. `Europe/Ljubljana`.",
-              "title": "X-Timezone"
-            },
-            "description": "IANA timezone of the user, e.g. `Europe/Ljubljana`."
-          },
-          {
-            "name": "x-korgi-capabilities",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Comma-separated client UI capabilities, e.g. `openui-v1`.",
-              "title": "X-Korgi-Capabilities"
-            },
-            "description": "Comma-separated client UI capabilities, e.g. `openui-v1`."
-          },
-          {
-            "name": "X-App-Version",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
-              "title": "X-App-Version"
-            },
-            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "`Bearer <session token>`.",
-              "title": "Authorization"
-            },
-            "description": "`Bearer <session token>`."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SendMessageRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "AI SDK UI message stream (`data: <json chunk>` frames, heartbeat comments, ends with `data: [DONE]`). Disconnecting does not stop the run.",
-            "content": {
-              "application/json": {
-                "schema": {}
-              },
-              "text/event-stream": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`validation_error` or `bad_request`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "426": {
-            "description": "`app_outdated`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "`internal_error`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "`unauthorized`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "`upstream_error`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/chats/{chat_id}/queue": {
       "get": {
         "tags": [
@@ -6097,6 +6261,518 @@
         }
       }
     },
+    "/api/v1/artifacts": {
+      "get": {
+        "tags": [
+          "artifacts"
+        ],
+        "summary": "List non-incognito artifacts",
+        "description": "Newest updated first. Artifacts belonging to incognito chats are never listed.",
+        "operationId": "listArtifacts",
+        "parameters": [
+          {
+            "name": "botId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Botid"
+            }
+          },
+          {
+            "name": "chatId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Chatid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "html",
+                    "svg",
+                    "markdown",
+                    "mermaid",
+                    "code"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "X-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            },
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            },
+            "description": "`Bearer <session token>`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ArtifactSummary"
+                  },
+                  "title": "Response Listartifacts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`validation_error` or `bad_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "`app_outdated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/artifacts/{artifact_id}": {
+      "get": {
+        "tags": [
+          "artifacts"
+        ],
+        "summary": "Artifact metadata, latest content, and version history",
+        "operationId": "getArtifact",
+        "parameters": [
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Artifact Id"
+            }
+          },
+          {
+            "name": "X-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            },
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            },
+            "description": "`Bearer <session token>`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`validation_error` or `bad_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "`app_outdated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "artifacts"
+        ],
+        "summary": "Delete an artifact and all its versions",
+        "description": "A no-op when the artifact does not exist.",
+        "operationId": "deleteArtifact",
+        "parameters": [
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Artifact Id"
+            }
+          },
+          {
+            "name": "X-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            },
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            },
+            "description": "`Bearer <session token>`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`validation_error` or `bad_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "`app_outdated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/artifacts/{artifact_id}/versions/{version}": {
+      "get": {
+        "tags": [
+          "artifacts"
+        ],
+        "summary": "Specific version detail and content of an artifact",
+        "operationId": "getArtifactVersion",
+        "parameters": [
+          {
+            "name": "artifact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Artifact Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Version"
+            }
+          },
+          {
+            "name": "X-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            },
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            },
+            "description": "`Bearer <session token>`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactVersionDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`validation_error` or `bad_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "`app_outdated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/files": {
       "post": {
         "tags": [
@@ -6746,6 +7422,216 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`validation_error` or `bad_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "`app_outdated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mcp-catalog": {
+      "get": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "Discoverable remote MCP servers catalog",
+        "description": "Fetches and caches the remote MCP catalog with graceful offline fallback.",
+        "operationId": "getMcpCatalog",
+        "parameters": [
+          {
+            "name": "X-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            },
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            },
+            "description": "`Bearer <session token>`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpCatalogResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`validation_error` or `bad_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "`app_outdated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mcp-servers/probe": {
+      "post": {
+        "tags": [
+          "mcp"
+        ],
+        "summary": "Probe a remote MCP URL to detect its authentication mode",
+        "description": "Detects whether a remote Streamable HTTP MCP endpoint uses OAuth 2.1,\ncustom headers/API keys, or open unauthenticated access.",
+        "operationId": "probeMcpServer",
+        "parameters": [
+          {
+            "name": "X-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            },
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            },
+            "description": "`Bearer <session token>`."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProbeMcpServerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpProbeResponse"
                 }
               }
             }
@@ -9154,6 +10040,312 @@
         ],
         "title": "ApiErrorCode"
       },
+      "ArtifactDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "chatId": {
+            "type": "string",
+            "title": "Chatid"
+          },
+          "botId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botid",
+            "description": "Korgi bot that originally created the artifact; null for regular chats."
+          },
+          "botName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botname"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "html",
+              "svg",
+              "markdown",
+              "mermaid",
+              "code"
+            ],
+            "title": "Kind"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "Programming language identifier when `kind` is `code`."
+          },
+          "latestVersion": {
+            "type": "integer",
+            "title": "Latestversion"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updatedat"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactVersionSummary"
+            },
+            "type": "array",
+            "title": "Versions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "chatId",
+          "title",
+          "kind",
+          "latestVersion",
+          "createdAt",
+          "updatedAt",
+          "content"
+        ],
+        "title": "ArtifactDetail",
+        "description": "Full artifact detail: metadata, latest `content`, and ordered version summaries."
+      },
+      "ArtifactSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "chatId": {
+            "type": "string",
+            "title": "Chatid"
+          },
+          "botId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botid",
+            "description": "Korgi bot that originally created the artifact; null for regular chats."
+          },
+          "botName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botname"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "html",
+              "svg",
+              "markdown",
+              "mermaid",
+              "code"
+            ],
+            "title": "Kind"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "Programming language identifier when `kind` is `code`."
+          },
+          "latestVersion": {
+            "type": "integer",
+            "title": "Latestversion"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updatedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "chatId",
+          "title",
+          "kind",
+          "latestVersion",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "ArtifactSummary",
+        "description": "Artifact metadata without its full source content."
+      },
+      "ArtifactVersionDetail": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "botId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botid",
+            "description": "Korgi bot that authored this version; null for regular chats."
+          },
+          "botName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botname"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          },
+          "artifactId": {
+            "type": "string",
+            "title": "Artifactid"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "createdAt",
+          "artifactId",
+          "content"
+        ],
+        "title": "ArtifactVersionDetail",
+        "description": "Full detail of one artifact version including its UTF-8 source."
+      },
+      "ArtifactVersionSummary": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "botId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botid",
+            "description": "Korgi bot that authored this version; null for regular chats."
+          },
+          "botName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Botname"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "createdAt"
+        ],
+        "title": "ArtifactVersionSummary",
+        "description": "Summary of one artifact version without its source content."
+      },
       "Body_uploadFiles": {
         "properties": {
           "files": {
@@ -9443,6 +10635,24 @@
             "type": "array",
             "title": "Messages"
           },
+          "hasMoreMessages": {
+            "type": "boolean",
+            "title": "Hasmoremessages",
+            "description": "Whether older messages exist before the returned `messages` page.",
+            "default": false
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor",
+            "description": "Pass as `before` to `GET /chats/{chat_id}/messages` to load older messages."
+          },
           "queuedMessages": {
             "items": {
               "$ref": "#/components/schemas/QueuedMessage"
@@ -9470,6 +10680,13 @@
             },
             "type": "array",
             "title": "Todos"
+          },
+          "artifacts": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactSummary"
+            },
+            "type": "array",
+            "title": "Artifacts"
           },
           "activeGoal": {
             "anyOf": [
@@ -9743,7 +10960,42 @@
           "bookmarkedAt"
         ],
         "title": "ChatMessage",
-        "description": "One UI message: a user turn, or a whole agent turn folded from its\nstored rows. `parts` are AI SDK UI message parts (`text`, `file`,\n`data-*`); an assistant message's `metadata` carries its run's usage and\ncost and its tool calls with their results."
+        "description": "One UI message: a user turn, or a whole agent turn folded from its\nstored rows. `parts` are AI SDK UI message parts (`reasoning`, `text`,\n`file`, `data-*`); an assistant message's `metadata` carries its run's\nusage and cost and its tool calls with their results."
+      },
+      "ChatMessagesPage": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "type": "array",
+            "title": "Messages"
+          },
+          "hasMore": {
+            "type": "boolean",
+            "title": "Hasmore",
+            "description": "Whether older messages exist before this page."
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor",
+            "description": "Pass as `before` to fetch the next older page; null when no older messages exist."
+          }
+        },
+        "type": "object",
+        "required": [
+          "messages",
+          "hasMore"
+        ],
+        "title": "ChatMessagesPage",
+        "description": "One chronological page of chat messages (oldest to newest)."
       },
       "ChatSummary": {
         "properties": {
@@ -10587,6 +11839,283 @@
         ],
         "title": "MarkNotificationsReadRequest"
       },
+      "McpCatalogCategory": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "McpCatalogCategory"
+      },
+      "McpCatalogHeaderTemplate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "placeholder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Placeholder"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": false
+          },
+          "secret": {
+            "type": "boolean",
+            "title": "Secret",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "McpCatalogHeaderTemplate"
+      },
+      "McpCatalogResponse": {
+        "properties": {
+          "schemaVersion": {
+            "type": "integer",
+            "title": "Schemaversion",
+            "default": 1
+          },
+          "generatedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generatedat"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
+          },
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/McpCatalogCategory"
+            },
+            "type": "array",
+            "title": "Categories"
+          },
+          "servers": {
+            "items": {
+              "$ref": "#/components/schemas/McpCatalogServer"
+            },
+            "type": "array",
+            "title": "Servers"
+          }
+        },
+        "type": "object",
+        "title": "McpCatalogResponse"
+      },
+      "McpCatalogServer": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "publisher": {
+            "type": "string",
+            "title": "Publisher",
+            "default": "Community"
+          },
+          "verified": {
+            "type": "boolean",
+            "title": "Verified",
+            "default": false
+          },
+          "featured": {
+            "type": "boolean",
+            "title": "Featured",
+            "default": false
+          },
+          "category": {
+            "type": "string",
+            "title": "Category",
+            "default": "other"
+          },
+          "iconUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iconurl"
+          },
+          "websiteUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Websiteurl"
+          },
+          "repositoryUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repositoryurl"
+          },
+          "stars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stars"
+          },
+          "transport": {
+            "type": "string",
+            "const": "streamable_http",
+            "title": "Transport",
+            "default": "streamable_http"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "urlVariables": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/McpCatalogUrlVariable"
+            },
+            "type": "object",
+            "title": "Urlvariables"
+          },
+          "authType": {
+            "type": "string",
+            "enum": [
+              "none",
+              "headers",
+              "oauth"
+            ],
+            "title": "Authtype",
+            "default": "none"
+          },
+          "headers": {
+            "items": {
+              "$ref": "#/components/schemas/McpCatalogHeaderTemplate"
+            },
+            "type": "array",
+            "title": "Headers"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "registry"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "url"
+        ],
+        "title": "McpCatalogServer"
+      },
+      "McpCatalogUrlVariable": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Choices"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "McpCatalogUrlVariable"
+      },
       "McpOAuthStartResponse": {
         "properties": {
           "authorizationUrl": {
@@ -10613,6 +12142,73 @@
           "expiresAt"
         ],
         "title": "McpOAuthStartResponse"
+      },
+      "McpProbeResponse": {
+        "properties": {
+          "reachable": {
+            "type": "boolean",
+            "title": "Reachable"
+          },
+          "detectedAuthType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "headers",
+                  "oauth"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detectedauthtype"
+          },
+          "oauthSupported": {
+            "type": "boolean",
+            "title": "Oauthsupported",
+            "default": false
+          },
+          "supportsDcr": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supportsdcr"
+          },
+          "statusCode": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statuscode"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reachable"
+        ],
+        "title": "McpProbeResponse"
       },
       "McpServerResponse": {
         "properties": {
@@ -11194,6 +12790,19 @@
           "pinnedAt"
         ],
         "title": "PinChatResponse"
+      },
+      "ProbeMcpServerRequest": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "ProbeMcpServerRequest"
       },
       "PushConfig": {
         "properties": {
@@ -12402,7 +14011,7 @@
               },
               {
                 "type": "string",
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$"
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,8}0*$"
               },
               {
                 "type": "null"
@@ -12438,11 +14047,43 @@
             ],
             "title": "Goalmaxdurationseconds",
             "description": "Default max active duration in seconds per goal (`null` resets to server default)."
+          },
+          "runMaxSteps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runmaxsteps",
+            "description": "Per-turn max model steps (`null` resets to server default)."
+          },
+          "runMaxCostUsd": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,8}0*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runmaxcostusd",
+            "description": "Per-turn max USD cost (`null` resets to server default)."
           }
         },
         "type": "object",
         "title": "UpdateUserSettingsRequest",
-        "description": "Partial update of user-editable default goal caps. Omit a field to keep\nit unchanged; pass `null` to reset a field to the server default."
+        "description": "Partial update of user-editable default goal caps and per-turn run limits.\nOmit a field to keep it unchanged; pass `null` to reset a field to the server default."
       },
       "UploadedFile": {
         "properties": {
@@ -12635,27 +14276,12 @@
           "runMaxSteps": {
             "type": "integer",
             "title": "Runmaxsteps",
-            "description": "Server per-turn/per-segment step limit."
-          },
-          "runMaxTokens": {
-            "type": "integer",
-            "title": "Runmaxtokens",
-            "description": "Server per-turn/per-segment token limit."
+            "description": "Effective per-turn step limit."
           },
           "runMaxCostUsd": {
             "type": "number",
             "title": "Runmaxcostusd",
-            "description": "Server per-turn/per-segment OpenRouter USD cost limit."
-          },
-          "runTimeoutSeconds": {
-            "type": "number",
-            "title": "Runtimeoutseconds",
-            "description": "Server per-turn/per-segment wall-clock timeout in seconds."
-          },
-          "runMaxToolFailures": {
-            "type": "integer",
-            "title": "Runmaxtoolfailures",
-            "description": "Server consecutive failed tool-step limit."
+            "description": "Effective per-turn OpenRouter USD cost limit."
           }
         },
         "type": "object",
@@ -12664,13 +14290,10 @@
           "goalMaxSteps",
           "goalMaxDurationSeconds",
           "runMaxSteps",
-          "runMaxTokens",
-          "runMaxCostUsd",
-          "runTimeoutSeconds",
-          "runMaxToolFailures"
+          "runMaxCostUsd"
         ],
         "title": "UserSettingsResponse",
-        "description": "Effective default goal caps and server per-turn run limits."
+        "description": "Effective default goal caps and per-turn run limits (user overrides falling\nback to server env defaults)."
       }
     }
   }
