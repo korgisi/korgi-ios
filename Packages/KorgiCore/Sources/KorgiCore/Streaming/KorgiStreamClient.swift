@@ -338,6 +338,7 @@ public final class KorgiStreamClient: Sendable {
     ) async throws(KorgiAPIError) -> Never {
         let statusCode = httpResponse.statusCode
         let activeServer = sessionStore.load()?.serverURL
+        let headerRetryAfter = parseRetryAfterHeader(httpResponse)
 
         if let envelope = try? KorgiCoding.makeDecoder().decode(ErrorResponse.self, from: data) {
             let body = envelope.error
@@ -356,7 +357,7 @@ public final class KorgiStreamClient: Sendable {
                 throw .unauthorized(body)
             }
             if body.code == .rateLimited || statusCode == 429 {
-                let retry = body.details?["retryAfterSeconds"]?.intValue
+                let retry = body.details?["retryAfterSeconds"]?.intValue ?? headerRetryAfter
                 throw .rateLimited(retryAfterSeconds: retry, body: body)
             }
             throw .serverError(statusCode: statusCode, body: body)
@@ -378,8 +379,23 @@ public final class KorgiStreamClient: Sendable {
             }
             throw .unauthorized(fallback)
         }
+        if statusCode == 429 {
+            let fallback = ErrorBody(code: .rateLimited, message: "Too many requests")
+            throw .rateLimited(retryAfterSeconds: headerRetryAfter, body: fallback)
+        }
 
         throw .unexpectedStatusCode(statusCode, bodyText: String(data: data, encoding: .utf8))
+    }
+
+    private func parseRetryAfterHeader(_ response: HTTPURLResponse) -> Int? {
+        guard let raw = response.value(forHTTPHeaderField: "Retry-After")?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              let seconds = Int(raw),
+              seconds > 0
+        else {
+            return nil
+        }
+        return seconds
     }
 
     private static let pathSegmentAllowedCharacters: CharacterSet = {

@@ -4536,6 +4536,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: per-minute rate limit or concurrency cap reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }

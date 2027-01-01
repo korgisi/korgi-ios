@@ -530,6 +530,228 @@ struct HumanInTheLoopTests {
         #expect(parsed.displayServerLabel == "Linear")
         #expect(parsed.displayToolLabel == "delete_issue")
         #expect(parsed.hasArguments)
+
+        // Bubbled child approval metadata parses cleanly without leaking into fallback arguments.
+        let bubbled = PendingRunRequest(
+            id: "req-child-mcp",
+            runId: "run-parent-1",
+            kind: .permission,
+            status: .pending,
+            toolCallId: "tc-ask-bot",
+            toolName: "mcp__linear__create_issue",
+            payload: [
+                "toolName": .string("mcp__linear__create_issue"),
+                "rawToolName": .string("create_issue"),
+                "serverSlug": .string("linear"),
+                "serverId": .string("srv-linear"),
+                "serverName": .string("Linear"),
+                "childToolCallId": .string("tc-inner"),
+                "reason": .string("mcp_tool_approval"),
+                "delegatedBy": .string("bot_consult"),
+                "botId": .string("bot-pm"),
+                "botName": .string("PM Bot"),
+            ],
+            createdAt: Date(timeIntervalSince1970: 1_796_370_800)
+        )
+        let parsedBubbled = PermissionRequestPayload.parse(from: bubbled)
+        #expect(parsedBubbled.isDelegatedByBotConsult)
+        #expect(!parsedBubbled.isDelegatedBySubagent)
+        #expect(parsedBubbled.botId == "bot-pm")
+        #expect(parsedBubbled.botName == "PM Bot")
+        #expect(!parsedBubbled.hasArguments)
+    }
+
+    @Test("KorgiStreamClient maps 429 Retry-After header and structured concurrency_limit details")
+    func streamClientMaps429RetryAfterAndConcurrencyDetails() async throws {
+        let serverURL = try ServerURL(rawValue: "https://korgi.example.com")
+        let sessionStore = InMemoryServerSessionStore()
+        try sessionStore.save(ActiveServerSession(serverURL: serverURL))
+        let credentialStore = CredentialStore(keychain: InMemoryKeychainStore())
+        try credentialStore.saveSessionToken("tok-429", for: serverURL)
+
+        let session = MockURLProtocol.makeSession { request in
+            if request.url?.path.contains("c-concurrency") == true {
+                let body = #"{"error":{"code":"rate_limited","message":"Too many concurrent runs","details":{"reason":"concurrency_limit"}}}"#
+                let response = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 429,
+                    httpVersion: nil,
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                return (response, Data(body.utf8))
+            } else {
+                let response = HTTPURLResponse(
+                    url: request.url!,
+                    statusCode: 429,
+                    httpVersion: nil,
+                    headerFields: ["Retry-After": "17"]
+                )!
+                return (response, Data("rate limited".utf8))
+            }
+        }
+        let httpClient = KorgiHTTPClient(
+            session: session,
+            sessionStore: sessionStore,
+            credentialStore: credentialStore
+        )
+        let client = KorgiStreamClient(
+            streamSession: session,
+            httpClient: httpClient,
+            sessionStore: sessionStore,
+            credentialStore: credentialStore
+        )
+
+        do {
+            _ = try await client.answerRunRequest(
+                runId: "c-concurrency",
+                request: RunAnswerRequest(requestId: "req-1", answer: .string("allow"))
+            )
+            Issue.record("Expected concurrency 429 error")
+        } catch let error {
+            guard case .rateLimited(let retry, let body) = error else {
+                Issue.record("Unexpected error: \(error)")
+                return
+            }
+            #expect(retry == nil)
+            #expect(body.isConcurrencyLimit)
+        }
+
+        do {
+            _ = try await client.answerRunRequest(
+                runId: "c-header",
+                request: RunAnswerRequest(requestId: "req-1", answer: .string("allow"))
+            )
+            Issue.record("Expected bare 429 error")
+        } catch let error {
+            guard case .rateLimited(let retry, let body) = error else {
+                Issue.record("Unexpected error: \(error)")
+                return
+            }
+            #expect(retry == 17)
+            #expect(!body.isConcurrencyLimit)
+        }
+    }
+
+    @Test("PermissionScopePolicy isolates bot-scoped sibling approvals and incognito scopes")
+    func permissionScopePolicyRules() {
+        let now = Date(timeIntervalSince1970: 1_796_370_800)
+        let reqBotA1 = PendingRunRequest(
+            id: "req-a1",
+            runId: "run-1",
+            kind: .permission,
+            status: .pending,
+            toolCallId: "tc-a1",
+            toolName: "mcp__linear__create_issue",
+            payload: [
+                "reason": .string("mcp_tool_approval"),
+                "serverId": .string("srv-linear"),
+                "botId": .string("bot-a"),
+                "botName": .string("Ops"),
+            ],
+            createdAt: now
+        )
+        let reqBotA2 = PendingRunRequest(
+            id: "req-a2",
+            runId: "run-1",
+            kind: .permission,
+            status: .pending,
+            toolCallId: "tc-a2",
+            toolName: "mcp__linear__create_issue",
+            payload: [
+                "reason": .string("mcp_tool_approval"),
+                "serverId": .string("srv-linear"),
+                "botId": .string("bot-a"),
+                "botName": .string("Ops"),
+            ],
+            createdAt: now
+        )
+        let reqBotB = PendingRunRequest(
+            id: "req-b",
+            runId: "run-1",
+            kind: .permission,
+            status: .pending,
+            toolCallId: "tc-b",
+            toolName: "mcp__linear__create_issue",
+            payload: [
+                "reason": .string("mcp_tool_approval"),
+                "serverId": .string("srv-linear"),
+                "botId": .string("bot-b"),
+                "botName": .string("Finance"),
+            ],
+            createdAt: now
+        )
+        let parsedConsult = PermissionRequestPayload.parse(from: reqBotA1)
+
+        // Regular chat with consulted bot offers [.bot, .chat, .server]; incognito offers only [.chat].
+        #expect(
+            PermissionScopePolicy.menuScopes(
+                payload: parsedConsult,
+                isBotChat: false,
+                isIncognito: false
+            ) == [.bot, .chat, .server]
+        )
+        #expect(
+            PermissionScopePolicy.menuScopes(
+                payload: parsedConsult,
+                isBotChat: false,
+                isIncognito: true
+            ) == [.chat]
+        )
+        #expect(
+            PermissionScopePolicy.menuScopes(
+                payload: parsedConsult,
+                isBotChat: true,
+                isIncognito: false
+            ) == [.bot, .server]
+        )
+
+        // Bot-scoped approval auto-approves same-bot siblings, NEVER a different bot's sibling.
+        #expect(
+            PermissionScopePolicy.shouldAutoApproveSibling(
+                reqBotA2,
+                afterApproving: reqBotA1,
+                runId: "run-1",
+                scope: .bot,
+                activeChatBotId: nil
+            )
+        )
+        #expect(
+            !PermissionScopePolicy.shouldAutoApproveSibling(
+                reqBotB,
+                afterApproving: reqBotA1,
+                runId: "run-1",
+                scope: .bot,
+                activeChatBotId: nil
+            )
+        )
+
+        // Chat-scoped approval in the same regular chat covers both siblings on that server.
+        #expect(
+            PermissionScopePolicy.shouldAutoApproveSibling(
+                reqBotB,
+                afterApproving: reqBotA1,
+                runId: "run-1",
+                scope: .chat,
+                activeChatBotId: nil
+            )
+        )
+
+        // Drift metadata key `observedReadOnlyHint` is excluded from fallback arguments.
+        let driftReq = PendingRunRequest(
+            id: "req-drift",
+            runId: "run-1",
+            kind: .permission,
+            status: .pending,
+            toolCallId: "tc-d",
+            toolName: "mcp__ext__inspect",
+            payload: [
+                "reason": .string("mcp_tool_schema_drift"),
+                "observedHash": .string("abc"),
+                "observedReadOnlyHint": .bool(true),
+            ],
+            createdAt: now
+        )
+        #expect(!PermissionRequestPayload.parse(from: driftReq).hasArguments)
     }
 
     private static func readBody(from request: URLRequest) -> Data {

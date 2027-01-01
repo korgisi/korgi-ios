@@ -4272,6 +4272,23 @@
         }
       }
     },
+    "chat.error.concurrency_limited" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many runs active at once. Wait for an active run to finish and try again."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слишком много активных запусков одновременно. Дождитесь завершения текущего запуска и попробуйте снова."
+          }
+        }
+      }
+    },
     "chat.error.rate_limited" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4285,6 +4302,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Слишком много запросов. Подождите немного и попробуйте снова."
+          }
+        }
+      }
+    },
+    "chat.error.rate_limited_retry_after" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many requests. Please wait %lld seconds and try again."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слишком много запросов. Подождите %lld с и попробуйте снова."
           }
         }
       }
@@ -5220,6 +5254,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Один раз"
+          }
+        }
+      }
+    },
+    "chat.hitl.permission.requested_by_bot" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Requested by %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запрос от %@"
+          }
+        }
+      }
+    },
+    "chat.hitl.permission.requested_by_subagent" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Requested by sub-agent"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запрос от субагента"
           }
         }
       }

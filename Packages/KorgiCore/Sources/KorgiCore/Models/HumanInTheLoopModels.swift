@@ -304,10 +304,23 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
     public let reason: String?
     public let driftReason: String?
     public let destructiveHint: Bool
+    public let delegatedBy: String?
+    public let botId: String?
+    public let botName: String?
+    public let subagentType: String?
+    public let subagentDescription: String?
     public let arguments: JSONValue?
 
     public var isInterruptedMCPToolCall: Bool {
         reason == "interrupted_mcp_tool_call"
+    }
+
+    public var isDelegatedByBotConsult: Bool {
+        delegatedBy == "bot_consult"
+    }
+
+    public var isDelegatedBySubagent: Bool {
+        delegatedBy == "subagent"
     }
 
     public var isMcpToolApproval: Bool {
@@ -400,6 +413,11 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
         reason: String? = nil,
         driftReason: String? = nil,
         destructiveHint: Bool = false,
+        delegatedBy: String? = nil,
+        botId: String? = nil,
+        botName: String? = nil,
+        subagentType: String? = nil,
+        subagentDescription: String? = nil,
         arguments: JSONValue? = nil
     ) {
         self.toolName = toolName
@@ -411,6 +429,11 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
         self.reason = reason
         self.driftReason = driftReason
         self.destructiveHint = destructiveHint
+        self.delegatedBy = delegatedBy
+        self.botId = botId
+        self.botName = botName
+        self.subagentType = subagentType
+        self.subagentDescription = subagentDescription
         self.arguments = arguments
     }
 
@@ -419,6 +442,7 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
         "requestId",
         "runId",
         "toolCallId",
+        "childToolCallId",
         "toolName",
         "rawToolName",
         "serverSlug",
@@ -427,11 +451,17 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
         "reason",
         "driftReason",
         "observedHash",
+        "observedReadOnlyHint",
         "newDescription",
         "previousDescription",
         "readOnlyHint",
         "destructiveHint",
         "openWorldHint",
+        "delegatedBy",
+        "botId",
+        "botName",
+        "subagentType",
+        "subagentDescription",
     ]
 
     public static func parse(from request: PendingRunRequest) -> PermissionRequestPayload {
@@ -447,6 +477,11 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
         let reason = nonEmpty(request.payload["reason"]?.stringValue)
         let driftReason = nonEmpty(request.payload["driftReason"]?.stringValue)
         let destructiveHint = request.payload["destructiveHint"]?.boolValue ?? false
+        let delegatedBy = nonEmpty(request.payload["delegatedBy"]?.stringValue)
+        let botId = nonEmpty(request.payload["botId"]?.stringValue)
+        let botName = nonEmpty(request.payload["botName"]?.stringValue)
+        let subagentType = nonEmpty(request.payload["subagentType"]?.stringValue)
+        let subagentDescription = nonEmpty(request.payload["subagentDescription"]?.stringValue)
 
         let explicitArgs = request.payload["args"]
             ?? request.payload["arguments"]
@@ -470,6 +505,11 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
             reason: reason,
             driftReason: driftReason,
             destructiveHint: destructiveHint,
+            delegatedBy: delegatedBy,
+            botId: botId,
+            botName: botName,
+            subagentType: subagentType,
+            subagentDescription: subagentDescription,
             arguments: arguments
         )
     }
@@ -481,6 +521,78 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
             return nil
         }
         return trimmed
+    }
+}
+
+/// Pure scope-availability and sibling auto-approval rules for MCP `permission` cards.
+public enum PermissionScopePolicy {
+    /// Ordered trust scopes offered in the contextual approval menu (beyond the separate `Once` button).
+    public static func menuScopes(
+        payload: PermissionRequestPayload,
+        isBotChat: Bool,
+        isIncognito: Bool
+    ) -> [PermissionApprovalScope] {
+        if isIncognito {
+            return [.chat]
+        }
+        if isBotChat {
+            return [.bot, .server]
+        }
+        if payload.botId != nil {
+            return [.bot, .chat, .server]
+        }
+        return [.chat, .server]
+    }
+
+    /// Primary scope label shown on the contextual approval menu button.
+    public static func defaultMenuScope(
+        payload: PermissionRequestPayload,
+        isBotChat: Bool,
+        isIncognito: Bool
+    ) -> PermissionApprovalScope {
+        menuScopes(payload: payload, isBotChat: isBotChat, isIncognito: isIncognito).first ?? .chat
+    }
+
+    /// Whether approving `approvedRequest` with `scope` also satisfies `sibling` on the same run.
+    public static func shouldAutoApproveSibling(
+        _ sibling: PendingRunRequest,
+        afterApproving approvedRequest: PendingRunRequest,
+        runId: String,
+        scope: PermissionApprovalScope,
+        activeChatBotId: String?,
+        isIncognito: Bool = false
+    ) -> Bool {
+        guard scope != .once,
+              sibling.id != approvedRequest.id,
+              sibling.runId == runId,
+              sibling.status == .pending,
+              sibling.kind == .permission,
+              approvedRequest.kind == .permission
+        else {
+            return false
+        }
+        let approvedPayload = PermissionRequestPayload.parse(from: approvedRequest)
+        guard approvedPayload.isMcpToolApproval,
+              let approvedServerId = approvedPayload.serverId,
+              !approvedServerId.isEmpty
+        else {
+            return false
+        }
+        let siblingPayload = PermissionRequestPayload.parse(from: sibling)
+        guard siblingPayload.isMcpToolApproval,
+              siblingPayload.serverId == approvedServerId
+        else {
+            return false
+        }
+        if scope == .bot, !isIncognito {
+            let normalizedChatBotId = activeChatBotId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackBotId = (normalizedChatBotId?.isEmpty == false) ? normalizedChatBotId : nil
+            if let targetBotId = approvedPayload.botId ?? fallbackBotId {
+                let siblingBotId = siblingPayload.botId ?? fallbackBotId
+                return siblingBotId == targetBotId
+            }
+        }
+        return true
     }
 }
 

@@ -79,6 +79,10 @@ public struct ErrorBody: Equatable, Hashable, Sendable, Codable {
     public var minVersion: String? {
         details?["minVersion"]?.stringValue
     }
+
+    public var isConcurrencyLimit: Bool {
+        details?["reason"]?.stringValue == "concurrency_limit"
+    }
 }
 
 public struct ErrorResponse: Equatable, Hashable, Sendable, Codable {
