@@ -34,7 +34,8 @@ struct SettingsAndUsageTests {
             goalMaxSteps: .unchanged,
             goalMaxDurationSeconds: .resetToDefault,
             runMaxSteps: .set(40),
-            runMaxCostUsd: .unchanged
+            runMaxCostUsd: .unchanged,
+            retrievalModel: .set("google/gemini-3.5-flash-lite")
         )
         let data = try KorgiCoding.makeEncoder().encode(partial)
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -43,6 +44,13 @@ struct SettingsAndUsageTests {
         #expect(json["goalMaxDurationSeconds"] is NSNull)
         #expect(json["runMaxSteps"] as? Int == 40)
         #expect(json["runMaxCostUsd"] == nil)
+        #expect(json["retrievalModel"] as? String == "google/gemini-3.5-flash-lite")
+
+        let resetRetrieval = UpdateUserSettingsRequest(retrievalModel: .resetToDefault)
+        let resetRetrievalData = try KorgiCoding.makeEncoder().encode(resetRetrieval)
+        let resetRetrievalJSON = try #require(JSONSerialization.jsonObject(with: resetRetrievalData) as? [String: Any])
+        #expect(resetRetrievalJSON["retrievalModel"] is NSNull)
+        #expect(resetRetrievalJSON["goalMaxCostUsd"] == nil)
 
         let resetData = try KorgiCoding.makeEncoder().encode(UpdateUserSettingsRequest.resetAllToDefaults)
         let resetJSON = try #require(JSONSerialization.jsonObject(with: resetData) as? [String: Any])
@@ -51,6 +59,7 @@ struct SettingsAndUsageTests {
         #expect(resetJSON["goalMaxDurationSeconds"] is NSNull)
         #expect(resetJSON["runMaxSteps"] is NSNull)
         #expect(resetJSON["runMaxCostUsd"] is NSNull)
+        #expect(resetJSON["retrievalModel"] == nil)
     }
 
     @Test("GET and PATCH /api/v1/settings decode caps and per-turn run limits")
@@ -76,7 +85,9 @@ struct SettingsAndUsageTests {
                   "goalMaxSteps": 300,
                   "goalMaxDurationSeconds": 7200,
                   "runMaxSteps": 40,
-                  "runMaxCostUsd": 2.0
+                  "runMaxCostUsd": 2.0,
+                  "retrievalModel": "google/gemini-3.8-flash",
+                  "defaultRetrievalModel": "google/gemini-3.5-flash-lite"
                 }
                 """
                 return (response, Data(json.utf8))
@@ -87,7 +98,9 @@ struct SettingsAndUsageTests {
               "goalMaxSteps": 200,
               "goalMaxDurationSeconds": 3600,
               "runMaxSteps": 40,
-              "runMaxCostUsd": 2.0
+              "runMaxCostUsd": 2.0,
+              "retrievalModel": "google/gemini-3.5-flash-lite",
+              "defaultRetrievalModel": "google/gemini-3.5-flash-lite"
             }
             """
             return (response, Data(json.utf8))
@@ -99,17 +112,22 @@ struct SettingsAndUsageTests {
         #expect(initial.goalMaxDurationSeconds == 3600)
         #expect(initial.runMaxSteps == 40)
         #expect(initial.runMaxCostUsd == 2.0)
+        #expect(initial.retrievalModel == "google/gemini-3.5-flash-lite")
+        #expect(initial.defaultRetrievalModel == "google/gemini-3.5-flash-lite")
 
         let updated = try await client.updateSettings(
             UpdateUserSettingsRequest(
                 goalMaxCostUsd: .set(10.0),
                 goalMaxSteps: .set(300),
-                goalMaxDurationSeconds: .set(7200)
+                goalMaxDurationSeconds: .set(7200),
+                retrievalModel: .set("google/gemini-3.8-flash")
             )
         )
         #expect(updated.goalMaxCostUsd == 10.0)
         #expect(updated.goalMaxSteps == 300)
         #expect(updated.goalMaxDurationSeconds == 7200)
+        #expect(updated.retrievalModel == "google/gemini-3.8-flash")
+        #expect(updated.defaultRetrievalModel == "google/gemini-3.5-flash-lite")
 
         let calls = captured.withLock { $0 }
         #expect(calls.count == 2)

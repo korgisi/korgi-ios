@@ -622,7 +622,7 @@ struct TurnActivitySheetView: View {
                             .truncationMode(.middle)
                     }
 
-                    if let url = card.url {
+                    if let url = SafeURLPolicy.validated(card.url) {
                         Button {
                             openURL(url)
                         } label: {

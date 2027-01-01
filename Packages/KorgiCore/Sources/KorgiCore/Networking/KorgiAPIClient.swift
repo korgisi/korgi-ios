@@ -66,7 +66,38 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
     }
 
     public func getChat(id: String) async throws(KorgiAPIError) -> ChatDetail {
-        try await http.send(APIEndpoint(method: .get, path: "/api/v1/chats/\(escapePath(id))"))
+        try await getChat(id: id, limit: nil)
+    }
+
+    public func getChat(id: String, limit: Int?) async throws(KorgiAPIError) -> ChatDetail {
+        var queryItems: [URLQueryItem] = []
+        if let limit {
+            queryItems.append(URLQueryItem(name: "limit", value: String(limit)))
+        }
+        return try await http.send(
+            APIEndpoint(method: .get, path: "/api/v1/chats/\(escapePath(id))", queryItems: queryItems)
+        )
+    }
+
+    public func listChatMessages(
+        chatId: String,
+        before: String? = nil,
+        limit: Int? = nil
+    ) async throws(KorgiAPIError) -> ChatMessagesPage {
+        var queryItems: [URLQueryItem] = []
+        if let before, !before.isEmpty {
+            queryItems.append(URLQueryItem(name: "before", value: before))
+        }
+        if let limit {
+            queryItems.append(URLQueryItem(name: "limit", value: String(limit)))
+        }
+        return try await http.send(
+            APIEndpoint(
+                method: .get,
+                path: "/api/v1/chats/\(escapePath(chatId))/messages",
+                queryItems: queryItems
+            )
+        )
     }
 
     public func renameChat(id: String, title: String) async throws(KorgiAPIError) -> RenameChatResponse {
@@ -109,6 +140,16 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
     public func cancelQueuedMessage(chatId: String, messageId: String) async throws(KorgiAPIError) -> OkResponse {
         try await http.send(
             APIEndpoint(method: .delete, path: "/api/v1/chats/\(escapePath(chatId))/queue/\(escapePath(messageId))")
+        )
+    }
+
+    public func listChatFollowUps(chatId: String) async throws(KorgiAPIError) -> [PendingFollowUp] {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/chats/\(escapePath(chatId))/follow-ups"))
+    }
+
+    public func cancelChatFollowUp(chatId: String, jobId: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(
+            APIEndpoint(method: .delete, path: "/api/v1/chats/\(escapePath(chatId))/follow-ups/\(escapePath(jobId))")
         )
     }
 
