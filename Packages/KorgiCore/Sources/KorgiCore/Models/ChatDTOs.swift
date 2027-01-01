@@ -773,6 +773,43 @@ public struct QueuedMessage: Equatable, Hashable, Sendable, Codable, Identifiabl
     }
 }
 
+public struct PendingFollowUp: Equatable, Hashable, Sendable, Codable, Identifiable {
+    public let jobId: String
+    public let chatId: String
+    public let title: String
+    public let scheduledFor: Date
+    public let timezone: String?
+    public let createdAt: Date
+
+    public var id: String { jobId }
+
+    public init(
+        jobId: String,
+        chatId: String,
+        title: String,
+        scheduledFor: Date,
+        timezone: String? = nil,
+        createdAt: Date = Date(timeIntervalSince1970: 0)
+    ) {
+        self.jobId = jobId
+        self.chatId = chatId
+        self.title = title
+        self.scheduledFor = scheduledFor
+        self.timezone = timezone
+        self.createdAt = createdAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.jobId = try container.decode(String.self, forKey: .jobId)
+        self.chatId = try container.decodeIfPresent(String.self, forKey: .chatId) ?? ""
+        self.title = try container.decode(String.self, forKey: .title)
+        self.scheduledFor = try container.decode(Date.self, forKey: .scheduledFor)
+        self.timezone = try container.decodeIfPresent(String.self, forKey: .timezone)
+        self.createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
+    }
+}
+
 public struct TodoItem: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let id: String
     public let content: String
@@ -902,6 +939,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let pendingRequests: [PendingRunRequest]
     public let answeredRequests: [PendingRunRequest]
     public let queuedMessages: [QueuedMessage]
+    public let pendingFollowUps: [PendingFollowUp]
     public let todos: [TodoItem]
     public let artifacts: [ArtifactSummary]
     public let activeGoal: GoalDetail?
@@ -921,6 +959,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         pendingRequests: [PendingRunRequest] = [],
         answeredRequests: [PendingRunRequest] = [],
         queuedMessages: [QueuedMessage] = [],
+        pendingFollowUps: [PendingFollowUp] = [],
         todos: [TodoItem] = [],
         artifacts: [ArtifactSummary] = [],
         activeGoal: GoalDetail? = nil
@@ -939,6 +978,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.pendingRequests = pendingRequests
         self.answeredRequests = answeredRequests
         self.queuedMessages = queuedMessages
+        self.pendingFollowUps = pendingFollowUps
         self.todos = todos
         self.artifacts = artifacts
         self.activeGoal = activeGoal
@@ -960,6 +1000,7 @@ public struct ChatDetail: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.pendingRequests = try container.decodeIfPresent([PendingRunRequest].self, forKey: .pendingRequests) ?? []
         self.answeredRequests = try container.decodeIfPresent([PendingRunRequest].self, forKey: .answeredRequests) ?? []
         self.queuedMessages = try container.decodeIfPresent([QueuedMessage].self, forKey: .queuedMessages) ?? []
+        self.pendingFollowUps = try container.decodeIfPresent([PendingFollowUp].self, forKey: .pendingFollowUps) ?? []
         self.todos = try container.decodeIfPresent([TodoItem].self, forKey: .todos) ?? []
         self.artifacts = try container.decodeIfPresent([ArtifactSummary].self, forKey: .artifacts) ?? []
         self.activeGoal = try container.decodeIfPresent(GoalDetail.self, forKey: .activeGoal)

@@ -4132,6 +4132,257 @@
         }
       }
     },
+    "/api/v1/chats/{chat_id}/follow-ups": {
+      "get": {
+        "tags": [
+          "chats"
+        ],
+        "summary": "List pending one-shot follow-ups in a chat",
+        "description": "Pending one-shot scheduled follow-ups in this chat, soonest first.",
+        "operationId": "listChatFollowUps",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Chat Id"
+            }
+          },
+          {
+            "name": "X-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            },
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            },
+            "description": "`Bearer <session token>`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PendingFollowUp"
+                  },
+                  "title": "Response Listchatfollowups"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`validation_error` or `bad_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "`app_outdated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such chat of the user's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/chats/{chat_id}/follow-ups/{job_id}": {
+      "delete": {
+        "tags": [
+          "chats"
+        ],
+        "summary": "Cancel a pending one-shot follow-up in a chat",
+        "description": "Idempotently cancels a pending follow-up before it fires.",
+        "operationId": "cancelChatFollowUp",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Chat Id"
+            }
+          },
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            },
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            },
+            "description": "`Bearer <session token>`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`validation_error` or `bad_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "`app_outdated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such chat of the user's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/chats/{chat_id}/goals": {
       "post": {
         "tags": [
@@ -10678,6 +10929,13 @@
             "type": "array",
             "title": "Queuedmessages"
           },
+          "pendingFollowUps": {
+            "items": {
+              "$ref": "#/components/schemas/PendingFollowUp"
+            },
+            "type": "array",
+            "title": "Pendingfollowups"
+          },
           "pendingRequests": {
             "items": {
               "$ref": "#/components/schemas/PendingRunRequest"
@@ -12726,6 +12984,53 @@
         },
         "type": "object",
         "title": "OkResponse"
+      },
+      "PendingFollowUp": {
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "title": "Jobid"
+          },
+          "chatId": {
+            "type": "string",
+            "title": "Chatid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "scheduledFor": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Scheduledfor"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Createdat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "jobId",
+          "chatId",
+          "title",
+          "scheduledFor",
+          "createdAt"
+        ],
+        "title": "PendingFollowUp",
+        "description": "A pending one-shot scheduled follow-up in a chat."
       },
       "PendingRunRequest": {
         "properties": {

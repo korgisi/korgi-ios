@@ -85,6 +85,10 @@ struct ChatComposerView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
+            if !viewModel.pendingFollowUps.isEmpty {
+                pendingFollowUpsStrip
+            }
+
             if !viewModel.queuedMessages.isEmpty {
                 queuedMessagesStrip
             }
@@ -332,6 +336,60 @@ struct ChatComposerView: View {
             )
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
+    }
+
+    private var pendingFollowUpsStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(viewModel.pendingFollowUps) { followUp in
+                HStack(spacing: 10) {
+                    Image(systemName: "clock.badge.checkmark")
+                        .font(.subheadline)
+                        .foregroundStyle(KorgiTheme.primary)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(followUp.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                            .lineLimit(1)
+
+                        Text(formattedFollowUpDate(followUp.scheduledFor))
+                            .font(.caption2)
+                            .foregroundStyle(KorgiTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        Task { await viewModel.cancelFollowUp(followUp) }
+                    } label: {
+                        Text(NSLocalizedString("chat.follow_ups.cancel_button", comment: ""))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textSecondary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(KorgiTheme.surfaceSubtle, in: Capsule())
+                            .frame(minHeight: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(viewModel.isOffline)
+                    .accessibilityLabel(NSLocalizedString("chat.follow_ups.cancel", comment: ""))
+                    .accessibilityIdentifier("chat.follow_up.cancel.\(followUp.jobId)")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(KorgiTheme.border.opacity(0.7), lineWidth: 0.6)
+                )
+            }
+        }
+    }
+
+    private func formattedFollowUpDate(_ date: Date) -> String {
+        date.formatted(date: .abbreviated, time: .shortened)
     }
 
     private var queuedMessagesStrip: some View {

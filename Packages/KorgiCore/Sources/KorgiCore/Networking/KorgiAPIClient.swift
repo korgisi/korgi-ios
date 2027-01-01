@@ -143,6 +143,16 @@ public final class KorgiAPIClient: Sendable, FileURLSigningClient, BookmarkSourc
         )
     }
 
+    public func listChatFollowUps(chatId: String) async throws(KorgiAPIError) -> [PendingFollowUp] {
+        try await http.send(APIEndpoint(method: .get, path: "/api/v1/chats/\(escapePath(chatId))/follow-ups"))
+    }
+
+    public func cancelChatFollowUp(chatId: String, jobId: String) async throws(KorgiAPIError) -> OkResponse {
+        try await http.send(
+            APIEndpoint(method: .delete, path: "/api/v1/chats/\(escapePath(chatId))/follow-ups/\(escapePath(jobId))")
+        )
+    }
+
     // MARK: - Runs
 
     public func getRun(id: String) async throws(KorgiAPIError) -> RunDetail {

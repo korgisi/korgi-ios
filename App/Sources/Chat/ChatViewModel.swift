@@ -78,6 +78,10 @@ final class ChatViewModel {
         }
     }
     private(set) var queuedMessages: [QueuedMessage] = []
+    private(set) var pendingFollowUps: [PendingFollowUp] = []
+    private var followUpMutationVersion: Int = 0
+    private var pendingCancelledFollowUpIds: Set<String> = []
+    private var confirmedCancelledFollowUpIds: Set<String> = []
     private(set) var todos: [TodoItem] = []
     private(set) var pendingRequests: [PendingRunRequest] = []
     private(set) var storedAnsweredRequests: [PendingRunRequest] = []
@@ -801,6 +805,7 @@ final class ChatViewModel {
             self.hasMoreMessages = resolvedInitialDetail.hasMoreMessages && resolvedInitialDetail.nextCursor != nil
             self.nextMessageCursor = self.hasMoreMessages ? resolvedInitialDetail.nextCursor : nil
             self.queuedMessages = resolvedInitialDetail.queuedMessages
+            self.pendingFollowUps = resolvedInitialDetail.pendingFollowUps
             self.todos = resolvedInitialDetail.todos
             self.pendingRequests = resolvedInitialDetail.pendingRequests
             self.storedAnsweredRequests = resolvedInitialDetail.answeredRequests
@@ -1042,6 +1047,10 @@ final class ChatViewModel {
         hasResolvedInitialMessages = true
         streamingTurn = nil
         queuedMessages = []
+        pendingFollowUps = []
+        pendingCancelledFollowUpIds.removeAll()
+        confirmedCancelledFollowUpIds.removeAll()
+        followUpMutationVersion += 1
         todos = []
         pendingRequests = []
         storedAnsweredRequests = []
@@ -1295,6 +1304,10 @@ final class ChatViewModel {
         hasResolvedInitialMessages = true
         streamingTurn = nil
         queuedMessages = []
+        pendingFollowUps = []
+        pendingCancelledFollowUpIds.removeAll()
+        confirmedCancelledFollowUpIds.removeAll()
+        followUpMutationVersion += 1
         todos = []
         pendingRequests = []
         storedAnsweredRequests = []
@@ -3401,6 +3414,51 @@ final class ChatViewModel {
         }
     }
 
+    func cancelFollowUp(_ followUp: PendingFollowUp) async {
+        guard !pendingCancelledFollowUpIds.contains(followUp.jobId) else { return }
+        let startChatId = chatId
+        let startChatGeneration = chatGeneration
+        let startSessionGeneration = controller.currentAuthSessionGeneration
+
+        followUpMutationVersion += 1
+        pendingCancelledFollowUpIds.insert(followUp.jobId)
+        pendingFollowUps.removeAll { $0.jobId == followUp.jobId }
+        inlineError = nil
+
+        do {
+            _ = try await controller.apiClient.cancelChatFollowUp(
+                chatId: startChatId,
+                jobId: followUp.jobId
+            )
+            pendingCancelledFollowUpIds.remove(followUp.jobId)
+            guard controller.currentAuthSessionGeneration == startSessionGeneration,
+                  chatId == startChatId,
+                  chatGeneration == startChatGeneration
+            else { return }
+            confirmedCancelledFollowUpIds.insert(followUp.jobId)
+            followUpMutationVersion += 1
+        } catch {
+            pendingCancelledFollowUpIds.remove(followUp.jobId)
+            guard controller.currentAuthSessionGeneration == startSessionGeneration,
+                  chatId == startChatId,
+                  chatGeneration == startChatGeneration
+            else { return }
+            followUpMutationVersion += 1
+            if !confirmedCancelledFollowUpIds.contains(followUp.jobId),
+               !pendingFollowUps.contains(where: { $0.jobId == followUp.jobId })
+            {
+                pendingFollowUps.append(followUp)
+                pendingFollowUps.sort { lhs, rhs in
+                    if lhs.scheduledFor != rhs.scheduledFor {
+                        return lhs.scheduledFor < rhs.scheduledFor
+                    }
+                    return lhs.createdAt < rhs.createdAt
+                }
+            }
+            inlineError = error.localizedDescription
+        }
+    }
+
     // MARK: - Per-Chat Model Picker
 
     func selectModel(_ modelId: String) async {
@@ -3589,6 +3647,9 @@ final class ChatViewModel {
             runStatus: .running
         )
         staging.queuedMessages = queuedMessages
+        staging.pendingFollowUps = pendingFollowUps
+        staging.cancelledFollowUpIds = []
+        staging.hasReceivedFollowUpEvent = false
         var lastCommitTime = DispatchTime.now().uptimeNanoseconds
         var hasUncommittedDelta = false
         var hasPendingGoalUpdate = false
@@ -3611,7 +3672,7 @@ final class ChatViewModel {
                 switch chunk {
                 case .finish, .error, .start, .toolInputAvailable, .toolOutputAvailable:
                     shouldFlushImmediately = true
-                case .data(let type, _, _) where type == "data-run-status" || type == "data-queued-message" || type == "data-compaction" || type == "data-question" || type == "data-permission" || type == "data-file" || type == "data-goal" || type == "data-todo" || type == "data-step" || type == "data-subagent" || type == "data-bot-call":
+                case .data(let type, _, _) where type == "data-run-status" || type == "data-queued-message" || type == "data-follow-up" || type == "data-compaction" || type == "data-question" || type == "data-permission" || type == "data-file" || type == "data-goal" || type == "data-todo" || type == "data-step" || type == "data-subagent" || type == "data-bot-call":
                     shouldFlushImmediately = true
                 default:
                     let now = DispatchTime.now().uptimeNanoseconds
@@ -3661,6 +3722,14 @@ final class ChatViewModel {
         }
         controller.recordRunHeartbeat(chatId: chatId, runId: staging.runId ?? activeRunId)
         queuedMessages = staging.queuedMessages
+        if staging.hasReceivedFollowUpEvent {
+            confirmedCancelledFollowUpIds.formUnion(staging.cancelledFollowUpIds)
+            pendingFollowUps = staging.pendingFollowUps.filter {
+                !pendingCancelledFollowUpIds.contains($0.jobId)
+                    && !confirmedCancelledFollowUpIds.contains($0.jobId)
+            }
+            followUpMutationVersion += 1
+        }
         if staging.hasReceivedTodos || !staging.todos.isEmpty {
             todos = staging.todos
         }
@@ -3913,6 +3982,10 @@ final class ChatViewModel {
         }
         reconcileConfirmedCancelledSends(confirmedMessageIds: confirmedIds)
         queuedMessages = detail.queuedMessages
+        pendingFollowUps = detail.pendingFollowUps.filter {
+            !pendingCancelledFollowUpIds.contains($0.jobId)
+                && !confirmedCancelledFollowUpIds.contains($0.jobId)
+        }
         todos = detail.todos
         pendingRequests = detail.pendingRequests
         storedAnsweredRequests = detail.answeredRequests
@@ -3937,6 +4010,7 @@ final class ChatViewModel {
             let startBookmarkVersion = bookmarkMutationVersion
             let startRequestVersion = requestMutationVersion
             let startGoalVersion = goalMutationVersion
+            let startFollowUpVersion = followUpMutationVersion
             let startStreamGeneration = streamAttachGeneration
             let fetchVersion = controller.beginChatDetailFetch(for: requestedChatId)
             do {
@@ -4005,6 +4079,14 @@ final class ChatViewModel {
                     pendingFailedRunReconciliationId = nil
                 }
                 queuedMessages = detail.queuedMessages
+                let followUpSnapshotStale = followUpMutationVersion != startFollowUpVersion || !pendingCancelledFollowUpIds.isEmpty
+                if !followUpSnapshotStale {
+                    let serverJobIds = Set(detail.pendingFollowUps.map(\.jobId))
+                    confirmedCancelledFollowUpIds = confirmedCancelledFollowUpIds.intersection(serverJobIds)
+                    pendingFollowUps = detail.pendingFollowUps.filter {
+                        !confirmedCancelledFollowUpIds.contains($0.jobId)
+                    }
+                }
                 todos = detail.todos
                 if !requestSnapshotStale {
                     pendingRequests = detail.pendingRequests
@@ -4051,6 +4133,7 @@ final class ChatViewModel {
                         pendingRequests: detail.pendingRequests,
                         answeredRequests: detail.answeredRequests,
                         queuedMessages: detail.queuedMessages,
+                        pendingFollowUps: detail.pendingFollowUps,
                         todos: detail.todos,
                         activeGoal: currentNonTerminalGoal
                     )
@@ -4179,6 +4262,7 @@ final class ChatViewModel {
             hasMoreMessages = merged.hasMore
             nextMessageCursor = merged.nextCursor
             queuedMessages = cached.queuedMessages
+            pendingFollowUps = cached.pendingFollowUps
             todos = cached.todos
             pendingRequests = cached.pendingRequests
             storedAnsweredRequests = cached.answeredRequests
