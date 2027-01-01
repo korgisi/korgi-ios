@@ -4,8 +4,6 @@ import UIKit
 
 /// Shared inline Markdown parser for chat prose, Markdown table cells, and OpenUI text surfaces.
 enum MarkdownInlineFormatter {
-    private static let allowedLinkSchemes: Set<String> = ["http", "https", "mailto"]
-
     static func normalizeInlineSource(_ raw: String) -> String {
         guard raw.contains("<") else { return raw }
         let chars = Array(raw)
@@ -87,9 +85,13 @@ enum MarkdownInlineFormatter {
                 attributed[run.range].font = codeFont
                 attributed[run.range].backgroundColor = KorgiTheme.surfaceSubtle
             }
+            // Strip remote/inline Markdown image URLs so arbitrary `![](https://...)`
+            // syntax can never auto-fetch external resources.
+            if run.imageURL != nil {
+                attributed[run.range].imageURL = nil
+            }
             if let link = run.link {
-                let scheme = link.scheme?.lowercased() ?? ""
-                if allowedLinkSchemes.contains(scheme) {
+                if SafeURLPolicy.isAllowed(link) {
                     attributed[run.range].foregroundColor = KorgiTheme.primary
                 } else {
                     attributed[run.range].link = nil
@@ -125,11 +127,16 @@ struct MarkdownMessageView: View {
     }
 
     var body: some View {
-        if enableInlineTextSelection {
-            contentStack.textSelection(.enabled)
-        } else {
-            contentStack
+        Group {
+            if enableInlineTextSelection {
+                contentStack.textSelection(.enabled)
+            } else {
+                contentStack
+            }
         }
+        .environment(\.openURL, OpenURLAction { url in
+            SafeURLPolicy.isAllowed(url) ? .systemAction : .discarded
+        })
     }
 
     private var contentStack: some View {
@@ -381,7 +388,7 @@ private struct OpenUIFencedBlockView: View {
                 )
             } else {
                 // Graceful plain-text fallback on malformed or unclosed finished openui-lang syntax.
-                Text(code)
+                Text(verbatim: code)
                     .font(.footnote)
                     .foregroundStyle(KorgiTheme.textSecondary)
                     .padding(12)

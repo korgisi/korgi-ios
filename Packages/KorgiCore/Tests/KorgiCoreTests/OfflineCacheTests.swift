@@ -243,7 +243,12 @@ struct OfflineCacheTests {
         await store1.bindAccount(userId: "user-1", forcePurgeIfUnowned: true, for: serverA)
         try await store1.saveChatList(ChatList(today: [makeChatItem(id: "c-u1", title: "User 1 Chat")]), for: serverA)
         try await store1.saveChatDetail(makeChatDetail(id: "c-u1", title: "User 1 Chat"), for: serverA)
-        try await store1.saveBots([BotSummary(id: "b-u1", name: "User 1 Bot")], for: serverA)
+        try await store1.saveBots(
+            [BotSummary(id: "b-u1", name: "User 1 Bot", approvedMcpServerIds: ["srv-1", "srv-2"])],
+            for: serverA
+        )
+        let cachedBots = try await store1.loadBots(for: serverA)
+        #expect(cachedBots.first?.approvedMcpServerIds == ["srv-1", "srv-2"])
 
         // 2. Sign-out purge fails -> serverA is durably quarantined across relaunches and throws OfflineCacheError.quarantined
         await flaky.setFailClearAll(true)

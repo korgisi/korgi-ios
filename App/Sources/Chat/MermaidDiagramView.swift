@@ -329,6 +329,7 @@ private struct SandboxedMermaidWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
@@ -354,7 +355,7 @@ private struct SandboxedMermaidWebView: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var onRendered: (CGFloat) -> Void
         var onError: (String) -> Void
         private var lastRenderedKey: String?
@@ -374,7 +375,7 @@ private struct SandboxedMermaidWebView: UIViewRepresentable {
                 return
             }
 
-            let html = Self.buildHTML(source: source, isDarkMode: isDarkMode, zoomable: zoomable)
+            let html = MermaidSandboxHTMLBuilder.buildHTML(source: source, isDarkMode: isDarkMode, zoomable: zoomable)
             webView.loadHTMLString(html, baseURL: nil)
         }
 
@@ -383,15 +384,24 @@ private struct SandboxedMermaidWebView: UIViewRepresentable {
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
         ) {
-            // Strictly block all external network or scheme navigations; allow only initial about:blank HTML load.
+            // Strictly allow only the initial main-frame about:blank HTML load.
             if navigationAction.navigationType == .other,
-               let scheme = navigationAction.request.url?.scheme?.lowercased(),
-               scheme == "about"
+               navigationAction.targetFrame?.isMainFrame == true,
+               navigationAction.request.url?.scheme?.lowercased() == "about"
             {
                 decisionHandler(.allow)
             } else {
                 decisionHandler(.cancel)
             }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            createWebViewWith configuration: WKWebViewConfiguration,
+            for navigationAction: WKNavigationAction,
+            windowFeatures: WKWindowFeatures
+        ) -> WKWebView? {
+            nil
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -410,101 +420,6 @@ private struct SandboxedMermaidWebView: UIViewRepresentable {
                         : NSLocalizedString("chat.mermaid.error.syntax", comment: "")
                 )
             }
-        }
-
-        private static func buildHTML(source: String, isDarkMode: Bool, zoomable: Bool) -> String {
-            let encodedJSON: String = {
-                if let data = try? JSONSerialization.data(withJSONObject: [source]),
-                   let arrString = String(data: data, encoding: .utf8)
-                {
-                    return "\(arrString)[0]"
-                }
-                return "\"\""
-            }()
-
-            let bg = isDarkMode ? "#282427" : "#FFFFFF"
-            let fg = isDarkMode ? "#F5EDE8" : "#262022"
-            let primaryColor = isDarkMode ? "#4A2B24" : "#FDEAE4"
-            let borderColor = isDarkMode ? "#FF7E5F" : "#E86443"
-            let lineColor = isDarkMode ? "#C7B8B0" : "#574E4A"
-            let secondaryBg = isDarkMode ? "#312D30" : "#F5F3F1"
-            let viewportMeta = zoomable
-                ? "width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=4.0, user-scalable=yes"
-                : "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
-
-            return """
-            <!doctype html>
-            <html>
-            <head>
-              <meta charset="utf-8">
-              <meta name="viewport" content="\(viewportMeta)">
-              <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;">
-              <style>
-                html, body {
-                  margin: 0;
-                  padding: 0;
-                  background: \(bg);
-                  color: \(fg);
-                  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-                }
-                #wrap {
-                  padding: 14px;
-                  display: flex;
-                  justify-content: center;
-                  align-items: center;
-                  min-height: \(zoomable ? "85vh" : "60px");
-                  box-sizing: border-box;
-                }
-                #wrap svg {
-                  max-width: 100%;
-                  height: auto;
-                }
-              </style>
-            </head>
-            <body>
-              <div id="wrap"></div>
-              <script>
-              (async function() {
-                const post = (payload) => {
-                  try { window.webkit.messageHandlers.mermaidBridge.postMessage(payload); } catch (_) {}
-                };
-                if (!window.mermaid) {
-                  post({ status: "error", message: "Mermaid runtime unavailable" });
-                  return;
-                }
-                try {
-                  window.mermaid.initialize({
-                    startOnLoad: false,
-                    securityLevel: "strict",
-                    theme: "base",
-                    themeVariables: {
-                      darkMode: \(isDarkMode ? "true" : "false"),
-                      background: "\(bg)",
-                      primaryColor: "\(primaryColor)",
-                      primaryTextColor: "\(fg)",
-                      primaryBorderColor: "\(borderColor)",
-                      lineColor: "\(lineColor)",
-                      secondaryColor: "\(secondaryBg)",
-                      tertiaryColor: "\(secondaryBg)",
-                      fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif"
-                    }
-                  });
-                  const src = \(encodedJSON);
-                  const { svg } = await window.mermaid.render("korgi_mermaid_svg", src);
-                  const wrap = document.getElementById("wrap");
-                  wrap.innerHTML = svg;
-                  requestAnimationFrame(() => {
-                    const rect = wrap.getBoundingClientRect();
-                    post({ status: "ok", height: Math.ceil(rect.height || wrap.scrollHeight || 180) });
-                  });
-                } catch (err) {
-                  post({ status: "error", message: String((err && err.message) || err || "Invalid Mermaid syntax") });
-                }
-              })();
-              </script>
-            </body>
-            </html>
-            """
         }
     }
 }

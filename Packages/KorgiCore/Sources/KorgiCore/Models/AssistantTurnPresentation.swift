@@ -420,7 +420,7 @@ public struct HttpFetchCardData: Equatable, Hashable, Sendable, Identifiable {
         let urlString = toolCall.output?["url"]?.stringValue
             ?? toolCall.input["url"]?.stringValue
             ?? ""
-        let parsedURL = URL(string: urlString)
+        let parsedURL = SafeURLPolicy.validated(string: urlString)
         let host = parsedURL?.host
         let rawPath = parsedURL?.path
         let pathSummary: String? = if let rawPath, !rawPath.isEmpty, rawPath != "/" {

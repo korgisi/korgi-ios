@@ -3616,6 +3616,16 @@
               }
             }
           },
+          "429": {
+            "description": "`rate_limited`: per-minute rate limit, concurrency cap, or daily spend limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "502": {
             "description": "`upstream_error`",
             "content": {
@@ -10443,6 +10453,14 @@
             "title": "Defaultmodelid",
             "description": "Preferred OpenRouter model id; null falls back to server default."
           },
+          "approvedMcpServerIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Approvedmcpserverids",
+            "description": "MCP server ids auto-approved for write calls by this bot."
+          },
           "unreadNotificationCount": {
             "type": "integer",
             "title": "Unreadnotificationcount",
@@ -11446,6 +11464,16 @@
               }
             ],
             "title": "Authtype"
+          },
+          "approvalPolicy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "allow",
+              "ask"
+            ],
+            "title": "Approvalpolicy",
+            "default": "auto"
           }
         },
         "type": "object",
@@ -12263,6 +12291,16 @@
             ],
             "title": "Authstate"
           },
+          "approvalPolicy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "allow",
+              "ask"
+            ],
+            "title": "Approvalpolicy",
+            "default": "auto"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -12292,6 +12330,11 @@
           "enabledToolCount": {
             "type": "integer",
             "title": "Enabledtoolcount",
+            "default": 0
+          },
+          "driftedToolCount": {
+            "type": "integer",
+            "title": "Driftedtoolcount",
             "default": 0
           },
           "createdAt": {
@@ -12387,6 +12430,43 @@
             "type": "boolean",
             "title": "Enabled",
             "default": true
+          },
+          "readOnly": {
+            "type": "boolean",
+            "title": "Readonly",
+            "default": false
+          },
+          "destructive": {
+            "type": "boolean",
+            "title": "Destructive",
+            "default": false
+          },
+          "schemaDrifted": {
+            "type": "boolean",
+            "title": "Schemadrifted",
+            "default": false
+          },
+          "driftReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Driftreason"
+          },
+          "pendingDescription": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pendingdescription"
           }
         },
         "type": "object",
@@ -13487,6 +13567,11 @@
           "mcp": {
             "type": "boolean",
             "title": "Mcp"
+          },
+          "mcpApproval": {
+            "type": "boolean",
+            "title": "Mcpapproval",
+            "default": true
           }
         },
         "type": "object",
@@ -13819,6 +13904,20 @@
               }
             ],
             "title": "Defaultmodelid"
+          },
+          "approvedMcpServerIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approvedmcpserverids"
           }
         },
         "type": "object",
@@ -13898,6 +13997,22 @@
               }
             ],
             "title": "Authtype"
+          },
+          "approvalPolicy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "allow",
+                  "ask"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approvalpolicy"
           }
         },
         "type": "object",
@@ -14079,6 +14194,20 @@
             ],
             "title": "Runmaxcostusd",
             "description": "Per-turn max USD cost (`null` resets to server default)."
+          },
+          "retrievalModel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrievalmodel",
+            "description": "OpenRouter model ID for multimodal attachment retrieval (`null` resets to server default)."
           }
         },
         "type": "object",
@@ -14282,6 +14411,16 @@
             "type": "number",
             "title": "Runmaxcostusd",
             "description": "Effective per-turn OpenRouter USD cost limit."
+          },
+          "retrievalModel": {
+            "type": "string",
+            "title": "Retrievalmodel",
+            "description": "Effective OpenRouter model ID used for multimodal attachment retrieval."
+          },
+          "defaultRetrievalModel": {
+            "type": "string",
+            "title": "Defaultretrievalmodel",
+            "description": "Server-configured default OpenRouter model ID for multimodal attachment retrieval."
           }
         },
         "type": "object",
@@ -14290,7 +14429,9 @@
           "goalMaxSteps",
           "goalMaxDurationSeconds",
           "runMaxSteps",
-          "runMaxCostUsd"
+          "runMaxCostUsd",
+          "retrievalModel",
+          "defaultRetrievalModel"
         ],
         "title": "UserSettingsResponse",
         "description": "Effective default goal caps and per-turn run limits (user overrides falling\nback to server env defaults)."

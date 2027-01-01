@@ -13,10 +13,19 @@ public struct PushConfig: Equatable, Hashable, Sendable, Codable {
 public struct ServerFeatures: Equatable, Hashable, Sendable, Codable {
     public let push: Bool
     public let mcp: Bool
+    public let mcpApproval: Bool
 
-    public init(push: Bool, mcp: Bool) {
+    public init(push: Bool, mcp: Bool, mcpApproval: Bool = false) {
         self.push = push
         self.mcp = mcp
+        self.mcpApproval = mcpApproval
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.push = try container.decode(Bool.self, forKey: .push)
+        self.mcp = try container.decode(Bool.self, forKey: .mcp)
+        self.mcpApproval = try container.decodeIfPresent(Bool.self, forKey: .mcpApproval) ?? false
     }
 }
 
