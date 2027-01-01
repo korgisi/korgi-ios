@@ -451,6 +451,7 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
         "reason",
         "driftReason",
         "observedHash",
+        "observedReadOnlyHint",
         "newDescription",
         "previousDescription",
         "readOnlyHint",
@@ -520,6 +521,78 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
             return nil
         }
         return trimmed
+    }
+}
+
+/// Pure scope-availability and sibling auto-approval rules for MCP `permission` cards.
+public enum PermissionScopePolicy {
+    /// Ordered trust scopes offered in the contextual approval menu (beyond the separate `Once` button).
+    public static func menuScopes(
+        payload: PermissionRequestPayload,
+        isBotChat: Bool,
+        isIncognito: Bool
+    ) -> [PermissionApprovalScope] {
+        if isIncognito {
+            return [.chat]
+        }
+        if isBotChat {
+            return [.bot, .server]
+        }
+        if payload.botId != nil {
+            return [.bot, .chat, .server]
+        }
+        return [.chat, .server]
+    }
+
+    /// Primary scope label shown on the contextual approval menu button.
+    public static func defaultMenuScope(
+        payload: PermissionRequestPayload,
+        isBotChat: Bool,
+        isIncognito: Bool
+    ) -> PermissionApprovalScope {
+        menuScopes(payload: payload, isBotChat: isBotChat, isIncognito: isIncognito).first ?? .chat
+    }
+
+    /// Whether approving `approvedRequest` with `scope` also satisfies `sibling` on the same run.
+    public static func shouldAutoApproveSibling(
+        _ sibling: PendingRunRequest,
+        afterApproving approvedRequest: PendingRunRequest,
+        runId: String,
+        scope: PermissionApprovalScope,
+        activeChatBotId: String?,
+        isIncognito: Bool = false
+    ) -> Bool {
+        guard scope != .once,
+              sibling.id != approvedRequest.id,
+              sibling.runId == runId,
+              sibling.status == .pending,
+              sibling.kind == .permission,
+              approvedRequest.kind == .permission
+        else {
+            return false
+        }
+        let approvedPayload = PermissionRequestPayload.parse(from: approvedRequest)
+        guard approvedPayload.isMcpToolApproval,
+              let approvedServerId = approvedPayload.serverId,
+              !approvedServerId.isEmpty
+        else {
+            return false
+        }
+        let siblingPayload = PermissionRequestPayload.parse(from: sibling)
+        guard siblingPayload.isMcpToolApproval,
+              siblingPayload.serverId == approvedServerId
+        else {
+            return false
+        }
+        if scope == .bot, !isIncognito {
+            let normalizedChatBotId = activeChatBotId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackBotId = (normalizedChatBotId?.isEmpty == false) ? normalizedChatBotId : nil
+            if let targetBotId = approvedPayload.botId ?? fallbackBotId {
+                let siblingBotId = siblingPayload.botId ?? fallbackBotId
+                return siblingBotId == targetBotId
+            }
+        }
+        return true
     }
 }
 

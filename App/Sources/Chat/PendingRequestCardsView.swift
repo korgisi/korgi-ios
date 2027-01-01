@@ -1052,12 +1052,20 @@ struct DockedPermissionCardView: View {
         return nil
     }
 
-    private var hasTargetBotScope: Bool {
-        isBotChat || payload.botId != nil
+    private var menuScopes: [PermissionApprovalScope] {
+        PermissionScopePolicy.menuScopes(
+            payload: payload,
+            isBotChat: isBotChat,
+            isIncognito: isIncognito
+        )
     }
 
     private var contextualScope: PermissionApprovalScope {
-        hasTargetBotScope ? .bot : .chat
+        PermissionScopePolicy.defaultMenuScope(
+            payload: payload,
+            isBotChat: isBotChat,
+            isIncognito: isIncognito
+        )
     }
 
     private var botScopeLabel: String {
@@ -1070,15 +1078,38 @@ struct DockedPermissionCardView: View {
         return NSLocalizedString("chat.hitl.permission.allow_for_this_bot", comment: "")
     }
 
-    private var contextualScopeLabel: String {
-        if hasTargetBotScope {
+    private func label(for scope: PermissionApprovalScope) -> String {
+        switch scope {
+        case .bot:
             return botScopeLabel
+        case .chat:
+            return NSLocalizedString("chat.hitl.permission.allow_in_chat", comment: "")
+        case .server:
+            return serverAllowLabel
+        case .once:
+            return NSLocalizedString("chat.hitl.permission.once", comment: "")
         }
-        return NSLocalizedString("chat.hitl.permission.allow_in_chat", comment: "")
+    }
+
+    private func iconName(for scope: PermissionApprovalScope) -> String {
+        switch scope {
+        case .bot:
+            return "sparkles"
+        case .chat:
+            return "bubble.left.and.bubble.right"
+        case .server:
+            return "checkmark.shield"
+        case .once:
+            return "checkmark"
+        }
+    }
+
+    private var contextualScopeLabel: String {
+        label(for: contextualScope)
     }
 
     private var hasAlternateScopeChoices: Bool {
-        !isIncognito || (!isBotChat && payload.botId != nil)
+        menuScopes.count > 1
     }
 
     private var delegationLabel: String? {
@@ -1320,29 +1351,11 @@ struct DockedPermissionCardView: View {
                 .accessibilityIdentifier("chat.docked_permission.\(request.id).allow_once")
 
                 Menu {
-                    Button {
-                        onDecide(.allow, contextualScope)
-                    } label: {
-                        Label(
-                            contextualScopeLabel,
-                            systemImage: hasTargetBotScope ? "sparkles" : "bubble.left.and.bubble.right"
-                        )
-                    }
-                    if !isBotChat && payload.botId != nil {
+                    ForEach(menuScopes, id: \.self) { scope in
                         Button {
-                            onDecide(.allow, .chat)
+                            onDecide(.allow, scope)
                         } label: {
-                            Label(
-                                NSLocalizedString("chat.hitl.permission.allow_in_chat", comment: ""),
-                                systemImage: "bubble.left.and.bubble.right"
-                            )
-                        }
-                    }
-                    if !isIncognito {
-                        Button {
-                            onDecide(.allow, .server)
-                        } label: {
-                            Label(serverAllowLabel, systemImage: "checkmark.shield")
+                            Label(label(for: scope), systemImage: iconName(for: scope))
                         }
                     }
                 } label: {

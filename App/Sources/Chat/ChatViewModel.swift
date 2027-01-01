@@ -2872,23 +2872,18 @@ final class ChatViewModel {
                permissionScope != .once,
                request.kind == .permission
             {
-                let approvedPayload = PermissionRequestPayload.parse(from: request)
-                if approvedPayload.isMcpToolApproval,
-                   let approvedServerId = approvedPayload.serverId,
-                   !approvedServerId.isEmpty
-                {
-                    let autoApprovedSiblings = pendingRequests.filter { sibling in
-                        guard sibling.id != request.id,
-                              sibling.runId == resolvedRunId,
-                              sibling.status == .pending,
-                              sibling.kind == .permission
-                        else { return false }
-                        let siblingPayload = PermissionRequestPayload.parse(from: sibling)
-                        return siblingPayload.isMcpToolApproval && siblingPayload.serverId == approvedServerId
-                    }
-                    for sibling in autoApprovedSiblings {
-                        markRequestLocallyAnswered(sibling, record: record)
-                    }
+                let autoApprovedSiblings = pendingRequests.filter { sibling in
+                    PermissionScopePolicy.shouldAutoApproveSibling(
+                        sibling,
+                        afterApproving: request,
+                        runId: resolvedRunId,
+                        scope: permissionScope,
+                        activeChatBotId: activeBotId,
+                        isIncognito: isIncognito
+                    )
+                }
+                for sibling in autoApprovedSiblings {
+                    markRequestLocallyAnswered(sibling, record: record)
                 }
             }
 
