@@ -304,10 +304,23 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
     public let reason: String?
     public let driftReason: String?
     public let destructiveHint: Bool
+    public let delegatedBy: String?
+    public let botId: String?
+    public let botName: String?
+    public let subagentType: String?
+    public let subagentDescription: String?
     public let arguments: JSONValue?
 
     public var isInterruptedMCPToolCall: Bool {
         reason == "interrupted_mcp_tool_call"
+    }
+
+    public var isDelegatedByBotConsult: Bool {
+        delegatedBy == "bot_consult"
+    }
+
+    public var isDelegatedBySubagent: Bool {
+        delegatedBy == "subagent"
     }
 
     public var isMcpToolApproval: Bool {
@@ -400,6 +413,11 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
         reason: String? = nil,
         driftReason: String? = nil,
         destructiveHint: Bool = false,
+        delegatedBy: String? = nil,
+        botId: String? = nil,
+        botName: String? = nil,
+        subagentType: String? = nil,
+        subagentDescription: String? = nil,
         arguments: JSONValue? = nil
     ) {
         self.toolName = toolName
@@ -411,6 +429,11 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
         self.reason = reason
         self.driftReason = driftReason
         self.destructiveHint = destructiveHint
+        self.delegatedBy = delegatedBy
+        self.botId = botId
+        self.botName = botName
+        self.subagentType = subagentType
+        self.subagentDescription = subagentDescription
         self.arguments = arguments
     }
 
@@ -419,6 +442,7 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
         "requestId",
         "runId",
         "toolCallId",
+        "childToolCallId",
         "toolName",
         "rawToolName",
         "serverSlug",
@@ -432,6 +456,11 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
         "readOnlyHint",
         "destructiveHint",
         "openWorldHint",
+        "delegatedBy",
+        "botId",
+        "botName",
+        "subagentType",
+        "subagentDescription",
     ]
 
     public static func parse(from request: PendingRunRequest) -> PermissionRequestPayload {
@@ -447,6 +476,11 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
         let reason = nonEmpty(request.payload["reason"]?.stringValue)
         let driftReason = nonEmpty(request.payload["driftReason"]?.stringValue)
         let destructiveHint = request.payload["destructiveHint"]?.boolValue ?? false
+        let delegatedBy = nonEmpty(request.payload["delegatedBy"]?.stringValue)
+        let botId = nonEmpty(request.payload["botId"]?.stringValue)
+        let botName = nonEmpty(request.payload["botName"]?.stringValue)
+        let subagentType = nonEmpty(request.payload["subagentType"]?.stringValue)
+        let subagentDescription = nonEmpty(request.payload["subagentDescription"]?.stringValue)
 
         let explicitArgs = request.payload["args"]
             ?? request.payload["arguments"]
@@ -470,6 +504,11 @@ public struct PermissionRequestPayload: Equatable, Hashable, Sendable {
             reason: reason,
             driftReason: driftReason,
             destructiveHint: destructiveHint,
+            delegatedBy: delegatedBy,
+            botId: botId,
+            botName: botName,
+            subagentType: subagentType,
+            subagentDescription: subagentDescription,
             arguments: arguments
         )
     }

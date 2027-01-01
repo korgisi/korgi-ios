@@ -3943,6 +3943,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "`rate_limited`: per-minute rate limit or concurrency cap reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -4782,6 +4792,16 @@
           },
           "401": {
             "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: per-minute rate limit or concurrency cap reached",
             "content": {
               "application/json": {
                 "schema": {
@@ -10279,6 +10299,14 @@
             "title": "Defaultmodelid",
             "description": "Preferred OpenRouter model id; null falls back to server default."
           },
+          "approvedMcpServerIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Approvedmcpserverids",
+            "description": "MCP server ids auto-approved for write calls by this bot."
+          },
           "unreadNotificationCount": {
             "type": "integer",
             "title": "Unreadnotificationcount",
@@ -11229,6 +11257,16 @@
               }
             ],
             "title": "Authtype"
+          },
+          "approvalPolicy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "allow",
+              "ask"
+            ],
+            "title": "Approvalpolicy",
+            "default": "auto"
           }
         },
         "type": "object",
@@ -12046,6 +12084,16 @@
             ],
             "title": "Authstate"
           },
+          "approvalPolicy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "allow",
+              "ask"
+            ],
+            "title": "Approvalpolicy",
+            "default": "auto"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -12175,6 +12223,16 @@
             "type": "boolean",
             "title": "Enabled",
             "default": true
+          },
+          "readOnly": {
+            "type": "boolean",
+            "title": "Readonly",
+            "default": false
+          },
+          "destructive": {
+            "type": "boolean",
+            "title": "Destructive",
+            "default": false
           },
           "schemaDrifted": {
             "type": "boolean",
@@ -13302,6 +13360,11 @@
           "mcp": {
             "type": "boolean",
             "title": "Mcp"
+          },
+          "mcpApproval": {
+            "type": "boolean",
+            "title": "Mcpapproval",
+            "default": true
           }
         },
         "type": "object",
@@ -13634,6 +13697,20 @@
               }
             ],
             "title": "Defaultmodelid"
+          },
+          "approvedMcpServerIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approvedmcpserverids"
           }
         },
         "type": "object",
@@ -13713,6 +13790,22 @@
               }
             ],
             "title": "Authtype"
+          },
+          "approvalPolicy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "allow",
+                  "ask"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approvalpolicy"
           }
         },
         "type": "object",

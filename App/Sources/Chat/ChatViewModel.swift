@@ -1461,7 +1461,16 @@ final class ChatViewModel {
                     ? NSLocalizedString("chat.goal.error.action_failed", comment: "")
                     : body.message
             }
-        case .rateLimited:
+        case .rateLimited(let retryAfterSeconds, let body):
+            if body.isConcurrencyLimit {
+                return NSLocalizedString("chat.error.concurrency_limited", comment: "")
+            }
+            if let seconds = retryAfterSeconds, seconds > 0 {
+                return String(
+                    format: NSLocalizedString("chat.error.rate_limited_retry_after", comment: ""),
+                    Int64(seconds)
+                )
+            }
             return NSLocalizedString("chat.error.rate_limited", comment: "")
         case .unauthorized:
             return NSLocalizedString("login.session_expired", comment: "")
@@ -1741,7 +1750,16 @@ final class ChatViewModel {
             default:
                 return NSLocalizedString("chat.attachments.error.upload_failed", comment: "")
             }
-        case .rateLimited:
+        case .rateLimited(let retryAfterSeconds, let body):
+            if body.isConcurrencyLimit {
+                return NSLocalizedString("chat.error.concurrency_limited", comment: "")
+            }
+            if let seconds = retryAfterSeconds, seconds > 0 {
+                return String(
+                    format: NSLocalizedString("chat.error.rate_limited_retry_after", comment: ""),
+                    Int64(seconds)
+                )
+            }
             return NSLocalizedString("chat.error.rate_limited", comment: "")
         case .unauthorized:
             return NSLocalizedString("login.session_expired", comment: "")
@@ -3206,7 +3224,16 @@ final class ChatViewModel {
             default:
                 return NSLocalizedString("chat.hitl.error.submit", comment: "")
             }
-        case .rateLimited:
+        case .rateLimited(let retryAfterSeconds, let body):
+            if body.isConcurrencyLimit {
+                return NSLocalizedString("chat.error.concurrency_limited", comment: "")
+            }
+            if let seconds = retryAfterSeconds, seconds > 0 {
+                return String(
+                    format: NSLocalizedString("chat.error.rate_limited_retry_after", comment: ""),
+                    Int64(seconds)
+                )
+            }
             return NSLocalizedString("chat.error.rate_limited", comment: "")
         case .unauthorized:
             return NSLocalizedString("login.session_expired", comment: "")
@@ -4123,7 +4150,16 @@ final class ChatViewModel {
             return NSLocalizedString("offline.banner", comment: "")
         case .serverError(_, let body):
             return body.message
-        case .rateLimited:
+        case .rateLimited(let retryAfterSeconds, let body):
+            if body.isConcurrencyLimit {
+                return NSLocalizedString("chat.error.concurrency_limited", comment: "")
+            }
+            if let seconds = retryAfterSeconds, seconds > 0 {
+                return String(
+                    format: NSLocalizedString("chat.error.rate_limited_retry_after", comment: ""),
+                    Int64(seconds)
+                )
+            }
             return NSLocalizedString("chat.error.rate_limited", comment: "")
         case .unauthorized:
             return NSLocalizedString("login.session_expired", comment: "")

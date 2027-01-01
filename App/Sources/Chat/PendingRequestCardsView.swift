@@ -1042,21 +1042,56 @@ struct DockedPermissionCardView: View {
         (payload.destructiveHint || payload.isMcpToolSchemaDrift) ? .red : .orange
     }
 
+    private var targetBotName: String? {
+        if let payloadBotName = payload.botName, !payloadBotName.isEmpty {
+            return payloadBotName
+        }
+        if isBotChat, let botName, !botName.isEmpty {
+            return botName
+        }
+        return nil
+    }
+
+    private var hasTargetBotScope: Bool {
+        isBotChat || payload.botId != nil
+    }
+
     private var contextualScope: PermissionApprovalScope {
-        isBotChat ? .bot : .chat
+        hasTargetBotScope ? .bot : .chat
+    }
+
+    private var botScopeLabel: String {
+        if let targetBotName {
+            return String(
+                format: NSLocalizedString("chat.hitl.permission.allow_for_bot", comment: ""),
+                targetBotName
+            )
+        }
+        return NSLocalizedString("chat.hitl.permission.allow_for_this_bot", comment: "")
     }
 
     private var contextualScopeLabel: String {
-        if isBotChat {
-            if let botName, !botName.isEmpty {
-                return String(
-                    format: NSLocalizedString("chat.hitl.permission.allow_for_bot", comment: ""),
-                    botName
-                )
-            }
-            return NSLocalizedString("chat.hitl.permission.allow_for_this_bot", comment: "")
+        if hasTargetBotScope {
+            return botScopeLabel
         }
         return NSLocalizedString("chat.hitl.permission.allow_in_chat", comment: "")
+    }
+
+    private var hasAlternateScopeChoices: Bool {
+        !isIncognito || (!isBotChat && payload.botId != nil)
+    }
+
+    private var delegationLabel: String? {
+        if payload.isDelegatedByBotConsult, let consultedName = payload.botName, !consultedName.isEmpty {
+            return String(
+                format: NSLocalizedString("chat.hitl.permission.requested_by_bot", comment: ""),
+                consultedName
+            )
+        }
+        if payload.isDelegatedBySubagent {
+            return NSLocalizedString("chat.hitl.permission.requested_by_subagent", comment: "")
+        }
+        return nil
     }
 
     private var serverAllowLabel: String {
@@ -1176,10 +1211,20 @@ struct DockedPermissionCardView: View {
                         .truncationMode(.middle)
                 }
 
-                if payload.destructiveHint {
-                    Text(NSLocalizedString("settings.mcp.tool.badge.destructive", comment: ""))
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.red)
+                if payload.destructiveHint || delegationLabel != nil {
+                    HStack(spacing: 6) {
+                        if let delegationLabel {
+                            Text(delegationLabel)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(KorgiTheme.textSecondary)
+                                .lineLimit(1)
+                        }
+                        if payload.destructiveHint {
+                            Text(NSLocalizedString("settings.mcp.tool.badge.destructive", comment: ""))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.red)
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1280,8 +1325,18 @@ struct DockedPermissionCardView: View {
                     } label: {
                         Label(
                             contextualScopeLabel,
-                            systemImage: isBotChat ? "sparkles" : "bubble.left.and.bubble.right"
+                            systemImage: hasTargetBotScope ? "sparkles" : "bubble.left.and.bubble.right"
                         )
+                    }
+                    if !isBotChat && payload.botId != nil {
+                        Button {
+                            onDecide(.allow, .chat)
+                        } label: {
+                            Label(
+                                NSLocalizedString("chat.hitl.permission.allow_in_chat", comment: ""),
+                                systemImage: "bubble.left.and.bubble.right"
+                            )
+                        }
                     }
                     if !isIncognito {
                         Button {
@@ -1300,7 +1355,7 @@ struct DockedPermissionCardView: View {
                             Text(contextualScopeLabel)
                                 .font(.footnote.weight(.semibold))
                                 .lineLimit(1)
-                            if !isIncognito {
+                            if hasAlternateScopeChoices {
                                 Image(systemName: "chevron.up.chevron.down")
                                     .font(.caption2.weight(.semibold))
                             }
