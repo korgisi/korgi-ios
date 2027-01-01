@@ -4306,6 +4306,40 @@
         }
       }
     },
+    "chat.pagination.load_earlier" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load earlier messages"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загрузить ранние сообщения"
+          }
+        }
+      }
+    },
+    "chat.pagination.load_error" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load earlier messages"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось загрузить ранние сообщения"
+          }
+        }
+      }
+    },
     "chat.follow_up.card.title" : {
       "extractionState" : "manual",
       "localizations" : {

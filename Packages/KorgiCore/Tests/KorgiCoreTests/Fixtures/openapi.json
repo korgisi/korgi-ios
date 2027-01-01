@@ -2941,7 +2941,7 @@
         "tags": [
           "chats"
         ],
-        "summary": "A chat with its messages",
+        "summary": "A chat with its latest messages",
         "operationId": "getChat",
         "parameters": [
           {
@@ -2952,6 +2952,20 @@
               "type": "string",
               "title": "Chat Id"
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Maximum number of latest UI messages to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Maximum number of latest UI messages to return."
           },
           {
             "name": "X-App-Version",
@@ -3286,6 +3300,334 @@
           },
           "409": {
             "description": "`conflict`: the chat has an active run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/chats/{chat_id}/messages": {
+      "get": {
+        "tags": [
+          "chats"
+        ],
+        "summary": "Paginated messages of a chat",
+        "description": "Returns up to `limit` delivered UI messages in chronological order\n(oldest to newest). Pass `nextCursor` as `before` to page backward.",
+        "operationId": "listChatMessages",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Chat Id"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cursor (`nextCursor` from a previous response) to fetch messages strictly older than this message.",
+              "title": "Before"
+            },
+            "description": "Cursor (`nextCursor` from a previous response) to fetch messages strictly older than this message."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "Maximum number of UI messages to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Maximum number of UI messages to return."
+          },
+          {
+            "name": "X-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            },
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            },
+            "description": "`Bearer <session token>`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatMessagesPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`bad_request`: invalid `before` cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "`app_outdated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found`: no such chat of the user's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Send a message and stream the run",
+        "description": "Starts a run in the chat (created on its first message) and streams its\noutput. While another run owns the chat, the message is queued (`steer`\ninjects it at the next step; `queue` runs it once the current run finishes)\nand the active run's stream is returned (`x-active-run-id`,\n`x-queued-message-id`). If a pending question is open, the message answers\nit and resumes the run.",
+        "operationId": "sendMessage",
+        "parameters": [
+          {
+            "name": "chat_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Chat Id"
+            }
+          },
+          {
+            "name": "x-timezone",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "IANA timezone of the user, e.g. `Europe/Ljubljana`.",
+              "title": "X-Timezone"
+            },
+            "description": "IANA timezone of the user, e.g. `Europe/Ljubljana`."
+          },
+          {
+            "name": "x-korgi-capabilities",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma-separated client UI capabilities, e.g. `openui-v1`.",
+              "title": "X-Korgi-Capabilities"
+            },
+            "description": "Comma-separated client UI capabilities, e.g. `openui-v1`."
+          },
+          {
+            "name": "X-App-Version",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
+              "title": "X-App-Version"
+            },
+            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`Bearer <session token>`.",
+              "title": "Authorization"
+            },
+            "description": "`Bearer <session token>`."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "AI SDK UI message stream (`data: <json chunk>` frames, heartbeat comments, ends with `data: [DONE]`). Disconnecting does not stop the run.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`validation_error` or `bad_request`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "`app_outdated`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal_error`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited`: per-minute rate limit, concurrency cap, or daily spend limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "`upstream_error`",
             "content": {
               "application/json": {
                 "schema": {
@@ -4624,174 +4966,6 @@
           },
           "409": {
             "description": "`conflict`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/chats/{chat_id}/messages": {
-      "post": {
-        "tags": [
-          "runs"
-        ],
-        "summary": "Send a message and stream the run",
-        "description": "Starts a run in the chat (created on its first message) and streams its\noutput. While another run owns the chat, the message is queued (`steer`\ninjects it at the next step; `queue` runs it once the current run finishes)\nand the active run's stream is returned (`x-active-run-id`,\n`x-queued-message-id`). If a pending question is open, the message answers\nit and resumes the run.",
-        "operationId": "sendMessage",
-        "parameters": [
-          {
-            "name": "chat_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Chat Id"
-            }
-          },
-          {
-            "name": "x-timezone",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "IANA timezone of the user, e.g. `Europe/Ljubljana`.",
-              "title": "X-Timezone"
-            },
-            "description": "IANA timezone of the user, e.g. `Europe/Ljubljana`."
-          },
-          {
-            "name": "x-korgi-capabilities",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Comma-separated client UI capabilities, e.g. `openui-v1`.",
-              "title": "X-Korgi-Capabilities"
-            },
-            "description": "Comma-separated client UI capabilities, e.g. `openui-v1`."
-          },
-          {
-            "name": "X-App-Version",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Marketing version of the iOS app, e.g. `1.4.2`.",
-              "title": "X-App-Version"
-            },
-            "description": "Marketing version of the iOS app, e.g. `1.4.2`."
-          },
-          {
-            "name": "authorization",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "`Bearer <session token>`.",
-              "title": "Authorization"
-            },
-            "description": "`Bearer <session token>`."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SendMessageRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "AI SDK UI message stream (`data: <json chunk>` frames, heartbeat comments, ends with `data: [DONE]`). Disconnecting does not stop the run.",
-            "content": {
-              "application/json": {
-                "schema": {}
-              },
-              "text/event-stream": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`validation_error` or `bad_request`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "426": {
-            "description": "`app_outdated`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "`internal_error`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "`unauthorized`",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "`upstream_error`",
             "content": {
               "application/json": {
                 "schema": {
@@ -10279,6 +10453,14 @@
             "title": "Defaultmodelid",
             "description": "Preferred OpenRouter model id; null falls back to server default."
           },
+          "approvedMcpServerIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Approvedmcpserverids",
+            "description": "MCP server ids auto-approved for write calls by this bot."
+          },
           "unreadNotificationCount": {
             "type": "integer",
             "title": "Unreadnotificationcount",
@@ -10470,6 +10652,24 @@
             },
             "type": "array",
             "title": "Messages"
+          },
+          "hasMoreMessages": {
+            "type": "boolean",
+            "title": "Hasmoremessages",
+            "description": "Whether older messages exist before the returned `messages` page.",
+            "default": false
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor",
+            "description": "Pass as `before` to `GET /chats/{chat_id}/messages` to load older messages."
           },
           "queuedMessages": {
             "items": {
@@ -10779,6 +10979,41 @@
         ],
         "title": "ChatMessage",
         "description": "One UI message: a user turn, or a whole agent turn folded from its\nstored rows. `parts` are AI SDK UI message parts (`reasoning`, `text`,\n`file`, `data-*`); an assistant message's `metadata` carries its run's\nusage and cost and its tool calls with their results."
+      },
+      "ChatMessagesPage": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "type": "array",
+            "title": "Messages"
+          },
+          "hasMore": {
+            "type": "boolean",
+            "title": "Hasmore",
+            "description": "Whether older messages exist before this page."
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor",
+            "description": "Pass as `before` to fetch the next older page; null when no older messages exist."
+          }
+        },
+        "type": "object",
+        "required": [
+          "messages",
+          "hasMore"
+        ],
+        "title": "ChatMessagesPage",
+        "description": "One chronological page of chat messages (oldest to newest)."
       },
       "ChatSummary": {
         "properties": {
@@ -11229,6 +11464,16 @@
               }
             ],
             "title": "Authtype"
+          },
+          "approvalPolicy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "allow",
+              "ask"
+            ],
+            "title": "Approvalpolicy",
+            "default": "auto"
           }
         },
         "type": "object",
@@ -12046,6 +12291,16 @@
             ],
             "title": "Authstate"
           },
+          "approvalPolicy": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "allow",
+              "ask"
+            ],
+            "title": "Approvalpolicy",
+            "default": "auto"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -12175,6 +12430,16 @@
             "type": "boolean",
             "title": "Enabled",
             "default": true
+          },
+          "readOnly": {
+            "type": "boolean",
+            "title": "Readonly",
+            "default": false
+          },
+          "destructive": {
+            "type": "boolean",
+            "title": "Destructive",
+            "default": false
           },
           "schemaDrifted": {
             "type": "boolean",
@@ -13302,6 +13567,11 @@
           "mcp": {
             "type": "boolean",
             "title": "Mcp"
+          },
+          "mcpApproval": {
+            "type": "boolean",
+            "title": "Mcpapproval",
+            "default": true
           }
         },
         "type": "object",
@@ -13634,6 +13904,20 @@
               }
             ],
             "title": "Defaultmodelid"
+          },
+          "approvedMcpServerIds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approvedmcpserverids"
           }
         },
         "type": "object",
@@ -13713,6 +13997,22 @@
               }
             ],
             "title": "Authtype"
+          },
+          "approvalPolicy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "allow",
+                  "ask"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approvalpolicy"
           }
         },
         "type": "object",
