@@ -320,30 +320,8 @@ struct McpServerDetailView: View {
                         ProgressView()
                             .controlSize(.small)
                     } else {
-                        Menu {
-                            ForEach([McpApprovalPolicy.auto, .allow, .ask], id: \.rawValue) { policy in
-                                Button {
-                                    Task { await viewModel.updateServerApprovalPolicy(server, policy: policy) }
-                                } label: {
-                                    if server.approvalPolicy == policy {
-                                        Label(Self.approvalPolicyLabel(for: policy), systemImage: "checkmark")
-                                    } else {
-                                        Text(Self.approvalPolicyLabel(for: policy))
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(Self.approvalPolicyLabel(for: server.approvalPolicy))
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.caption2.weight(.semibold))
-                            }
-                            .foregroundStyle(KorgiTheme.primary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(KorgiTheme.primarySoft, in: Capsule())
+                        McpApprovalPolicyPicker(selection: server.approvalPolicy) { policy in
+                            Task { await viewModel.updateServerApprovalPolicy(server, policy: policy) }
                         }
                         .disabled(isTogglingServer || isAuthenticating || isDeleting)
                         .accessibilityIdentifier("mcp.detail.approval_policy")
@@ -910,6 +888,70 @@ struct McpServerDetailView: View {
             oauthCredentialsHint = serverMessage
                 ?? NSLocalizedString("settings.mcp.oauth.dcr_required", comment: "")
             isOAuthCredentialsSheetPresented = true
+        }
+    }
+}
+
+struct McpApprovalPolicyPicker: View {
+    let selection: McpApprovalPolicy
+    let onSelect: (McpApprovalPolicy) -> Void
+
+    @State private var isPresented = false
+
+    private static let policies: [McpApprovalPolicy] = [.auto, .allow, .ask]
+
+    var body: some View {
+        Button {
+            isPresented = true
+        } label: {
+            HStack(spacing: 5) {
+                Text(McpServerDetailView.approvalPolicyLabel(for: selection))
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(KorgiTheme.primary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(KorgiTheme.primarySoft, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(Self.policies.enumerated()), id: \.element.rawValue) { index, policy in
+                    let isSelected = selection == policy
+                    Button {
+                        isPresented = false
+                        onSelect(policy)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Text(McpServerDetailView.approvalPolicyLabel(for: policy))
+                                .font(.body)
+                                .foregroundStyle(KorgiTheme.textPrimary)
+                                .fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: 16)
+                            Image(systemName: "checkmark")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(KorgiTheme.primary)
+                                .opacity(isSelected ? 1 : 0)
+                                .accessibilityHidden(!isSelected)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+                    if index < Self.policies.count - 1 {
+                        Divider().padding(.horizontal, 12)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+            .frame(minWidth: 210)
+            .presentationCompactAdaptation(.popover)
         }
     }
 }

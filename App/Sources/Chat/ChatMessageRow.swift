@@ -477,33 +477,26 @@ struct StreamingAssistantRow: View {
 
             Group {
                 if let baseStatus {
-                    if baseStatus.isThinking, let startedAt = streamingStartedAt {
-                        TimelineView(.periodic(from: startedAt, by: 1.0)) { context in
-                            let liveElapsed = max(1, Int(context.date.timeIntervalSince(startedAt).rounded()))
-                            let tickedStatus = ChatStatusUpdateFormatter.resolve(
-                                from: presentation,
-                                turn: turn,
-                                elapsedSeconds: liveElapsed
-                            ) ?? baseStatus
-                            LiveStatusTickerView(
-                                status: tickedStatus,
-                                onTap: canOpenActivity ? onOpenActivity : nil
-                            )
-                        }
-                    } else {
-                        LiveStatusTickerView(
-                            status: baseStatus,
-                            onTap: canOpenActivity ? onOpenActivity : nil
-                        )
-                    }
+                    LiveStatusTickerView(
+                        status: baseStatus,
+                        elapsedStartDate: streamingStartedAt,
+                        fallbackElapsedSeconds: elapsedSeconds,
+                        onTap: canOpenActivity ? onOpenActivity : nil
+                    )
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 } else if showSummaryLink, let onOpenActivity {
                     TurnActivitySummaryLink(
                         presentation: presentation,
                         thoughtDurationSeconds: frozenThoughtDurationSeconds ?? elapsedSeconds,
                         onTap: onOpenActivity
                     )
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 }
             }
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9),
+                value: baseStatus != nil
+            )
             .animation(
                 reduceMotion ? nil : .easeInOut(duration: 0.2),
                 value: isCollapsedToSummary
