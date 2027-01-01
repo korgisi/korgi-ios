@@ -74,7 +74,7 @@ reviews:
 
   pre_merge_checks:
     custom_checks:
-      - name: No hardcoded production URLs or leaked secrets
+      - name: Production URLs and secrets
         mode: error
         instructions: |
           Fail if any added or modified code or `Config/Release.xcconfig` hardcodes a production server URL, or if bearer tokens, push preview `encryptionKey`s, or decrypted push contents are written to `UserDefaults`, SwiftData, disk files, or logs instead of the shared App Group Keychain. Pass otherwise.
