@@ -328,6 +328,7 @@ struct ChatComposerView: View {
             .accessibilityLabel(NSLocalizedString("chat.quote.dismiss", comment: ""))
             .accessibilityIdentifier("chat.quote_dismiss_button")
         }
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.leading, 12)
         .padding(.trailing, 4)
         .padding(.vertical, 6)

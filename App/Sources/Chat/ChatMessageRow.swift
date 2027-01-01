@@ -69,6 +69,26 @@ struct StoredMessageRow: View {
                         transferManager: transferManager,
                         actions: attachmentActions
                     )
+                    .modifier(
+                        UserMessageContextMenuModifier(
+                            enabled: combinedText.isEmpty && replyAllowed,
+                            canReply: replyAllowed,
+                            canCopy: false,
+                            canSelectText: false,
+                            onReply: { onReplyMessage?(message) },
+                            onCopy: {},
+                            onSelectText: {},
+                            preview: {
+                                MessageAttachmentsView(
+                                    attachments: attachments,
+                                    alignment: .trailing,
+                                    transferManager: transferManager,
+                                    actions: attachmentActions
+                                )
+                                .padding(8)
+                            }
+                        )
+                    )
                 }
 
                 if !combinedText.isEmpty {

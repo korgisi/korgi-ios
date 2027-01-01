@@ -5966,7 +5966,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ответ на %@"
+            "value" : "Ответ: %@"
           }
         }
       }

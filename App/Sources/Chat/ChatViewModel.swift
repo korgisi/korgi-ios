@@ -2128,7 +2128,9 @@ final class ChatViewModel {
             await enqueueOntoActiveRun(
                 request: request,
                 text: text,
+                fileParts: fileParts,
                 displayParts: displayParts,
+                consumedAttachments: consumedComposerAttachments,
                 consumedQuote: quote
             )
             return
@@ -2333,7 +2335,7 @@ final class ChatViewModel {
                     self.recordOptimisticQueuedMessage(
                         id: queuedId,
                         mode: connection.metadata.queueMode ?? request.mode,
-                        parts: parts
+                        parts: displayParts
                     )
                 }
                 await self.consumeStream(
@@ -2342,6 +2344,7 @@ final class ChatViewModel {
                     sentPrompt: text,
                     sentFileParts: fileParts,
                     sentAsGoal: shouldStartGoal,
+                    sentQuote: quote,
                     sentUserMessageId: freshMessageId
                 )
             } catch let error as KorgiAPIError {
@@ -2551,7 +2554,7 @@ final class ChatViewModel {
                 let canFitAttachments = pendingAttachments.count + missingAttachments.count <= AttachmentPolicy.maxUploadFiles
                 let canRestoreGoal = !rollback.clearedGoalModeOnSend
                     || (!isIncognito && waitingInputRunId == nil && !hasActiveOrWaitingGoal)
-                let canRestoreQuote = rollback.consumedQuote == nil || replyingToMessage == nil
+                let canRestoreQuote = replyingToMessage == nil
                 if composerText.isEmpty && canFitAttachments && canRestoreGoal && canRestoreQuote {
                     pendingUserMessageEntries.removeAll { $0.message.id == rollback.messageId }
                     isApplyingComposerRestoration = true
@@ -2673,7 +2676,9 @@ final class ChatViewModel {
     private func enqueueOntoActiveRun(
         request: SendMessageRequest,
         text: String,
+        fileParts: [MessagePart],
         displayParts: [MessagePart],
+        consumedAttachments: [PendingAttachment],
         consumedQuote: QuotedMessageReference?
     ) async {
         let initiatingChatId = chatId
@@ -2722,10 +2727,34 @@ final class ChatViewModel {
             if error.isOfflineError {
                 isOffline = true
             }
-            inlineError = localizedError(for: error)
-            composerText = text
-            if let consumedQuote, replyingToMessage == nil {
-                replyingToMessage = consumedQuote
+            let errorMessage = localizedError(for: error)
+            inlineError = errorMessage
+
+            let existingAttachmentIds = Set(pendingAttachments.map(\.id))
+            let missingAttachments = consumedAttachments.filter { !existingAttachmentIds.contains($0.id) }
+            let canFitAttachments = pendingAttachments.count + missingAttachments.count <= AttachmentPolicy.maxUploadFiles
+            let hasNewerComposerDraft = !composerText.isEmpty
+                || !pendingAttachments.isEmpty
+                || replyingToMessage != nil
+            if !hasNewerComposerDraft && canFitAttachments {
+                isApplyingComposerRestoration = true
+                composerText = text
+                if !missingAttachments.isEmpty {
+                    pendingAttachments.insert(contentsOf: missingAttachments, at: 0)
+                }
+                if let consumedQuote {
+                    replyingToMessage = consumedQuote
+                }
+                isApplyingComposerRestoration = false
+            } else {
+                cancelledSendRetry = CancelledSendRetryState(
+                    messageId: request.message.id,
+                    prompt: text,
+                    fileParts: fileParts,
+                    goalMode: false,
+                    quote: consumedQuote,
+                    errorMessage: errorMessage
+                )
             }
         }
     }
@@ -3384,6 +3413,7 @@ final class ChatViewModel {
         sentPrompt: String? = nil,
         sentFileParts: [MessagePart] = [],
         sentAsGoal: Bool = false,
+        sentQuote: QuotedMessageReference? = nil,
         sentUserMessageId: String? = nil
     ) async {
         let startGeneration = streamAttachGeneration
@@ -3425,6 +3455,7 @@ final class ChatViewModel {
                 streamFailedPrompt = sentPrompt
                 streamFailedFileParts = sentFileParts
                 streamFailedGoalMode = sentAsGoal
+                streamFailedQuote = sentQuote
                 streamFailedUserMessageId = sentUserMessageId
             }
             let isConfirmedServerFailure = streamErrorMessage != nil || isServerFailedRun
