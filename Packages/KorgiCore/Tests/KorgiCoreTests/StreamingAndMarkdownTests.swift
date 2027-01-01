@@ -152,6 +152,36 @@ struct StreamingAndMarkdownTests {
         #expect(failed.errorMessage == "OpenRouter key rejected (402)")
     }
 
+    @Test("ChatStreamReducer updates pendingFollowUps on data-follow-up created and cancelled events")
+    func streamReducerFollowUpEvents() throws {
+        var state = StreamingTurnState()
+
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"data-follow-up","id":"follow-up:fu-2","data":{"id":"follow-up:fu-2","action":"created","followUp":{"jobId":"fu-2","chatId":"chat-1","title":"Later check","scheduledFor":"2030-01-15T18:00:00Z","timezone":"UTC","createdAt":"2030-01-15T12:00:00Z"}}}"#
+            )
+        )
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"data-follow-up","id":"follow-up:fu-1","data":{"id":"follow-up:fu-1","action":"created","followUp":{"jobId":"fu-1","chatId":"chat-1","title":"Sooner check","scheduledFor":"2030-01-15T15:00:00Z","timezone":"UTC","createdAt":"2030-01-15T12:01:00Z"}}}"#
+            )
+        )
+
+        #expect(state.hasReceivedFollowUpEvent)
+        #expect(state.pendingFollowUps.map(\.jobId) == ["fu-1", "fu-2"])
+
+        ChatStreamReducer.reduce(
+            &state,
+            chunk: try StreamChunk.decode(
+                from: #"{"type":"data-follow-up","id":"follow-up:fu-1","data":{"id":"follow-up:fu-1","action":"cancelled","followUp":{"jobId":"fu-1","chatId":"chat-1"}}}"#
+            )
+        )
+
+        #expect(state.pendingFollowUps.map(\.jobId) == ["fu-2"])
+    }
+
     // MARK: - Markdown Block Parser
 
     @Test("MarkdownBlockParser parses headings, code blocks, tables, lists, blockquotes, and streaming fences")

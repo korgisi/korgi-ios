@@ -55,6 +55,7 @@ final class McpServersViewModel {
     var loadingToolsServerIds: Set<String> = []
     var testingServerIds: Set<String> = []
     var togglingServerIds: Set<String> = []
+    var updatingPolicyServerIds: Set<String> = []
     var togglingToolKeys: Set<String> = []
     var authenticatingServerIds: Set<String> = []
     var deletingServerIds: Set<String> = []
@@ -63,6 +64,14 @@ final class McpServersViewModel {
     var statusBannerByServerId: [String: McpBannerMessage] = [:]
 
     private var mutationVersion: Int = 0
+    private let initialSupportsApprovalPolicy: Bool
+
+    var supportsApprovalPolicy: Bool {
+        if hasLoaded, !servers.isEmpty {
+            return servers.contains(where: \.hasApprovalPolicy)
+        }
+        return initialSupportsApprovalPolicy
+    }
     private var toolResetEpochByServerId: [String: Int] = [:]
     private var toolWriteVersionByServerId: [String: Int] = [:]
     private var serverMutationEpochById: [String: Int] = [:]
@@ -76,9 +85,11 @@ final class McpServersViewModel {
 
     init(
         apiClient: KorgiAPIClient,
+        initialSupportsApprovalPolicy: Bool = false,
         webAuthStarter: any McpWebAuthSessionStarting = SystemMcpWebAuthSessionStarter()
     ) {
         self.apiClient = apiClient
+        self.initialSupportsApprovalPolicy = initialSupportsApprovalPolicy
         self.webAuthStarter = webAuthStarter
     }
 
@@ -221,7 +232,7 @@ final class McpServersViewModel {
     }
 
     func toggleServerEnabled(_ server: McpServerResponse, enabled: Bool) async {
-        guard !togglingServerIds.contains(server.id) else { return }
+        guard !togglingServerIds.contains(server.id), !updatingPolicyServerIds.contains(server.id) else { return }
         togglingServerIds.insert(server.id)
         let startServerEpoch = serverMutationEpochById[server.id, default: 0]
         defer { togglingServerIds.remove(server.id) }
@@ -251,6 +262,49 @@ final class McpServersViewModel {
             else {
                 return
             }
+            statusBannerByServerId[server.id] = McpBannerMessage(
+                text: Self.formatError(error, fallbackKey: "settings.mcp.error.save"),
+                tone: .error
+            )
+        }
+    }
+
+    func updateServerApprovalPolicy(_ server: McpServerResponse, policy: McpApprovalPolicy) async {
+        guard server.hasApprovalPolicy,
+              server.approvalPolicy != policy,
+              !updatingPolicyServerIds.contains(server.id),
+              !togglingServerIds.contains(server.id),
+              !authenticatingServerIds.contains(server.id)
+        else { return }
+        updatingPolicyServerIds.insert(server.id)
+        let previousPolicy = server.approvalPolicy
+        mutationVersion += 1
+        serverMutationEpochById[server.id, default: 0] += 1
+        let expectedEpoch = serverMutationEpochById[server.id, default: 0]
+        upsertServer(server.withApprovalPolicy(policy), insertAtTop: false)
+        defer { updatingPolicyServerIds.remove(server.id) }
+
+        do {
+            let updated = try await apiClient.updateMcpServer(
+                id: server.id,
+                UpdateMcpServerRequest(approvalPolicy: policy)
+            )
+            guard serverMutationEpochById[server.id, default: 0] == expectedEpoch,
+                  self.server(id: server.id) != nil
+            else {
+                return
+            }
+            mutationVersion += 1
+            upsertServer(updated, insertAtTop: false)
+            statusBannerByServerId[server.id] = nil
+        } catch let error {
+            guard serverMutationEpochById[server.id, default: 0] == expectedEpoch,
+                  let current = self.server(id: server.id)
+            else {
+                return
+            }
+            mutationVersion += 1
+            upsertServer(current.withApprovalPolicy(previousPolicy), insertAtTop: false)
             statusBannerByServerId[server.id] = McpBannerMessage(
                 text: Self.formatError(error, fallbackKey: "settings.mcp.error.save"),
                 tone: .error
@@ -351,7 +405,12 @@ final class McpServersViewModel {
                 name: current.name,
                 namespacedName: current.namespacedName,
                 description: current.description,
-                enabled: enabled
+                enabled: enabled,
+                readOnly: current.readOnly,
+                destructive: current.destructive,
+                schemaDrifted: current.schemaDrifted,
+                driftReason: current.driftReason,
+                pendingDescription: current.pendingDescription
             )
             toolsByServerId[serverId] = optimistic
             syncServerToolCounts(serverId: serverId, tools: optimistic)
@@ -396,7 +455,12 @@ final class McpServersViewModel {
                     name: current.name,
                     namespacedName: current.namespacedName,
                     description: current.description,
-                    enabled: previousEnabled
+                    enabled: previousEnabled,
+                    readOnly: current.readOnly,
+                    destructive: current.destructive,
+                    schemaDrifted: current.schemaDrifted,
+                    driftReason: current.driftReason,
+                    pendingDescription: current.pendingDescription
                 )
             }
             toolsByServerId[serverId] = currentTools
@@ -519,7 +583,9 @@ final class McpServersViewModel {
     }
 
     func signOutOAuth(for serverId: String) async {
-        guard !authenticatingServerIds.contains(serverId) else { return }
+        guard !authenticatingServerIds.contains(serverId),
+              !updatingPolicyServerIds.contains(serverId)
+        else { return }
         authenticatingServerIds.insert(serverId)
         defer { authenticatingServerIds.remove(serverId) }
 

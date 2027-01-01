@@ -153,10 +153,16 @@ struct StoredMessageRow: View {
         let bookmarkAllowed = showAssistantActions && message.role == .assistant && message.canBookmark(inIncognitoChat: isIncognito) && onToggleBookmark != nil
         let inspectAllowed = showAssistantActions && message.role == .assistant && canInspectRun && message.runId != nil && onInspectRun != nil
         let activityAllowed = presentation.hasActivityDetails && onOpenActivity != nil
+        let attachments = fileAttachments
+        let hasPrimaryContent = !combinedText.isEmpty
+            || !attachments.isEmpty
+            || !presentation.artifacts.isEmpty
+            || stopReasonFooterText != nil
+            || message.isFailedAssistantTurn
         let sourcesAllowed = !presentation.sources.isEmpty && onOpenSources != nil
 
         return VStack(alignment: .leading, spacing: 8) {
-            if activityAllowed, let onOpenActivity {
+            if !hasPrimaryContent && activityAllowed, let onOpenActivity {
                 TurnActivitySummaryLink(
                     presentation: presentation,
                     thoughtDurationSeconds: thoughtDurationSeconds
@@ -172,7 +178,6 @@ struct StoredMessageRow: View {
                 )
             }
 
-            let attachments = fileAttachments
             if !attachments.isEmpty {
                 MessageAttachmentsView(
                     attachments: attachments,
@@ -421,7 +426,12 @@ struct StreamingAssistantRow: View {
             elapsedSeconds: elapsedSeconds
         )
         let canOpenActivity = presentation.hasActivityDetails && onOpenActivity != nil
-        let isCollapsedToSummary = baseStatus == nil && canOpenActivity
+        let hasPrimaryContent = !turn.combinedText.isEmpty
+            || !turn.fileAttachments.isEmpty
+            || !presentation.artifacts.isEmpty
+            || (turn.stopReason.flatMap(ChatStopReasonFormatter.localizedFooter(for:)) != nil)
+        let showSummaryLink = canOpenActivity && (!turn.isFinished || !hasPrimaryContent)
+        let isCollapsedToSummary = baseStatus == nil && showSummaryLink
 
         VStack(alignment: .leading, spacing: 8) {
             if !turn.isCompacting && turn.compactionNoticeVisible {
@@ -449,7 +459,7 @@ struct StreamingAssistantRow: View {
                             onTap: canOpenActivity ? onOpenActivity : nil
                         )
                     }
-                } else if canOpenActivity, let onOpenActivity {
+                } else if showSummaryLink, let onOpenActivity {
                     TurnActivitySummaryLink(
                         presentation: presentation,
                         thoughtDurationSeconds: frozenThoughtDurationSeconds ?? elapsedSeconds,
@@ -460,6 +470,10 @@ struct StreamingAssistantRow: View {
             .animation(
                 reduceMotion ? nil : .easeInOut(duration: 0.2),
                 value: isCollapsedToSummary
+            )
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: 0.2),
+                value: turn.isFinished
             )
 
             if !turn.combinedText.isEmpty {

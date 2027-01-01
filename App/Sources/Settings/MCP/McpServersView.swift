@@ -11,11 +11,17 @@ struct McpServersView: View {
     @State private var editingServer: McpServerResponse?
     @State private var serverToDelete: McpServerResponse?
     @State private var pendingNavigationServerId: String?
+    @State private var pendingNavigationTask: Task<Void, Never>?
     @State private var selectedServerIdForNavigation: String?
 
     init(controller: AppSessionController) {
         self.controller = controller
-        self._viewModel = State(initialValue: McpServersViewModel(apiClient: controller.apiClient))
+        self._viewModel = State(
+            initialValue: McpServersViewModel(
+                apiClient: controller.apiClient,
+                initialSupportsApprovalPolicy: controller.activeSession?.mcpApprovalFeatureEnabled ?? false
+            )
+        )
     }
 
     var body: some View {
@@ -108,11 +114,44 @@ struct McpServersView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $isShowingDiscover) {
             McpDiscoverView(viewModel: viewModel) { createdId in
-                selectedServerIdForNavigation = createdId
+                pendingNavigationServerId = createdId
+                isShowingDiscover = false
             }
         }
         .navigationDestination(item: $selectedServerIdForNavigation) { serverId in
             McpServerDetailView(viewModel: viewModel, serverId: serverId)
+        }
+        .onChange(of: isShowingDiscover) { _, isShowing in
+            if isShowing {
+                pendingNavigationTask?.cancel()
+                pendingNavigationTask = nil
+                return
+            }
+            guard let createdId = pendingNavigationServerId else { return }
+            pendingNavigationTask?.cancel()
+            pendingNavigationTask = Task { @MainActor in
+                // Wait for the NavigationStack pop animation to settle before pushing
+                // the sibling detail destination so UIKit does not corrupt the stack.
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled,
+                      !isShowingDiscover,
+                      selectedServerIdForNavigation == nil,
+                      pendingNavigationServerId == createdId
+                else { return }
+                pendingNavigationServerId = nil
+                pendingNavigationTask = nil
+                selectedServerIdForNavigation = createdId
+            }
+        }
+        .onChange(of: selectedServerIdForNavigation) { _, newValue in
+            if newValue != nil {
+                pendingNavigationTask?.cancel()
+                pendingNavigationTask = nil
+            }
+        }
+        .onDisappear {
+            pendingNavigationTask?.cancel()
+            pendingNavigationTask = nil
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -173,6 +212,7 @@ struct McpServersView: View {
         ) {
             McpServerEditorSheet(
                 mode: .create(initialPreset: nil),
+                supportsApprovalPolicy: viewModel.supportsApprovalPolicy,
                 onCreate: { request in
                     let created = try await viewModel.createServer(request)
                     pendingNavigationServerId = created.id
@@ -186,6 +226,7 @@ struct McpServersView: View {
         .sheet(item: $editingServer) { server in
             McpServerEditorSheet(
                 mode: .edit(server),
+                supportsApprovalPolicy: server.hasApprovalPolicy,
                 onCreate: { _ in },
                 onUpdate: { id, request in
                     _ = try await viewModel.updateServer(id: id, request)

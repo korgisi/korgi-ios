@@ -94,6 +94,9 @@ final class AppSessionController {
     var appAppearance: AppAppearance = .system
     var appLanguage: AppLanguage = .english
     var preferredDefaultModelId: String?
+    var effectiveRetrievalModelId: String?
+    var retrievalModelMutationVersion: Int = 0
+    var inFlightRetrievalModelMutations: Int = 0
 
     var appLocale: Locale {
         appLanguage.locale
@@ -177,6 +180,8 @@ final class AppSessionController {
         didSet {
             let current = authSessionGeneration
             authGenerationLock.withLock { $0 = current }
+            inFlightRetrievalModelMutations = 0
+            retrievalModelMutationVersion += 1
             pendingPinChatIds.removeAll()
             pendingDeletedChatIds.removeAll()
             pendingDeletedBotIds.removeAll()
@@ -2996,6 +3001,9 @@ final class AppSessionController {
         confirmedDeletedBotIds = []
         models = nil
         preferredDefaultModelId = nil
+        effectiveRetrievalModelId = nil
+        retrievalModelMutationVersion = 0
+        inFlightRetrievalModelMutations = 0
         notifications = []
         unreadNotificationCount = 0
         notificationsError = nil

@@ -246,7 +246,9 @@ struct SourcesSheetView: View {
             List {
                 ForEach(sources) { source in
                     Button {
-                        openURL(source.url)
+                        if let safeURL = SafeURLPolicy.validated(source.url) {
+                            openURL(safeURL)
+                        }
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 6) {

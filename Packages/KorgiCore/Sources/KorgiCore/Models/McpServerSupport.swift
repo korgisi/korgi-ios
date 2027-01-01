@@ -533,11 +533,14 @@ extension McpServerResponse {
             enabled: enabled,
             authType: authType,
             authState: authState,
+            approvalPolicy: approvalPolicy,
+            hasApprovalPolicy: hasApprovalPolicy,
             status: status,
             headers: headers,
             error: error,
             toolCount: tools.count,
             enabledToolCount: tools.filter(\.enabled).count,
+            driftedToolCount: tools.filter(\.schemaDrifted).count,
             createdAt: createdAt,
             updatedAt: updatedAt
         )

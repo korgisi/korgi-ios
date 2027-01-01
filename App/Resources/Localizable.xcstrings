@@ -1,25 +1,8 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "·" : {
-
-    },
-    "(%@)" : {
-
-    },
-    "%@" : {
-
-    },
-    "%@ · %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ · %2$@"
-          }
-        }
-      }
-    },
+    "$" : {},
+    "%@" : {},
     "%@ / %@" : {
       "localizations" : {
         "en" : {
@@ -30,15 +13,19 @@
         }
       }
     },
-    "%@ UTC" : {
-
+    "%@ UTC" : {},
+    "%@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@"
+          }
+        }
+      }
     },
-    "%@:" : {
-
-    },
-    "%@." : {
-
-    },
+    "%@%%" : {},
+    "%@." : {},
     "%@/%@" : {
       "localizations" : {
         "en" : {
@@ -49,12 +36,9 @@
         }
       }
     },
-    "%@%%" : {
-
-    },
-    "$" : {
-
-    },
+    "%@:" : {},
+    "(%@)" : {},
+    "SOUL.md" : {},
     "a11y.clear_search" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1857,6 +1841,108 @@
         }
       }
     },
+    "bots.editor.approved_mcp.count_many" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d trusted MCP servers"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Доверенных MCP-серверов: %d"
+          }
+        }
+      }
+    },
+    "bots.editor.approved_mcp.count_one" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 trusted MCP server"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 доверенный MCP-сервер"
+          }
+        }
+      }
+    },
+    "bots.editor.approved_mcp.footer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tools on these servers run automatically in this bot's chat without asking."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Инструменты на этих серверах запускаются в чате этого бота автоматически без подтверждения."
+          }
+        }
+      }
+    },
+    "bots.editor.approved_mcp.reset" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сбросить"
+          }
+        }
+      }
+    },
+    "bots.editor.approved_mcp.reset_hint" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset to ask again before mutating tool calls."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сбросьте, чтобы снова запрашивать подтверждение перед изменяющими действиями."
+          }
+        }
+      }
+    },
+    "bots.editor.approved_mcp.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-approved MCP Servers"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматически одобренные MCP-серверы"
+          }
+        }
+      }
+    },
     "bots.editor.create_action" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1942,40 +2028,6 @@
         }
       }
     },
-    "bots.editor.persona_footer" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Markdown instructions loaded into every chat with this bot. Isolated from regular chats and other bots."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Инструкции в формате Markdown, применяемые в каждом чате с этим ботом. Изолированы от обычных чатов и других ботов."
-          }
-        }
-      }
-    },
-    "bots.editor.persona_placeholder" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "# Role\nDescribe this bot's personality, communication style, domain rules, and when it should consult other bots…"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "# Роль\nОпишите характер бота, стиль общения, правила работы и ситуации, когда стоит обращаться к другим ботам…"
-          }
-        }
-      }
-    },
     "bots.editor.persona.preview" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2023,6 +2075,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Редактор"
+          }
+        }
+      }
+    },
+    "bots.editor.persona_footer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown instructions loaded into every chat with this bot. Isolated from regular chats and other bots."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Инструкции в формате Markdown, применяемые в каждом чате с этим ботом. Изолированы от обычных чатов и других ботов."
+          }
+        }
+      }
+    },
+    "bots.editor.persona_placeholder" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "# Role\nDescribe this bot's personality, communication style, domain rules, and when it should consult other bots…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "# Роль\nОпишите характер бота, стиль общения, правила работы и ситуации, когда стоит обращаться к другим ботам…"
           }
         }
       }
@@ -4220,6 +4306,40 @@
         }
       }
     },
+    "chat.pagination.load_earlier" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load earlier messages"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загрузить ранние сообщения"
+          }
+        }
+      }
+    },
+    "chat.pagination.load_error" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load earlier messages"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось загрузить ранние сообщения"
+          }
+        }
+      }
+    },
     "chat.follow_up.card.title" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4900,6 +5020,108 @@
         }
       }
     },
+    "chat.hitl.permission.allow_for_bot" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow for %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить для %@"
+          }
+        }
+      }
+    },
+    "chat.hitl.permission.allow_for_this_bot" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow for Bot"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить для бота"
+          }
+        }
+      }
+    },
+    "chat.hitl.permission.allow_in_chat" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow in Chat"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить в чате"
+          }
+        }
+      }
+    },
+    "chat.hitl.permission.always_allow_named_server" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Always allow %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всегда разрешать %@"
+          }
+        }
+      }
+    },
+    "chat.hitl.permission.always_allow_server" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Always allow server"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всегда разрешать сервер"
+          }
+        }
+      }
+    },
+    "chat.hitl.permission.args" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Args"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Параметры"
+          }
+        }
+      }
+    },
     "chat.hitl.permission.arguments" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4981,6 +5203,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Без аргументов"
+          }
+        }
+      }
+    },
+    "chat.hitl.permission.once" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Once"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Один раз"
+          }
+        }
+      }
+    },
+    "chat.hitl.permission.schema_drift_subtitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tool definition changed since last approval."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Описание инструмента изменилось с момента последнего одобрения."
           }
         }
       }
@@ -5801,6 +6057,40 @@
         }
       }
     },
+    "chat.queue.cancel" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel queued message"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отменить сообщение в очереди"
+          }
+        }
+      }
+    },
+    "chat.queue.queued_item" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Queued message"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сообщение в очереди"
+          }
+        }
+      }
+    },
     "chat.queue_mode.queue" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5869,36 +6159,36 @@
         }
       }
     },
-    "chat.queue.cancel" : {
+    "chat.follow_ups.cancel" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cancel queued message"
+            "value" : "Cancel scheduled follow-up"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Отменить сообщение в очереди"
+            "value" : "Отменить запланированное напоминание"
           }
         }
       }
     },
-    "chat.queue.queued_item" : {
+    "chat.follow_ups.cancel_button" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Queued message"
+            "value" : "Cancel"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сообщение в очереди"
+            "value" : "Отменить"
           }
         }
       }
@@ -5967,6 +6257,261 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Запланированная рутина"
+          }
+        }
+      }
+    },
+    "chat.run.status.aborted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aborted"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прерван"
+          }
+        }
+      }
+    },
+    "chat.run.status.completed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Completed"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершён"
+          }
+        }
+      }
+    },
+    "chat.run.status.failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ошибка"
+          }
+        }
+      }
+    },
+    "chat.run.status.interrupted" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interrupted"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приостановлен"
+          }
+        }
+      }
+    },
+    "chat.run.status.running" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выполняется"
+          }
+        }
+      }
+    },
+    "chat.run.status.waiting_input" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ждёт ответа"
+          }
+        }
+      }
+    },
+    "chat.run.stop_reason.doom_loop" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repeated tool loop"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повторный цикл инструментов"
+          }
+        }
+      }
+    },
+    "chat.run.stop_reason.end_turn" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "End of turn"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завершение хода"
+          }
+        }
+      }
+    },
+    "chat.run.stop_reason.error" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ошибка"
+          }
+        }
+      }
+    },
+    "chat.run.stop_reason.max_cost" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cost limit reached"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Достигнут лимит стоимости"
+          }
+        }
+      }
+    },
+    "chat.run.stop_reason.max_steps" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Step limit reached"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Достигнут лимит шагов"
+          }
+        }
+      }
+    },
+    "chat.run.stop_reason.max_tokens" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Token limit reached"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Достигнут лимит токенов"
+          }
+        }
+      }
+    },
+    "chat.run.stop_reason.timeout" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Timed out"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Превышено время ожидания"
+          }
+        }
+      }
+    },
+    "chat.run.stop_reason.tool_failures" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repeated tool failures"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повторяющиеся ошибки инструментов"
+          }
+        }
+      }
+    },
+    "chat.run.stop_reason.user_abort" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stopped by user"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Остановлено пользователем"
           }
         }
       }
@@ -6562,261 +7107,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Пользователь"
-          }
-        }
-      }
-    },
-    "chat.run.status.aborted" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aborted"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Прерван"
-          }
-        }
-      }
-    },
-    "chat.run.status.completed" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Completed"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Завершён"
-          }
-        }
-      }
-    },
-    "chat.run.status.failed" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Failed"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ошибка"
-          }
-        }
-      }
-    },
-    "chat.run.status.interrupted" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Interrupted"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Приостановлен"
-          }
-        }
-      }
-    },
-    "chat.run.status.running" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Running"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выполняется"
-          }
-        }
-      }
-    },
-    "chat.run.status.waiting_input" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Waiting"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ждёт ответа"
-          }
-        }
-      }
-    },
-    "chat.run.stop_reason.doom_loop" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Repeated tool loop"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Повторный цикл инструментов"
-          }
-        }
-      }
-    },
-    "chat.run.stop_reason.end_turn" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "End of turn"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Завершение хода"
-          }
-        }
-      }
-    },
-    "chat.run.stop_reason.error" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Error"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ошибка"
-          }
-        }
-      }
-    },
-    "chat.run.stop_reason.max_cost" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cost limit reached"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Достигнут лимит стоимости"
-          }
-        }
-      }
-    },
-    "chat.run.stop_reason.max_steps" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Step limit reached"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Достигнут лимит шагов"
-          }
-        }
-      }
-    },
-    "chat.run.stop_reason.max_tokens" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Token limit reached"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Достигнут лимит токенов"
-          }
-        }
-      }
-    },
-    "chat.run.stop_reason.timeout" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Timed out"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Превышено время ожидания"
-          }
-        }
-      }
-    },
-    "chat.run.stop_reason.tool_failures" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Repeated tool failures"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Повторяющиеся ошибки инструментов"
-          }
-        }
-      }
-    },
-    "chat.run.stop_reason.user_abort" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stopped by user"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Остановлено пользователем"
           }
         }
       }
@@ -8181,9 +8471,7 @@
         }
       }
     },
-    "common.delete" : {
-
-    },
+    "common.delete" : {},
     "common.done" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8218,9 +8506,7 @@
         }
       }
     },
-    "error.generic" : {
-
-    },
+    "error.generic" : {},
     "goal.status.active" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8510,9 +8796,7 @@
         }
       }
     },
-    "https://mcp.example.com/mcp" : {
-
-    },
+    "https://mcp.example.com/mcp" : {},
     "login.change_server" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8972,9 +9256,7 @@
         }
       }
     },
-    "oauth_client_id" : {
-
-    },
+    "oauth_client_id" : {},
     "offline.banner" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10195,6 +10477,159 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Проверить подключение"
+          }
+        }
+      }
+    },
+    "settings.mcp.approval_policy.allow" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Always allow"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всегда разрешать"
+          }
+        }
+      }
+    },
+    "settings.mcp.approval_policy.allow_subtitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All enabled tools run without prompting"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Все включённые инструменты запускаются без запроса"
+          }
+        }
+      }
+    },
+    "settings.mcp.approval_policy.ask" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Always ask"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всегда спрашивать"
+          }
+        }
+      }
+    },
+    "settings.mcp.approval_policy.ask_subtitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask before every tool call in chat"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спрашивать перед каждым вызовом инструмента в чате"
+          }
+        }
+      }
+    },
+    "settings.mcp.approval_policy.auto" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-run read-only"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Авто для чтения"
+          }
+        }
+      }
+    },
+    "settings.mcp.approval_policy.auto_subtitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-only tools run automatically; writes ask first"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Инструменты чтения запускаются автоматически; изменения требуют подтверждения"
+          }
+        }
+      }
+    },
+    "settings.mcp.approval_policy.default_behavior" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default behavior"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поведение по умолчанию"
+          }
+        }
+      }
+    },
+    "settings.mcp.approval_policy.title" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tool Approval"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подтверждение инструментов"
+          }
+        }
+      }
+    },
+    "settings.mcp.approval_policy.unknown_subtitle" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom server policy"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пользовательская политика сервера"
           }
         }
       }
@@ -12290,19 +12725,36 @@
         }
       }
     },
-    "settings.mcp.tools_count" : {
+    "settings.mcp.tool.badge.destructive" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%d of %d tools enabled"
+            "value" : "Destructive"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Включено инструментов: %d из %d"
+            "value" : "Опасный"
+          }
+        }
+      }
+    },
+    "settings.mcp.tool.badge.read_only" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-only"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Только чтение"
           }
         }
       }
@@ -12558,6 +13010,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Обновить инструменты"
+          }
+        }
+      }
+    },
+    "settings.mcp.tools_count" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%d of %d tools enabled"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включено инструментов: %d из %d"
           }
         }
       }
@@ -14092,6 +14561,91 @@
         }
       }
     },
+    "settings.retrieval_model.error.load" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load attachment model setting."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось загрузить настройку модели для вложений."
+          }
+        }
+      }
+    },
+    "settings.retrieval_model.error.save" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not save attachment model."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось сохранить модель для вложений."
+          }
+        }
+      }
+    },
+    "settings.retrieval_model.footer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Used to inspect image, audio, video, and PDF attachments. Choose a multimodal model that supports the file types you upload."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Используется для анализа изображений, аудио, видео и PDF-вложений. Выберите мультимодальную модель с поддержкой нужных типов файлов."
+          }
+        }
+      }
+    },
+    "settings.retrieval_model.saved" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attachment model updated."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Модель для вложений обновлена."
+          }
+        }
+      }
+    },
+    "settings.retrieval_model.unsupported" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This server does not support configuring the attachment model yet. Update your Korgi server to customize it."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот сервер пока не поддерживает настройку модели для вложений. Обновите сервер Korgi, чтобы изменить её."
+          }
+        }
+      }
+    },
     "settings.row.appearance" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14275,6 +14829,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Персона обычных чатов"
+          }
+        }
+      }
+    },
+    "settings.row.retrieval_model" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attachment Model"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Модель для вложений"
           }
         }
       }
@@ -14704,23 +15275,6 @@
         }
       }
     },
-    "settings.usage.range.7d" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "7 Days"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "7 дней"
-          }
-        }
-      }
-    },
     "settings.usage.range.30d" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14734,6 +15288,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "30 дней"
+          }
+        }
+      }
+    },
+    "settings.usage.range.7d" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7 Days"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7 дней"
           }
         }
       }
@@ -15384,9 +15955,6 @@
         }
       }
     },
-    "SOUL.md" : {
-
-    },
     "todo.priority.high" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -15574,9 +16142,8 @@
         }
       }
     },
-    "v%@" : {
-
-    }
+    "v%@" : {},
+    "·" : {}
   },
   "version" : "1.0"
 }
