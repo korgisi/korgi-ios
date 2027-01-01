@@ -101,6 +101,11 @@ struct ChatComposerView: View {
                 pendingAttachmentsStrip
             }
 
+            if let quote = viewModel.replyingToMessage {
+                replyQuoteBanner(quote)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             VStack(spacing: 12) {
                 TextField(
                     "",
@@ -283,6 +288,89 @@ struct ChatComposerView: View {
         .padding(.bottom, 10)
         .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08), value: viewModel.showsDockedTodoStrip)
         .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08), value: viewModel.activeDockedPermissionRequests.first?.id)
+        .animation(reduceMotion ? nil : .spring(duration: 0.22, bounce: 0.08), value: viewModel.replyingToMessage)
+        .onChange(of: viewModel.composerFocusRequestId) { _, _ in
+            if !viewModel.isOffline {
+                isComposerFocused = true
+            }
+        }
+    }
+
+    private func replyQuoteBanner(_ quote: QuotedMessageReference) -> some View {
+        let authorLabel: String = {
+            if quote.role == .user {
+                return NSLocalizedString("chat.quote.author.you", comment: "")
+            }
+            if let name = quote.botName, !name.isEmpty {
+                return name
+            }
+            return NSLocalizedString("chat.quote.author.assistant", comment: "")
+        }()
+
+        return HStack(spacing: 10) {
+            Button {
+                viewModel.scrollToQuotedMessage(id: quote.messageId)
+            } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(KorgiTheme.primary)
+                        .frame(width: 3)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrowshape.turn.up.left.fill")
+                                .font(.caption2)
+                                .foregroundStyle(KorgiTheme.primary)
+                            Text(
+                                String(
+                                    format: NSLocalizedString("chat.quote.replying_to", comment: ""),
+                                    authorLabel
+                                )
+                            )
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textSecondary)
+                            .lineLimit(1)
+                        }
+
+                        if !quote.snippet.isEmpty {
+                            Text(quote.snippet)
+                                .font(.caption)
+                                .foregroundStyle(KorgiTheme.textPrimary)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                if hapticsEnabled {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                }
+                viewModel.dismissReplyQuote()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(KorgiTheme.textSecondary)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(NSLocalizedString("chat.quote.dismiss", comment: ""))
+            .accessibilityIdentifier("chat.quote_dismiss_button")
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.7)
+        )
+        .accessibilityIdentifier("chat.quote_banner")
     }
 
     private var goalModeToggleButton: some View {
@@ -406,6 +494,12 @@ struct ChatComposerView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(KorgiTheme.primarySoft, in: Capsule())
+
+                    if queued.quotedMessage != nil {
+                        Image(systemName: "arrowshape.turn.up.left.fill")
+                            .font(.caption2)
+                            .foregroundStyle(KorgiTheme.textSecondary)
+                    }
 
                     Text(queuedPreviewText(queued))
                         .font(.caption)

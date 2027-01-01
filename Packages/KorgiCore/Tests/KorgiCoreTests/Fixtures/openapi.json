@@ -13865,6 +13865,19 @@
             "title": "Goal",
             "description": "When true, starts a checkpointed autonomous goal using the user's configured Settings caps and streams its first segment.",
             "default": false
+          },
+          "replyToMessageId": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional id of a delivered user or assistant message in this chat that this turn is replying to (quoting).",
+            "title": "Replytomessageid"
           }
         },
         "type": "object",
