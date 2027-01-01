@@ -3713,16 +3713,25 @@ struct KorgiAppTests {
         // If reasoning begins AFTER earlier preamble text, the status ticker reappears with "Thinking…"
         ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"text-end","id":"t1"}"#))
         ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"reasoning-start","id":"r-after"}"#))
+        let thinkingFallback = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(thinkingFallback?.text == "Thinking…")
+        #expect(thinkingFallback?.isThinking == true)
+        #expect(thinkingFallback?.id == "thinking")
+
+        // Streaming reasoning snippet replaces "Thinking…" inline with a stable snippet id
         ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"reasoning-delta","id":"r-after","delta":"Double checking dates."}"#))
         let reasoningAfterText = ChatStatusUpdateFormatter.resolve(
             from: AssistantTurnPresentation.from(streamingTurn: state),
             turn: state
         )
-        #expect(reasoningAfterText?.text == "Thinking…")
-        #expect(reasoningAfterText?.detail == "Double checking dates.")
+        #expect(reasoningAfterText?.text == "Double checking dates.")
         #expect(reasoningAfterText?.isThinking == true)
+        #expect(reasoningAfterText?.id == "thinking.snippet")
 
-        // Elapsed seconds formats header as "Thinking · 4s" with stable transition identity
+        // Elapsed seconds are rendered separately in the ticker, keeping text and id stable
         let reasoningWithElapsed = ChatStatusUpdateFormatter.resolve(
             from: AssistantTurnPresentation.from(streamingTurn: state),
             turn: state,
@@ -3733,10 +3742,20 @@ struct KorgiAppTests {
             turn: state,
             elapsedSeconds: 5
         )
-        #expect(reasoningWithElapsed?.text == "Thinking · 4s")
-        #expect(reasoningWithElapsed?.detail == "Double checking dates.")
-        #expect(reasoningNextTick?.text == "Thinking · 5s")
+        #expect(reasoningWithElapsed?.text == "Double checking dates.")
+        #expect(reasoningNextTick?.text == "Double checking dates.")
         #expect(reasoningWithElapsed?.id == reasoningNextTick?.id)
+
+        // Markdown heading promotes inline with its own transition id so new headings slide in
+        ChatStreamReducer.reduce(&state, chunk: try StreamChunk.decode(from: #"{"type":"reasoning-delta","id":"r-after","delta":"\n\n**Checking links**\nStripping params."}"#))
+        let reasoningHeading = ChatStatusUpdateFormatter.resolve(
+            from: AssistantTurnPresentation.from(streamingTurn: state),
+            turn: state
+        )
+        #expect(reasoningHeading?.text == "Checking links")
+        #expect(reasoningHeading?.isThinking == true)
+        #expect(reasoningHeading?.id == "thinking.headline:Checking links")
+        #expect(reasoningHeading?.id != reasoningAfterText?.id)
 
         // Once reasoning ends and answer text starts streaming, ticker collapses to nil so
         // TurnActivitySummaryLink takes over with "Thought for Xs"
