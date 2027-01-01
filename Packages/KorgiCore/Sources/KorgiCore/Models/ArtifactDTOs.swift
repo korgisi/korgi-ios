@@ -471,7 +471,7 @@ public enum ArtifactSandboxHTMLBuilder {
                 with: "",
                 options: [.regularExpression, .caseInsensitive]
             )
-        let bg = isDarkMode ? "#1E1B1D" : "#FAF8F6"
+        let bg = KorgiPalette.resolved(isDarkMode: isDarkMode).svgCanvasBackground.hex
         return """
         <!doctype html>
         <html>

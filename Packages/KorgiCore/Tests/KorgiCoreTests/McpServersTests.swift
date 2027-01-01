@@ -327,6 +327,82 @@ struct McpServersTests {
         )
     }
 
+    @Test("McpApprovalPolicy decodes known and unknown values and McpToolInfo decodes hints")
+    func mcpApprovalPolicyAndToolHintsDecoding() throws {
+        let decoder = KorgiCoding.makeDecoder()
+        let json = """
+        {
+          "id": "srv-1",
+          "name": "Linear",
+          "slug": "linear",
+          "transport": "streamable_http",
+          "url": "https://mcp.linear.app/mcp",
+          "headers": {},
+          "enabled": true,
+          "authType": "oauth",
+          "authState": "authenticated",
+          "approvalPolicy": "future_policy",
+          "status": "connected",
+          "createdAt": "2026-12-04T10:00:00Z",
+          "updatedAt": "2026-12-04T10:00:00Z"
+        }
+        """
+        let server = try decoder.decode(McpServerResponse.self, from: Data(json.utf8))
+        #expect(server.approvalPolicy == .unknown("future_policy"))
+        #expect(server.withApprovalPolicy(.allow).approvalPolicy == .allow)
+
+        let toolJSON = """
+        {
+          "name": "delete_issue",
+          "namespacedName": "mcp__linear__delete_issue",
+          "enabled": true,
+          "readOnly": false,
+          "destructive": true
+        }
+        """
+        let tool = try decoder.decode(McpToolInfo.self, from: Data(toolJSON.utf8))
+        #expect(!tool.readOnly)
+        #expect(tool.destructive)
+
+        let allowServer = server.withApprovalPolicy(.allow)
+        let updatedCounts = allowServer.updatingToolCounts(from: [tool])
+        #expect(updatedCounts.approvalPolicy == .allow)
+        #expect(updatedCounts.hasApprovalPolicy)
+        #expect(updatedCounts.toolCount == 1)
+        #expect(updatedCounts.enabledToolCount == 1)
+
+        let legacyServerJSON = """
+        {
+          "id": "srv-legacy",
+          "name": "Legacy",
+          "slug": "legacy",
+          "transport": "streamable_http",
+          "url": "https://mcp.example.com/mcp",
+          "headers": {},
+          "enabled": true,
+          "authType": "none",
+          "authState": "none",
+          "status": "connected",
+          "createdAt": "2026-12-04T10:00:00Z",
+          "updatedAt": "2026-12-04T10:00:00Z"
+        }
+        """
+        let legacyServer = try decoder.decode(McpServerResponse.self, from: Data(legacyServerJSON.utf8))
+        #expect(!legacyServer.hasApprovalPolicy)
+        #expect(legacyServer.approvalPolicy == .auto)
+
+        let legacyFeatures = try decoder.decode(
+            ServerFeatures.self,
+            from: Data(#"{"push":true,"mcp":true}"#.utf8)
+        )
+        #expect(!legacyFeatures.mcpApproval)
+        let modernFeatures = try decoder.decode(
+            ServerFeatures.self,
+            from: Data(#"{"push":true,"mcp":true,"mcpApproval":true}"#.utf8)
+        )
+        #expect(modernFeatures.mcpApproval)
+    }
+
     private static func readBody(from request: URLRequest) -> Data? {
         if let body = request.httpBody {
             return body

@@ -471,6 +471,32 @@ struct BotsTests {
         )
     }
 
+    @Test("BotDraft does not re-grant revoked MCP approvals on unrelated edits")
+    func botDraftDoesNotRegrantRevokedMcpApprovals() {
+        let initialBot = BotSummary(
+            id: "bot-1",
+            name: "Ops Bot",
+            approvedMcpServerIds: ["srv-1", "srv-2"]
+        )
+        var draft = BotDraft(bot: initialBot)
+        draft.name = "Ops Bot Renamed"
+
+        // Simulate server state where approvals were revoked elsewhere before saving.
+        let refreshedBot = BotSummary(
+            id: "bot-1",
+            name: "Ops Bot",
+            approvedMcpServerIds: []
+        )
+        let unrelatedPatch = draft.toUpdateRequest(from: refreshedBot)
+        #expect(unrelatedPatch.name == .set("Ops Bot Renamed"))
+        #expect(unrelatedPatch.approvedMcpServerIds == .unchanged)
+
+        // Explicitly resetting approvals in the editor still sends `.set([])`.
+        draft.approvedMcpServerIds = []
+        let resetPatch = draft.toUpdateRequest(from: initialBot)
+        #expect(resetPatch.approvedMcpServerIds == .set([]))
+    }
+
     private static func readBody(from request: URLRequest) -> Data? {
         if let body = request.httpBody {
             return body

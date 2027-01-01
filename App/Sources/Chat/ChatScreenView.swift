@@ -69,6 +69,8 @@ struct ChatScreenView: View {
     @State private var isBottomSnapScheduled: Bool = false
     @State private var isOverscrollClampScheduled: Bool = false
     @State private var isPendingScrollScheduled: Bool = false
+    @State private var isRestoringOlderPageAnchor: Bool = false
+    @State private var olderPageAnchorMessageId: String?
     @State private var hasConsumedCustomScrollTarget: Bool = false
     @State private var scrollStateChatId: String?
     @State private var initialScrolledChatId: String?
@@ -690,6 +692,10 @@ struct ChatScreenView: View {
                             .frame(height: 1)
                             .id(goalBannerAnchorID)
 
+                        if viewModel.hasMoreMessages {
+                            olderMessagesHeader(proxy: proxy)
+                        }
+
                         ForEach(viewModel.visibleStoredMessages) { message in
                             let answeredUI = viewModel.answeredOpenUIRequests(for: message)
                             if !answeredUI.isEmpty {
@@ -855,13 +861,13 @@ struct ChatScreenView: View {
                             .id("streaming-assistant-turn")
                         }
 
-                        let activePendingRequests = viewModel.activeDisplayPendingRequests
-                        if !activePendingRequests.isEmpty {
-                            ForEach(activePendingRequests) { request in
+                        let activeInlineRequests = viewModel.activeInlinePendingRequests
+                        if !activeInlineRequests.isEmpty {
+                            ForEach(activeInlineRequests) { request in
                                 pendingRequestCard(request)
                                     .id(Self.pendingRequestAnchorID(for: request.id))
                             }
-                        } else if viewModel.waitingInputRunId != nil {
+                        } else if viewModel.waitingInputRunId != nil && !viewModel.showsDockedPermissionCard {
                             waitingInputBanner
                                 .id(waitingInputAnchorID)
                         }
@@ -1014,6 +1020,11 @@ struct ChatScreenView: View {
                         performPendingScrollIfReady(proxy: proxy)
                     }
                 }
+                .onChange(of: viewModel.isLoadingOlderMessages) { _, loading in
+                    if !loading && viewModel.pendingScrollTarget != nil {
+                        performPendingScrollIfReady(proxy: proxy)
+                    }
+                }
                 .onChange(of: viewModel.pendingScrollTarget) { _, target in
                     if target != nil {
                         performPendingScrollIfReady(proxy: proxy)
@@ -1073,6 +1084,8 @@ struct ChatScreenView: View {
         isBottomSnapScheduled = false
         isOverscrollClampScheduled = false
         isPendingScrollScheduled = false
+        isRestoringOlderPageAnchor = false
+        olderPageAnchorMessageId = nil
         fallbackContentHeight = 0
     }
 
@@ -1114,6 +1127,19 @@ struct ChatScreenView: View {
 
         if viewModel.pendingScrollTarget != nil {
             schedulePendingScroll(proxy: proxy)
+            return
+        }
+
+        if new.isNearTop,
+           !isRestoringOlderPageAnchor,
+           initialScrolledChatId == viewModel.chatId,
+           viewModel.hasLoadedChatFromServer,
+           viewModel.hasMoreMessages,
+           !viewModel.isLoadingOlderMessages,
+           viewModel.olderMessagesError == nil,
+           !viewModel.isOffline
+        {
+            triggerLoadOlderMessages(proxy: proxy)
             return
         }
 
@@ -1287,7 +1313,26 @@ struct ChatScreenView: View {
                 proxy.scrollTo(goalBannerAnchorID, anchor: .top)
             }
         case .pendingRequest(let requestId):
-            let visibleRequests = viewModel.displayPendingRequests
+            let dockedPermissions = viewModel.activeDockedPermissionRequests
+            if let requestId, dockedPermissions.contains(where: { $0.id == requestId }) {
+                _ = viewModel.consumePendingScrollTarget()
+                viewModel.selectDockedPermissionRequest(requestId)
+                viewModel.highlightPendingRequest(requestId)
+                initialScrolledChatId = viewModel.chatId
+                hasConsumedCustomScrollTarget = true
+                shouldAutoFollowStream = false
+                return
+            }
+            if requestId == nil, let firstDocked = dockedPermissions.first {
+                _ = viewModel.consumePendingScrollTarget()
+                viewModel.selectDockedPermissionRequest(firstDocked.id)
+                viewModel.highlightPendingRequest(firstDocked.id)
+                initialScrolledChatId = viewModel.chatId
+                hasConsumedCustomScrollTarget = true
+                shouldAutoFollowStream = false
+                return
+            }
+            let visibleRequests = viewModel.activeInlinePendingRequests
             if let requestId, viewModel.renderedRequestCardIds.contains(requestId) {
                 _ = viewModel.consumePendingScrollTarget()
                 viewModel.highlightPendingRequest(requestId)
@@ -1332,13 +1377,119 @@ struct ChatScreenView: View {
                     }
                 }
             } else if viewModel.hasLoadedChatFromServer && !viewModel.isLoadingChat {
-                _ = viewModel.consumePendingScrollTarget()
-                initialScrolledChatId = viewModel.chatId
-                hasConsumedCustomScrollTarget = false
-                shouldAutoFollowStream = true
-                if isContentOverflowing {
-                    scrollToBottom(proxy: proxy, animated: true)
+                if viewModel.hasMoreMessages && !viewModel.isOffline && viewModel.olderMessagesError == nil {
+                    if !viewModel.isLoadingOlderMessages {
+                        Task {
+                            await viewModel.loadOlderMessagesUntil(messageId: messageId)
+                        }
+                    }
+                } else if !viewModel.isLoadingOlderMessages {
+                    _ = viewModel.consumePendingScrollTarget()
+                    initialScrolledChatId = viewModel.chatId
+                    hasConsumedCustomScrollTarget = false
+                    shouldAutoFollowStream = true
+                    if isContentOverflowing {
+                        scrollToBottom(proxy: proxy, animated: true)
+                    }
                 }
+            }
+        }
+    }
+
+    // MARK: - Older Messages Pagination
+
+    @ViewBuilder
+    private func olderMessagesHeader(proxy: ScrollViewProxy) -> some View {
+        HStack {
+            Spacer()
+            if viewModel.isLoadingOlderMessages {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(KorgiTheme.primary)
+                    .padding(.vertical, 8)
+            } else if let errorText = viewModel.olderMessagesError {
+                HStack(spacing: 8) {
+                    Text(errorText)
+                        .font(.caption)
+                        .foregroundStyle(KorgiTheme.textSecondary)
+                    Button(NSLocalizedString("chat.error.retry", comment: "")) {
+                        triggerLoadOlderMessages(proxy: proxy)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(KorgiTheme.primary)
+                    .disabled(viewModel.isOffline)
+                }
+                .padding(.vertical, 6)
+            } else if !viewModel.isOffline && !isContentOverflowing {
+                Button(NSLocalizedString("chat.pagination.load_earlier", comment: "")) {
+                    triggerLoadOlderMessages(proxy: proxy)
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(KorgiTheme.textSecondary)
+                .padding(.vertical, 6)
+            } else {
+                Color.clear
+                    .frame(height: 1)
+                    .onAppear {
+                        if #unavailable(iOS 18.0) {
+                            guard !isRestoringOlderPageAnchor,
+                                  initialScrolledChatId == viewModel.chatId,
+                                  viewModel.hasLoadedChatFromServer,
+                                  isContentOverflowing,
+                                  !shouldAutoFollowStream
+                            else {
+                                return
+                            }
+                            triggerLoadOlderMessages(proxy: proxy)
+                        }
+                    }
+            }
+            Spacer()
+        }
+    }
+
+    private func triggerLoadOlderMessages(proxy: ScrollViewProxy) {
+        guard viewModel.hasMoreMessages,
+              !viewModel.isLoadingOlderMessages,
+              !viewModel.isOffline
+        else {
+            return
+        }
+        let anchorId = viewModel.visibleStoredMessages.first?.id
+        let targetChatId = viewModel.chatId
+        olderPageAnchorMessageId = anchorId
+        isRestoringOlderPageAnchor = true
+        shouldAutoFollowStream = false
+
+        Task {
+            let loaded = await viewModel.loadOlderMessages()
+            guard viewModel.chatId == targetChatId else {
+                isRestoringOlderPageAnchor = false
+                olderPageAnchorMessageId = nil
+                return
+            }
+            if loaded,
+               let anchorId,
+               viewModel.visibleStoredMessages.first?.id != anchorId
+            {
+                proxy.scrollTo(anchorId, anchor: .top)
+                DispatchQueue.main.async {
+                    guard viewModel.chatId == targetChatId else {
+                        isRestoringOlderPageAnchor = false
+                        olderPageAnchorMessageId = nil
+                        return
+                    }
+                    proxy.scrollTo(anchorId, anchor: .top)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        if olderPageAnchorMessageId == anchorId {
+                            isRestoringOlderPageAnchor = false
+                            olderPageAnchorMessageId = nil
+                        }
+                    }
+                }
+            } else {
+                isRestoringOlderPageAnchor = false
+                olderPageAnchorMessageId = nil
             }
         }
     }
@@ -1523,6 +1674,7 @@ struct ChatScrollMetrics: Equatable {
     let roundedContentHeight: Int
     let roundedBottomInset: Int
     let isOverflowing: Bool
+    let isNearTop: Bool
     let isNearBottom: Bool
     let needsBottomSnap: Bool
     let isOverscrolledPastBottom: Bool
@@ -1540,6 +1692,7 @@ struct ChatScrollMetrics: Equatable {
             roundedContentHeight: Int(geometry.contentSize.height.rounded()),
             roundedBottomInset: Int(geometry.contentInsets.bottom.rounded()),
             isOverflowing: isOverflowing,
+            isNearTop: isOverflowing && scrolledY <= 180,
             isNearBottom: !isOverflowing || distanceFromBottom <= 48,
             needsBottomSnap: isOverflowing && distanceFromBottom > 4,
             isOverscrolledPastBottom: viewportHeight > 0 && overscrollPastBottom > 4

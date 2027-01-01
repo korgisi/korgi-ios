@@ -18,6 +18,7 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let avatar: String?
     public let persona: String?
     public let defaultModelId: String?
+    public let approvedMcpServerIds: [String]
     public let unreadNotificationCount: Int
     public let waitingRunId: String?
     public let activeGoalStatus: String?
@@ -46,6 +47,7 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
         avatar: String? = nil,
         persona: String? = nil,
         defaultModelId: String? = nil,
+        approvedMcpServerIds: [String] = [],
         unreadNotificationCount: Int = 0,
         waitingRunId: String? = nil,
         activeGoalStatus: String? = nil,
@@ -61,6 +63,7 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.avatar = avatar
         self.persona = persona
         self.defaultModelId = defaultModelId
+        self.approvedMcpServerIds = approvedMcpServerIds
         self.unreadNotificationCount = max(0, unreadNotificationCount)
         self.waitingRunId = waitingRunId
         self.activeGoalStatus = activeGoalStatus
@@ -99,6 +102,7 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
         case avatar
         case persona
         case defaultModelId
+        case approvedMcpServerIds
         case unreadNotificationCount
         case waitingRunId
         case activeGoalStatus
@@ -123,6 +127,7 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
         self.avatar = try container.decodeIfPresent(String.self, forKey: .avatar)
         self.persona = try container.decodeIfPresent(String.self, forKey: .persona)
         self.defaultModelId = try container.decodeIfPresent(String.self, forKey: .defaultModelId)
+        self.approvedMcpServerIds = try container.decodeIfPresent([String].self, forKey: .approvedMcpServerIds) ?? []
         self.unreadNotificationCount = max(
             0,
             try container.decodeIfPresent(Int.self, forKey: .unreadNotificationCount) ?? 0
@@ -143,6 +148,7 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
         try container.encodeIfPresent(avatar, forKey: .avatar)
         try container.encodeIfPresent(persona, forKey: .persona)
         try container.encodeIfPresent(defaultModelId, forKey: .defaultModelId)
+        try container.encode(approvedMcpServerIds, forKey: .approvedMcpServerIds)
         try container.encode(unreadNotificationCount, forKey: .unreadNotificationCount)
         try container.encodeIfPresent(waitingRunId, forKey: .waitingRunId)
         try container.encodeIfPresent(activeGoalStatus, forKey: .activeGoalStatus)
@@ -165,6 +171,7 @@ public struct BotSummary: Equatable, Hashable, Sendable, Codable, Identifiable {
             avatar: avatar,
             persona: persona,
             defaultModelId: defaultModelId,
+            approvedMcpServerIds: approvedMcpServerIds,
             unreadNotificationCount: unreadNotificationCount ?? self.unreadNotificationCount,
             waitingRunId: waitingRunId ?? self.waitingRunId,
             activeGoalStatus: activeGoalStatus ?? self.activeGoalStatus,
@@ -207,19 +214,22 @@ public struct UpdateBotRequest: Equatable, Hashable, Sendable, Encodable {
     public let avatar: PatchValue<String>
     public let persona: PatchValue<String>
     public let defaultModelId: PatchValue<String>
+    public let approvedMcpServerIds: PatchValue<[String]>
 
     public init(
         name: PatchValue<String> = .unchanged,
         description: PatchValue<String> = .unchanged,
         avatar: PatchValue<String> = .unchanged,
         persona: PatchValue<String> = .unchanged,
-        defaultModelId: PatchValue<String> = .unchanged
+        defaultModelId: PatchValue<String> = .unchanged,
+        approvedMcpServerIds: PatchValue<[String]> = .unchanged
     ) {
         self.name = name
         self.description = description
         self.avatar = avatar
         self.persona = persona
         self.defaultModelId = defaultModelId
+        self.approvedMcpServerIds = approvedMcpServerIds
     }
 
     public var isEmpty: Bool {
@@ -228,6 +238,7 @@ public struct UpdateBotRequest: Equatable, Hashable, Sendable, Encodable {
             && avatar == .unchanged
             && persona == .unchanged
             && defaultModelId == .unchanged
+            && approvedMcpServerIds == .unchanged
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -236,12 +247,13 @@ public struct UpdateBotRequest: Equatable, Hashable, Sendable, Encodable {
         case avatar
         case persona
         case defaultModelId
+        case approvedMcpServerIds
     }
 
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
 
-        func encodePatch(_ patch: PatchValue<String>, forKey key: CodingKeys) throws {
+        func encodePatch<T: Encodable>(_ patch: PatchValue<T>, forKey key: CodingKeys) throws {
             switch patch {
             case .unchanged:
                 break
@@ -257,6 +269,7 @@ public struct UpdateBotRequest: Equatable, Hashable, Sendable, Encodable {
         try encodePatch(avatar, forKey: .avatar)
         try encodePatch(persona, forKey: .persona)
         try encodePatch(defaultModelId, forKey: .defaultModelId)
+        try encodePatch(approvedMcpServerIds, forKey: .approvedMcpServerIds)
     }
 }
 
@@ -277,19 +290,24 @@ public struct BotDraft: Equatable, Hashable, Sendable {
     public var avatar: String
     public var persona: String
     public var defaultModelId: String?
+    public var approvedMcpServerIds: [String]
+    private let initialApprovedMcpServerIds: [String]
 
     public init(
         name: String = "",
         description: String = "",
         avatar: String = BotAvatarRecipe.default.serialized,
         persona: String = "",
-        defaultModelId: String? = nil
+        defaultModelId: String? = nil,
+        approvedMcpServerIds: [String] = []
     ) {
         self.name = name
         self.description = description
         self.avatar = avatar
         self.persona = persona
         self.defaultModelId = defaultModelId
+        self.approvedMcpServerIds = approvedMcpServerIds
+        self.initialApprovedMcpServerIds = approvedMcpServerIds
     }
 
     public init(bot: BotSummary) {
@@ -298,6 +316,8 @@ public struct BotDraft: Equatable, Hashable, Sendable {
         self.avatar = bot.avatar ?? ""
         self.persona = bot.persona ?? ""
         self.defaultModelId = bot.defaultModelId
+        self.approvedMcpServerIds = bot.approvedMcpServerIds
+        self.initialApprovedMcpServerIds = bot.approvedMcpServerIds
     }
 
     public var trimmedName: String {
@@ -402,12 +422,17 @@ public struct BotDraft: Equatable, Hashable, Sendable {
         let effectiveOriginalModel = (originalModel?.isEmpty == false) ? originalModel : nil
         let modelPatch = Self.optionalPatch(from: effectiveOriginalModel, to: normalizedDefaultModelId)
 
+        let approvedMcpPatch: PatchValue<[String]> = approvedMcpServerIds == initialApprovedMcpServerIds
+            ? .unchanged
+            : .set(approvedMcpServerIds)
+
         return UpdateBotRequest(
             name: namePatch,
             description: descPatch,
             avatar: avatarPatch,
             persona: personaPatch,
-            defaultModelId: modelPatch
+            defaultModelId: modelPatch,
+            approvedMcpServerIds: approvedMcpPatch
         )
     }
 

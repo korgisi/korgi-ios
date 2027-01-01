@@ -20,7 +20,7 @@ public enum UserSettingsLimits {
     public static let maxPasswordLength: Int = 256
 }
 
-/// Effective default Goal mode caps and per-turn run limits
+/// Effective default Goal mode caps, per-turn run limits, and retrieval model
 /// (user overrides falling back to server env defaults) (`GET / PATCH /api/v1/settings`).
 public struct UserSettings: Equatable, Hashable, Sendable, Codable {
     public let goalMaxCostUsd: Double
@@ -28,19 +28,36 @@ public struct UserSettings: Equatable, Hashable, Sendable, Codable {
     public let goalMaxDurationSeconds: Int
     public let runMaxSteps: Int
     public let runMaxCostUsd: Double
+    public let retrievalModel: String?
+    public let defaultRetrievalModel: String?
 
     public init(
         goalMaxCostUsd: Double,
         goalMaxSteps: Int,
         goalMaxDurationSeconds: Int,
         runMaxSteps: Int,
-        runMaxCostUsd: Double
+        runMaxCostUsd: Double,
+        retrievalModel: String? = nil,
+        defaultRetrievalModel: String? = nil
     ) {
         self.goalMaxCostUsd = goalMaxCostUsd
         self.goalMaxSteps = goalMaxSteps
         self.goalMaxDurationSeconds = goalMaxDurationSeconds
         self.runMaxSteps = runMaxSteps
         self.runMaxCostUsd = runMaxCostUsd
+        self.retrievalModel = retrievalModel
+        self.defaultRetrievalModel = defaultRetrievalModel
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.goalMaxCostUsd = try container.decode(Double.self, forKey: .goalMaxCostUsd)
+        self.goalMaxSteps = try container.decode(Int.self, forKey: .goalMaxSteps)
+        self.goalMaxDurationSeconds = try container.decode(Int.self, forKey: .goalMaxDurationSeconds)
+        self.runMaxSteps = try container.decode(Int.self, forKey: .runMaxSteps)
+        self.runMaxCostUsd = try container.decode(Double.self, forKey: .runMaxCostUsd)
+        self.retrievalModel = try container.decodeIfPresent(String.self, forKey: .retrievalModel)
+        self.defaultRetrievalModel = try container.decodeIfPresent(String.self, forKey: .defaultRetrievalModel)
     }
 }
 
@@ -59,19 +76,22 @@ public struct UpdateUserSettingsRequest: Equatable, Hashable, Sendable, Encodabl
     public let goalMaxDurationSeconds: PatchValue<Int>
     public let runMaxSteps: PatchValue<Int>
     public let runMaxCostUsd: PatchValue<Double>
+    public let retrievalModel: PatchValue<String>
 
     public init(
         goalMaxCostUsd: PatchValue<Double> = .unchanged,
         goalMaxSteps: PatchValue<Int> = .unchanged,
         goalMaxDurationSeconds: PatchValue<Int> = .unchanged,
         runMaxSteps: PatchValue<Int> = .unchanged,
-        runMaxCostUsd: PatchValue<Double> = .unchanged
+        runMaxCostUsd: PatchValue<Double> = .unchanged,
+        retrievalModel: PatchValue<String> = .unchanged
     ) {
         self.goalMaxCostUsd = goalMaxCostUsd
         self.goalMaxSteps = goalMaxSteps
         self.goalMaxDurationSeconds = goalMaxDurationSeconds
         self.runMaxSteps = runMaxSteps
         self.runMaxCostUsd = runMaxCostUsd
+        self.retrievalModel = retrievalModel
     }
 
     public static var resetAllToDefaults: UpdateUserSettingsRequest {
@@ -90,6 +110,7 @@ public struct UpdateUserSettingsRequest: Equatable, Hashable, Sendable, Encodabl
         case goalMaxDurationSeconds
         case runMaxSteps
         case runMaxCostUsd
+        case retrievalModel
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -99,6 +120,7 @@ public struct UpdateUserSettingsRequest: Equatable, Hashable, Sendable, Encodabl
         try encodePatchValue(goalMaxDurationSeconds, forKey: .goalMaxDurationSeconds, into: &container)
         try encodePatchValue(runMaxSteps, forKey: .runMaxSteps, into: &container)
         try encodePatchValue(runMaxCostUsd, forKey: .runMaxCostUsd, into: &container)
+        try encodePatchValue(retrievalModel, forKey: .retrievalModel, into: &container)
     }
 
     private func encodePatchValue<Value: Encodable>(
