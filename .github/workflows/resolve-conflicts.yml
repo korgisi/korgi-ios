@@ -43,6 +43,10 @@ jobs:
               sleep 10
             done
             [ "$state" = "CONFLICTING" ] || continue
+            if gh pr view "$pr" --json labels --jq '.labels[].name' | grep -qx needs-human-decision; then
+              echo "PR #$pr waits for a human decision"
+              continue
+            fi
 
             head_sha=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
             marker="<!-- copilot-conflict-resolution head=${head_sha} base=${BASE_SHA} -->"
@@ -57,6 +61,7 @@ jobs:
           - Never resolve \`Korgi.xcodeproj\` by hand: resolve \`project.yml\`, then run \`xcodegen generate\`.
           - Keep the hard invariants in AGENTS.md (Keychain-only secrets, transactional optimistic updates, \`.unknown\` enum fallbacks).
           - Do not reference ticket keys in code or comments.
+          - If resolving needs a human decision (both sides change the same behaviour incompatibly, intent is unclear, an API contract or persistence choice, or tests fail after a reasonable resolution), do NOT guess and do NOT push a partial resolution. Post a comment that contains the exact text \`<!-- copilot-needs-human -->\` and explains (1) which files and hunks conflict, (2) why it could not be resolved automatically, and (3) the concrete options a human must choose between, with your recommendation.
           - Run \`cd Packages/KorgiCore && swift test\` (and \`Packages/KorgiPersistence\` if touched) before finishing.
 
           ${marker}"
