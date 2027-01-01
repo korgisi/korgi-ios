@@ -179,6 +179,26 @@ struct OpenUIAndHighlightingTests {
         #expect(!encoded.contains("secret123"))
         #expect(!encoded.contains("signature=abc"))
         #expect(encoded.contains("https://korgi.si/docs.") || encoded.contains("https:\\/\\/korgi.si\\/docs."))
+
+        let scheduledFor = Date(timeIntervalSince1970: 1_893_456_000)
+        let createdAt = Date(timeIntervalSince1970: 1_796_400_000)
+        let followUp = PendingFollowUp(
+            jobId: "fu-sanitize-1",
+            chatId: "chat-1",
+            title: "Check https://bucket.s3.amazonaws.com/uploads/f.pdf?X-Amz-Signature=secret999 and https://korgi.si/status",
+            scheduledFor: scheduledFor,
+            timezone: "UTC",
+            createdAt: createdAt
+        )
+        let sanitizedFollowUp = SignedURLSanitizer.sanitize(followUp)
+        #expect(sanitizedFollowUp.jobId == "fu-sanitize-1")
+        #expect(sanitizedFollowUp.chatId == "chat-1")
+        #expect(sanitizedFollowUp.scheduledFor == scheduledFor)
+        #expect(sanitizedFollowUp.timezone == "UTC")
+        #expect(sanitizedFollowUp.createdAt == createdAt)
+        #expect(!sanitizedFollowUp.title.contains("X-Amz-Signature"))
+        #expect(!sanitizedFollowUp.title.contains("secret999"))
+        #expect(sanitizedFollowUp.title.contains("https://korgi.si/status"))
     }
 
     @Test("SyntaxHighlighter preserves exact source text across languages and incomplete streaming fences")

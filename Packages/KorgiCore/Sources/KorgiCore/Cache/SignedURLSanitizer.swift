@@ -37,9 +37,21 @@ public enum SignedURLSanitizer {
             pendingRequests: chat.pendingRequests.map(sanitize),
             answeredRequests: chat.answeredRequests.map(sanitize),
             queuedMessages: chat.queuedMessages.map(sanitize),
+            pendingFollowUps: chat.pendingFollowUps.map(sanitize),
             todos: chat.todos,
             artifacts: chat.artifacts.map(sanitize),
             activeGoal: chat.activeGoal
+        )
+    }
+
+    public static func sanitize(_ followUp: PendingFollowUp) -> PendingFollowUp {
+        PendingFollowUp(
+            jobId: followUp.jobId,
+            chatId: followUp.chatId,
+            title: redactEmbeddedSignedURLs(followUp.title),
+            scheduledFor: followUp.scheduledFor,
+            timezone: followUp.timezone,
+            createdAt: followUp.createdAt
         )
     }
 
