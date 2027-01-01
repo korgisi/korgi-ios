@@ -1950,13 +1950,21 @@ final class ChatViewModel {
     }
 
     func scrollToQuotedMessage(id messageId: String) {
-        guard visibleStoredMessages.contains(where: { $0.id == messageId }) else {
+        if visibleStoredMessages.contains(where: { $0.id == messageId }) {
+            applyScrollTarget(.message(messageId: messageId))
+            return
+        }
+        let canLoadOlder = !hasLoadedChatFromServer
+            || isLoadingChat
+            || (hasMoreMessages && !isOffline)
+        guard canLoadOlder else {
             showToast(
                 NSLocalizedString("chat.quote.message_unavailable", comment: ""),
                 systemImage: "info.circle"
             )
             return
         }
+        olderMessagesError = nil
         applyScrollTarget(.message(messageId: messageId))
     }
 
