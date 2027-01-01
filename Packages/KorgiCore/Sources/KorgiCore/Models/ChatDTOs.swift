@@ -717,6 +717,91 @@ public struct ChatSummary: Equatable, Hashable, Sendable, Codable, Identifiable 
     }
 }
 
+public struct QuotedMessageReference: Equatable, Hashable, Sendable, Codable {
+    public static let dataPartType = "data-quote"
+    public static let maxSnippetCharacters = 240
+
+    public let messageId: String
+    public let role: MessageRole
+    public let botId: String?
+    public let botName: String?
+    public let snippet: String
+
+    public init(
+        messageId: String,
+        role: MessageRole,
+        botId: String? = nil,
+        botName: String? = nil,
+        snippet: String
+    ) {
+        self.messageId = messageId
+        self.role = role
+        self.botId = botId
+        self.botName = botName
+        self.snippet = snippet
+    }
+
+    public func toDataPart() -> MessagePart.DataPart {
+        var payload: [String: JSONValue] = [
+            "messageId": .string(messageId),
+            "role": .string(role.rawValue),
+            "snippet": .string(snippet),
+        ]
+        if let botId, !botId.isEmpty {
+            payload["botId"] = .string(botId)
+        }
+        if let botName, !botName.isEmpty {
+            payload["botName"] = .string(botName)
+        }
+        return MessagePart.DataPart(type: Self.dataPartType, data: .object(payload))
+    }
+
+    public static func from(dataPart: MessagePart.DataPart) -> QuotedMessageReference? {
+        guard dataPart.type == Self.dataPartType,
+              case .object(let dict) = dataPart.data,
+              let messageId = dict["messageId"]?.stringValue,
+              !messageId.isEmpty
+        else {
+            return nil
+        }
+        let roleRaw = dict["role"]?.stringValue ?? "assistant"
+        let snippet = dict["snippet"]?.stringValue ?? ""
+        let botId = dict["botId"]?.stringValue
+        let botName = dict["botName"]?.stringValue
+        return QuotedMessageReference(
+            messageId: messageId,
+            role: MessageRole(rawValue: roleRaw),
+            botId: botId,
+            botName: botName,
+            snippet: snippet
+        )
+    }
+
+    public static func extract(from parts: [MessagePart]) -> QuotedMessageReference? {
+        for part in parts {
+            if case .data(let dataPart) = part,
+               let quote = QuotedMessageReference.from(dataPart: dataPart)
+            {
+                return quote
+            }
+        }
+        return nil
+    }
+
+    public static func normalizedSnippet(from text: String) -> String {
+        let collapsed = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard collapsed.count > maxSnippetCharacters else {
+            return collapsed
+        }
+        let prefix = String(collapsed.prefix(maxSnippetCharacters - 1))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return prefix + "…"
+    }
+}
+
 public struct ChatMessage: Equatable, Hashable, Sendable, Codable, Identifiable {
     public let id: String
     public let role: MessageRole
@@ -726,6 +811,10 @@ public struct ChatMessage: Equatable, Hashable, Sendable, Codable, Identifiable 
     public let isForked: Bool
     public let createdAt: Date?
     public let bookmarkedAt: Date?
+
+    public var quotedMessage: QuotedMessageReference? {
+        QuotedMessageReference.extract(from: parts)
+    }
 
     public init(
         id: String,
@@ -755,6 +844,10 @@ public struct QueuedMessage: Equatable, Hashable, Sendable, Codable, Identifiabl
     public let mode: QueueMode
     public let parts: [MessagePart]
     public let createdAt: Date
+
+    public var quotedMessage: QuotedMessageReference? {
+        QuotedMessageReference.extract(from: parts)
+    }
 
     public init(
         id: String,
@@ -954,6 +1047,7 @@ public struct SendMessageRequest: Equatable, Hashable, Sendable, Codable {
     public let mode: QueueMode
     public let botId: String?
     public let goal: Bool?
+    public let replyToMessageId: String?
 
     public init(
         message: UiMessage,
@@ -961,7 +1055,8 @@ public struct SendMessageRequest: Equatable, Hashable, Sendable, Codable {
         isIncognito: Bool = false,
         mode: QueueMode = .steer,
         botId: String? = nil,
-        goal: Bool? = nil
+        goal: Bool? = nil,
+        replyToMessageId: String? = nil
     ) {
         self.message = message
         self.modelId = modelId
@@ -969,6 +1064,7 @@ public struct SendMessageRequest: Equatable, Hashable, Sendable, Codable {
         self.mode = mode
         self.botId = botId
         self.goal = goal
+        self.replyToMessageId = replyToMessageId
     }
 }
 

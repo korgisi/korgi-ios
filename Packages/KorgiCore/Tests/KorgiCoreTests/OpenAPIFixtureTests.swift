@@ -547,4 +547,46 @@ struct OpenAPIFixtureTests {
         )
         try assertEncodedObjectContainsRequiredKeys(updateBot, schemaName: "UpdateBotRequest")
     }
+
+    @Test("Quote-reply data part and SendMessageRequest.replyToMessageId round-trip")
+    func quoteReplyRoundTrip() throws {
+        let sendSchema = try #require(openAPISchemas["SendMessageRequest"])
+        let sendProps = try #require(sendSchema["properties"] as? [String: Any])
+        #expect(sendProps["replyToMessageId"] != nil)
+
+        let quote = QuotedMessageReference(
+            messageId: "msg-target-1",
+            role: .assistant,
+            botId: "bot-1",
+            botName: "Coder",
+            snippet: QuotedMessageReference.normalizedSnippet(from: "Step 1: build\nStep 2: test")
+        )
+        let sendRequest = SendMessageRequest(
+            message: UiMessage(id: "u-1", parts: [.text(.init(text: "Explain step 2"))]),
+            replyToMessageId: quote.messageId
+        )
+        try assertEncodedObjectContainsRequiredKeys(sendRequest, schemaName: "SendMessageRequest")
+        let encoded = try KorgiCoding.makeEncoder().encode(sendRequest)
+        let decodedRequest = try KorgiCoding.makeDecoder().decode(SendMessageRequest.self, from: encoded)
+        #expect(decodedRequest.replyToMessageId == "msg-target-1")
+
+        let msg = ChatMessage(
+            id: "u-1",
+            role: .user,
+            parts: [.text(.init(text: "Explain step 2")), .data(quote.toDataPart())]
+        )
+        let msgData = try KorgiCoding.makeEncoder().encode(msg)
+        let decodedMsg = try KorgiCoding.makeDecoder().decode(ChatMessage.self, from: msgData)
+        #expect(decodedMsg.quotedMessage == quote)
+
+        let queued = QueuedMessage(
+            id: "u-2",
+            chatId: "chat-1",
+            runId: "run-1",
+            mode: .steer,
+            parts: [.text(.init(text: "Steer with quote")), .data(quote.toDataPart())],
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        #expect(queued.quotedMessage == quote)
+    }
 }

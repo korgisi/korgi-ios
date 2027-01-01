@@ -707,12 +707,25 @@ struct ChatScreenView: View {
                                 isIncognito: viewModel.isIncognito,
                                 showAssistantActions: viewModel.shouldShowAssistantActions(for: message),
                                 isOffline: viewModel.isOffline,
+                                canReply: viewModel.canReply(message: message),
                                 canRetry: viewModel.canRetry(message: message),
                                 canBranch: viewModel.canBranch(message: message),
                                 canInspectRun: viewModel.canInspectRun(for: message),
                                 isBranching: viewModel.isBranching,
                                 thoughtDurationSeconds: viewModel.thoughtDurationSeconds(for: message),
                                 failedTurnErrorText: viewModel.failedTurnErrorText(for: message),
+                                onReplyMessage: { msg in
+                                    if hapticsEnabled {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    }
+                                    viewModel.beginReply(to: msg)
+                                },
+                                onTapQuotedMessage: { messageId in
+                                    if hapticsEnabled {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    }
+                                    viewModel.scrollToQuotedMessage(id: messageId)
+                                },
                                 onCopyMessage: { msg in
                                     let text = msg.plainTextContent
                                     guard !text.isEmpty else { return }

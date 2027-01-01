@@ -13,12 +13,15 @@ struct StoredMessageRow: View {
     var showAssistantActions: Bool = false
     var showInlineTodos: Bool = false
     var isOffline: Bool = false
+    var canReply: Bool = false
     var canRetry: Bool = false
     var canBranch: Bool = false
     var canInspectRun: Bool = false
     var isBranching: Bool = false
     var thoughtDurationSeconds: Int? = nil
     var failedTurnErrorText: String? = nil
+    var onReplyMessage: ((ChatMessage) -> Void)? = nil
+    var onTapQuotedMessage: ((String) -> Void)? = nil
     var onCopyMessage: ((ChatMessage) -> Void)? = nil
     var onSelectText: ((ChatMessage) -> Void)? = nil
     var onRetryMessage: ((ChatMessage) -> Void)? = nil
@@ -43,12 +46,21 @@ struct StoredMessageRow: View {
     // MARK: - User Bubble (Right-Aligned)
 
     private var userBubble: some View {
+        let replyAllowed = canReply && !isOffline && onReplyMessage != nil
         let canCopy = !combinedText.isEmpty && onCopyMessage != nil
         let canSelectText = !combinedText.isEmpty && onSelectText != nil
 
         return HStack {
             Spacer(minLength: 48)
             VStack(alignment: .trailing, spacing: 6) {
+                if let quote = message.quotedMessage {
+                    QuotedMessageBubbleCard(
+                        quote: quote,
+                        knownBots: knownBots,
+                        onTap: { onTapQuotedMessage?(quote.messageId) }
+                    )
+                }
+
                 let attachments = fileAttachments
                 if !attachments.isEmpty {
                     MessageAttachmentsView(
@@ -69,9 +81,11 @@ struct StoredMessageRow: View {
                         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .modifier(
                             UserMessageContextMenuModifier(
-                                enabled: canCopy || canSelectText,
+                                enabled: replyAllowed || canCopy || canSelectText,
+                                canReply: replyAllowed,
                                 canCopy: canCopy,
                                 canSelectText: canSelectText,
+                                onReply: { onReplyMessage?(message) },
                                 onCopy: { onCopyMessage?(message) },
                                 onSelectText: { onSelectText?(message) },
                                 preview: { userContextMenuPreview }
@@ -146,6 +160,7 @@ struct StoredMessageRow: View {
 
     private var assistantMessageView: some View {
         let presentation = AssistantTurnPresentation.from(message: message, knownBots: knownBots)
+        let replyAllowed = showAssistantActions && message.role == .assistant && canReply && !isOffline && onReplyMessage != nil
         let copyAllowed = showAssistantActions && message.role == .assistant && !combinedText.isEmpty && onCopyMessage != nil
         let selectTextAllowed = showAssistantActions && message.role == .assistant && !combinedText.isEmpty && onSelectText != nil
         let retryAllowed = showAssistantActions && message.role == .assistant && canRetry && onRetryMessage != nil
@@ -218,6 +233,7 @@ struct StoredMessageRow: View {
         .modifier(
             AssistantMessageContextMenuModifier(
                 enabled: showAssistantActions && message.role == .assistant,
+                canReply: replyAllowed,
                 canCopy: copyAllowed,
                 canSelectText: selectTextAllowed,
                 canRetry: retryAllowed && !isOffline,
@@ -226,6 +242,7 @@ struct StoredMessageRow: View {
                 canInspectRun: inspectAllowed && !isOffline,
                 canOpenActivity: activityAllowed,
                 isBookmarked: message.isBookmarked,
+                onReply: { onReplyMessage?(message) },
                 onCopy: { onCopyMessage?(message) },
                 onSelectText: { onSelectText?(message) },
                 onRetry: { onRetryMessage?(message) },
@@ -648,18 +665,93 @@ struct MessageContextMenuPreviewCard<Content: View>: View {
     }
 }
 
+private struct QuotedMessageBubbleCard: View {
+    let quote: QuotedMessageReference
+    let knownBots: [BotSummary]
+    let onTap: () -> Void
+
+    private var authorLabel: String {
+        if quote.role == .user {
+            return NSLocalizedString("chat.quote.author.you", comment: "")
+        }
+        if let name = quote.botName, !name.isEmpty {
+            return name
+        }
+        if let botId = quote.botId,
+           let matched = knownBots.first(where: { $0.id == botId })
+        {
+            return matched.name
+        }
+        return NSLocalizedString("chat.quote.author.assistant", comment: "")
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(alignment: .top, spacing: 8) {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(KorgiTheme.primary)
+                    .frame(width: 3)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrowshape.turn.up.left.fill")
+                            .font(.caption2)
+                            .foregroundStyle(KorgiTheme.primary)
+                        Text(authorLabel)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(KorgiTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+
+                    if !quote.snippet.isEmpty {
+                        Text(quote.snippet)
+                            .font(.caption)
+                            .foregroundStyle(KorgiTheme.textPrimary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(KorgiTheme.surfaceSubtle.opacity(0.9), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(KorgiTheme.border.opacity(0.6), lineWidth: 0.6)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            String(
+                format: NSLocalizedString("chat.quote.replying_to", comment: ""),
+                authorLabel
+            )
+        )
+    }
+}
+
 private struct UserMessageContextMenuModifier<Preview: View>: ViewModifier {
     let enabled: Bool
+    let canReply: Bool
     let canCopy: Bool
     let canSelectText: Bool
+    let onReply: () -> Void
     let onCopy: () -> Void
     let onSelectText: () -> Void
     @ViewBuilder let preview: () -> Preview
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if enabled && (canCopy || canSelectText) {
+        if enabled && (canReply || canCopy || canSelectText) {
             content.contextMenu {
+                if canReply {
+                    Button(action: onReply) {
+                        Label(
+                            NSLocalizedString("chat.action.reply", comment: ""),
+                            systemImage: "arrowshape.turn.up.left"
+                        )
+                    }
+                }
                 if canCopy {
                     Button(action: onCopy) {
                         Label(
@@ -687,6 +779,7 @@ private struct UserMessageContextMenuModifier<Preview: View>: ViewModifier {
 
 private struct AssistantMessageContextMenuModifier<Preview: View>: ViewModifier {
     let enabled: Bool
+    let canReply: Bool
     let canCopy: Bool
     let canSelectText: Bool
     let canRetry: Bool
@@ -695,6 +788,7 @@ private struct AssistantMessageContextMenuModifier<Preview: View>: ViewModifier 
     let canInspectRun: Bool
     let canOpenActivity: Bool
     let isBookmarked: Bool
+    let onReply: () -> Void
     let onCopy: () -> Void
     let onSelectText: () -> Void
     let onRetry: () -> Void
@@ -706,8 +800,16 @@ private struct AssistantMessageContextMenuModifier<Preview: View>: ViewModifier 
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if enabled && (canCopy || canSelectText || canRetry || canBranch || canBookmark || canInspectRun || canOpenActivity) {
+        if enabled && (canReply || canCopy || canSelectText || canRetry || canBranch || canBookmark || canInspectRun || canOpenActivity) {
             content.contextMenu {
+                if canReply {
+                    Button(action: onReply) {
+                        Label(
+                            NSLocalizedString("chat.action.reply", comment: ""),
+                            systemImage: "arrowshape.turn.up.left"
+                        )
+                    }
+                }
                 if canCopy {
                     Button(action: onCopy) {
                         Label(
