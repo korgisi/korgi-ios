@@ -71,6 +71,9 @@ public struct StreamingTurnState: Equatable, Hashable, Sendable {
     public var isCompacting: Bool
     public var compactionNoticeVisible: Bool
     public var queuedMessages: [QueuedMessage]
+    public var pendingFollowUps: [PendingFollowUp]
+    public var cancelledFollowUpIds: Set<String>
+    public var hasReceivedFollowUpEvent: Bool
     public var todos: [TodoItem]
     public var hasReceivedTodos: Bool
     public var activeGoal: GoalDetail?
@@ -91,6 +94,9 @@ public struct StreamingTurnState: Equatable, Hashable, Sendable {
         isCompacting: Bool = false,
         compactionNoticeVisible: Bool = false,
         queuedMessages: [QueuedMessage] = [],
+        pendingFollowUps: [PendingFollowUp] = [],
+        cancelledFollowUpIds: Set<String> = [],
+        hasReceivedFollowUpEvent: Bool = false,
         todos: [TodoItem] = [],
         hasReceivedTodos: Bool = false,
         activeGoal: GoalDetail? = nil,
@@ -110,6 +116,9 @@ public struct StreamingTurnState: Equatable, Hashable, Sendable {
         self.isCompacting = isCompacting
         self.compactionNoticeVisible = compactionNoticeVisible
         self.queuedMessages = queuedMessages
+        self.pendingFollowUps = pendingFollowUps
+        self.cancelledFollowUpIds = cancelledFollowUpIds
+        self.hasReceivedFollowUpEvent = hasReceivedFollowUpEvent
         self.todos = todos
         self.hasReceivedTodos = hasReceivedTodos
         self.activeGoal = activeGoal
@@ -318,6 +327,9 @@ public enum ChatStreamReducer {
         case "data-queued-message":
             reduceQueuedMessage(&state, id: id, data: data)
 
+        case "data-follow-up":
+            reduceFollowUp(&state, id: id, data: data)
+
         case "data-todo":
             if let itemsValue = data["todos"] ?? data["items"],
                let encoded = try? KorgiCoding.makeEncoder().encode(itemsValue),
@@ -458,6 +470,46 @@ public enum ChatStreamReducer {
         } else {
             state.queuedMessages.append(item)
         }
+    }
+
+    private static func reduceFollowUp(
+        _ state: inout StreamingTurnState,
+        id: String?,
+        data: JSONValue
+    ) {
+        let action = data["action"]?.stringValue ?? ""
+        let followUpJSON = data["followUp"] ?? data
+        let jobId = followUpJSON["jobId"]?.stringValue
+            ?? data["jobId"]?.stringValue
+            ?? id?.replacingOccurrences(of: "follow-up:", with: "")
+        guard let jobId, !jobId.isEmpty else { return }
+
+        if action == "cancelled" {
+            state.pendingFollowUps.removeAll { $0.jobId == jobId }
+            state.cancelledFollowUpIds.insert(jobId)
+            state.hasReceivedFollowUpEvent = true
+            return
+        }
+
+        guard action == "created" else { return }
+        guard let encoded = try? KorgiCoding.makeEncoder().encode(followUpJSON),
+              let decoded = try? KorgiCoding.makeDecoder().decode(PendingFollowUp.self, from: encoded)
+        else { return }
+
+        state.cancelledFollowUpIds.remove(decoded.jobId)
+
+        if let existing = state.pendingFollowUps.firstIndex(where: { $0.jobId == decoded.jobId }) {
+            state.pendingFollowUps[existing] = decoded
+        } else {
+            state.pendingFollowUps.append(decoded)
+        }
+        state.pendingFollowUps.sort { lhs, rhs in
+            if lhs.scheduledFor != rhs.scheduledFor {
+                return lhs.scheduledFor < rhs.scheduledFor
+            }
+            return lhs.createdAt < rhs.createdAt
+        }
+        state.hasReceivedFollowUpEvent = true
     }
 
     private static func reduceStepMarker(

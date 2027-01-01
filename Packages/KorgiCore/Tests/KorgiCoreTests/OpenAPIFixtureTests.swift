@@ -291,6 +291,16 @@ struct OpenAPIFixtureTests {
               "createdAt": "2026-11-16T18:01:16Z"
             }
           ],
+          "pendingFollowUps": [
+            {
+              "jobId": "fu-1",
+              "chatId": "chat-1",
+              "title": "Check deployment",
+              "scheduledFor": "2026-11-16T20:00:00Z",
+              "timezone": "UTC",
+              "createdAt": "2026-11-16T18:01:17Z"
+            }
+          ],
           "todos": [
             {
               "id": "todo-1",
@@ -309,6 +319,8 @@ struct OpenAPIFixtureTests {
         #expect(detail.messages.count == 2)
         #expect(detail.todos.first?.status == .inProgress)
         #expect(detail.queuedMessages.first?.mode == .steer)
+        #expect(detail.pendingFollowUps.first?.jobId == "fu-1")
+        #expect(detail.pendingFollowUps.first?.title == "Check deployment")
         #expect(detail.pendingRequests.first?.payload["prompt"]?.stringValue == "Proceed?")
 
         let assistant = detail.messages[1]
@@ -340,6 +352,7 @@ struct OpenAPIFixtureTests {
         try assertEncodedObjectContainsRequiredKeys(detail.messages[0], schemaName: "ChatMessage")
         try assertEncodedObjectContainsRequiredKeys(detail.pendingRequests[0], schemaName: "PendingRunRequest")
         try assertEncodedObjectContainsRequiredKeys(detail.queuedMessages[0], schemaName: "QueuedMessage")
+        try assertEncodedObjectContainsRequiredKeys(detail.pendingFollowUps[0], schemaName: "PendingFollowUp")
         try assertEncodedObjectContainsRequiredKeys(detail.todos[0], schemaName: "TodoItem")
     }
 

@@ -4340,6 +4340,40 @@
         }
       }
     },
+    "chat.pagination.load_earlier" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load earlier messages"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загрузить ранние сообщения"
+          }
+        }
+      }
+    },
+    "chat.pagination.load_error" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load earlier messages"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось загрузить ранние сообщения"
+          }
+        }
+      }
+    },
     "chat.follow_up.card.title" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6189,6 +6223,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Коррекция"
+          }
+        }
+      }
+    },
+    "chat.follow_ups.cancel" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel scheduled follow-up"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отменить запланированное напоминание"
+          }
+        }
+      }
+    },
+    "chat.follow_ups.cancel_button" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отменить"
           }
         }
       }

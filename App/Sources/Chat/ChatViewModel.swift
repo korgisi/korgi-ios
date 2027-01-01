@@ -60,6 +60,11 @@ final class ChatViewModel {
     }
 
     private(set) var storedMessages: [ChatMessage] = []
+    private(set) var hasMoreMessages: Bool = false
+    private(set) var nextMessageCursor: String?
+    private(set) var isLoadingOlderMessages: Bool = false
+    private(set) var olderMessagesError: String?
+    private var loadOlderGeneration: Int = 0
     private var pendingUserMessageEntries: [PendingUserMessageEntry] = []
     var pendingUserMessages: [ChatMessage] {
         pendingUserMessageEntries.map(\.message)
@@ -73,6 +78,10 @@ final class ChatViewModel {
         }
     }
     private(set) var queuedMessages: [QueuedMessage] = []
+    private(set) var pendingFollowUps: [PendingFollowUp] = []
+    private var followUpMutationVersion: Int = 0
+    private var pendingCancelledFollowUpIds: Set<String> = []
+    private var confirmedCancelledFollowUpIds: Set<String> = []
     private(set) var todos: [TodoItem] = []
     private(set) var pendingRequests: [PendingRunRequest] = []
     private(set) var storedAnsweredRequests: [PendingRunRequest] = []
@@ -793,7 +802,10 @@ final class ChatViewModel {
                 controller.cachedBots.first { $0.id == id }
             }
             self.storedMessages = resolvedInitialDetail.messages
+            self.hasMoreMessages = resolvedInitialDetail.hasMoreMessages && resolvedInitialDetail.nextCursor != nil
+            self.nextMessageCursor = self.hasMoreMessages ? resolvedInitialDetail.nextCursor : nil
             self.queuedMessages = resolvedInitialDetail.queuedMessages
+            self.pendingFollowUps = resolvedInitialDetail.pendingFollowUps
             self.todos = resolvedInitialDetail.todos
             self.pendingRequests = resolvedInitialDetail.pendingRequests
             self.storedAnsweredRequests = resolvedInitialDetail.answeredRequests
@@ -885,6 +897,92 @@ final class ChatViewModel {
         hasResolvedInitialMessages = true
     }
 
+    /// Loads the next older page of messages strictly before `nextMessageCursor` and prepends
+    /// them to `storedMessages`. Returns `true` if a page was fetched and applied.
+    @discardableResult
+    func loadOlderMessages() async -> Bool {
+        guard isExistingChat,
+              !isOffline,
+              !isLoadingOlderMessages,
+              hasMoreMessages,
+              let cursor = nextMessageCursor,
+              !cursor.isEmpty
+        else {
+            return false
+        }
+
+        let requestedChatId = chatId
+        let startSessionGeneration = controller.currentAuthSessionGeneration
+        let startChatGeneration = chatGeneration
+        let startLoadOlderGeneration = loadOlderGeneration
+
+        isLoadingOlderMessages = true
+        olderMessagesError = nil
+        defer {
+            if chatId == requestedChatId && loadOlderGeneration == startLoadOlderGeneration {
+                isLoadingOlderMessages = false
+            }
+        }
+
+        do {
+            let page = try await controller.apiClient.listChatMessages(
+                chatId: requestedChatId,
+                before: cursor
+            )
+            guard !Task.isCancelled,
+                  controller.currentAuthSessionGeneration == startSessionGeneration,
+                  chatId == requestedChatId,
+                  chatGeneration == startChatGeneration,
+                  loadOlderGeneration == startLoadOlderGeneration,
+                  nextMessageCursor == cursor
+            else {
+                // A refresh replaced the transcript (and its paging boundary) while this
+                // request was in flight; prepending would leave an unreachable gap.
+                return false
+            }
+
+            let merged = ChatMessagePagination.prependOlderPage(
+                existing: storedMessages,
+                olderPage: page
+            )
+            storedMessages = merged.messages
+            hasMoreMessages = merged.hasMore
+            nextMessageCursor = merged.nextCursor
+            return true
+        } catch let error {
+            guard !Task.isCancelled,
+                  controller.currentAuthSessionGeneration == startSessionGeneration,
+                  chatId == requestedChatId,
+                  chatGeneration == startChatGeneration,
+                  loadOlderGeneration == startLoadOlderGeneration
+            else {
+                return false
+            }
+            if error.isOfflineError {
+                isOffline = true
+            }
+            olderMessagesError = NSLocalizedString("chat.pagination.load_error", comment: "")
+            return false
+        }
+    }
+
+    /// Pages backward until `messageId` is present in `visibleStoredMessages`, `hasMoreMessages`
+    /// is exhausted, or `maxPages` have been fetched (used when jumping to an older bookmark).
+    func loadOlderMessagesUntil(messageId: String, maxPages: Int = 10) async {
+        var loadedPages = 0
+        while hasMoreMessages,
+              !isOffline,
+              loadedPages < maxPages,
+              !visibleStoredMessages.contains(where: { $0.id == messageId })
+        {
+            let loaded = await loadOlderMessages()
+            if !loaded {
+                break
+            }
+            loadedPages += 1
+        }
+    }
+
     /// Called when returning to foreground (`scenePhase == .active`) or after SSE reconnect.
     /// Drops partial in-memory stream state and replays from start via `GET /api/v1/chats/{id}/stream`.
     func handleForegroundResume() async {
@@ -938,12 +1036,21 @@ final class ChatViewModel {
         highlightedMessageId = nil
         isGoalBannerHighlighted = false
         storedMessages = []
+        hasMoreMessages = false
+        nextMessageCursor = nil
+        isLoadingOlderMessages = false
+        olderMessagesError = nil
+        loadOlderGeneration += 1
         pendingUserMessageEntries = []
         failedTurnErrorByRunId = [:]
         hasLoadedChatFromServer = false
         hasResolvedInitialMessages = true
         streamingTurn = nil
         queuedMessages = []
+        pendingFollowUps = []
+        pendingCancelledFollowUpIds.removeAll()
+        confirmedCancelledFollowUpIds.removeAll()
+        followUpMutationVersion += 1
         todos = []
         pendingRequests = []
         storedAnsweredRequests = []
@@ -1186,12 +1293,21 @@ final class ChatViewModel {
         highlightedMessageId = nil
         isGoalBannerHighlighted = false
         storedMessages = []
+        hasMoreMessages = false
+        nextMessageCursor = nil
+        isLoadingOlderMessages = false
+        olderMessagesError = nil
+        loadOlderGeneration += 1
         pendingUserMessageEntries = []
         failedTurnErrorByRunId = [:]
         hasLoadedChatFromServer = true
         hasResolvedInitialMessages = true
         streamingTurn = nil
         queuedMessages = []
+        pendingFollowUps = []
+        pendingCancelledFollowUpIds.removeAll()
+        confirmedCancelledFollowUpIds.removeAll()
+        followUpMutationVersion += 1
         todos = []
         pendingRequests = []
         storedAnsweredRequests = []
@@ -3320,6 +3436,51 @@ final class ChatViewModel {
         }
     }
 
+    func cancelFollowUp(_ followUp: PendingFollowUp) async {
+        guard !pendingCancelledFollowUpIds.contains(followUp.jobId) else { return }
+        let startChatId = chatId
+        let startChatGeneration = chatGeneration
+        let startSessionGeneration = controller.currentAuthSessionGeneration
+
+        followUpMutationVersion += 1
+        pendingCancelledFollowUpIds.insert(followUp.jobId)
+        pendingFollowUps.removeAll { $0.jobId == followUp.jobId }
+        inlineError = nil
+
+        do {
+            _ = try await controller.apiClient.cancelChatFollowUp(
+                chatId: startChatId,
+                jobId: followUp.jobId
+            )
+            pendingCancelledFollowUpIds.remove(followUp.jobId)
+            guard controller.currentAuthSessionGeneration == startSessionGeneration,
+                  chatId == startChatId,
+                  chatGeneration == startChatGeneration
+            else { return }
+            confirmedCancelledFollowUpIds.insert(followUp.jobId)
+            followUpMutationVersion += 1
+        } catch {
+            pendingCancelledFollowUpIds.remove(followUp.jobId)
+            guard controller.currentAuthSessionGeneration == startSessionGeneration,
+                  chatId == startChatId,
+                  chatGeneration == startChatGeneration
+            else { return }
+            followUpMutationVersion += 1
+            if !confirmedCancelledFollowUpIds.contains(followUp.jobId),
+               !pendingFollowUps.contains(where: { $0.jobId == followUp.jobId })
+            {
+                pendingFollowUps.append(followUp)
+                pendingFollowUps.sort { lhs, rhs in
+                    if lhs.scheduledFor != rhs.scheduledFor {
+                        return lhs.scheduledFor < rhs.scheduledFor
+                    }
+                    return lhs.createdAt < rhs.createdAt
+                }
+            }
+            inlineError = error.localizedDescription
+        }
+    }
+
     // MARK: - Per-Chat Model Picker
 
     func selectModel(_ modelId: String) async {
@@ -3508,6 +3669,9 @@ final class ChatViewModel {
             runStatus: .running
         )
         staging.queuedMessages = queuedMessages
+        staging.pendingFollowUps = pendingFollowUps
+        staging.cancelledFollowUpIds = []
+        staging.hasReceivedFollowUpEvent = false
         var lastCommitTime = DispatchTime.now().uptimeNanoseconds
         var hasUncommittedDelta = false
         var hasPendingGoalUpdate = false
@@ -3530,7 +3694,7 @@ final class ChatViewModel {
                 switch chunk {
                 case .finish, .error, .start, .toolInputAvailable, .toolOutputAvailable:
                     shouldFlushImmediately = true
-                case .data(let type, _, _) where type == "data-run-status" || type == "data-queued-message" || type == "data-compaction" || type == "data-question" || type == "data-permission" || type == "data-file" || type == "data-goal" || type == "data-todo" || type == "data-step" || type == "data-subagent" || type == "data-bot-call":
+                case .data(let type, _, _) where type == "data-run-status" || type == "data-queued-message" || type == "data-follow-up" || type == "data-compaction" || type == "data-question" || type == "data-permission" || type == "data-file" || type == "data-goal" || type == "data-todo" || type == "data-step" || type == "data-subagent" || type == "data-bot-call":
                     shouldFlushImmediately = true
                 default:
                     let now = DispatchTime.now().uptimeNanoseconds
@@ -3580,6 +3744,14 @@ final class ChatViewModel {
         }
         controller.recordRunHeartbeat(chatId: chatId, runId: staging.runId ?? activeRunId)
         queuedMessages = staging.queuedMessages
+        if staging.hasReceivedFollowUpEvent {
+            confirmedCancelledFollowUpIds.formUnion(staging.cancelledFollowUpIds)
+            pendingFollowUps = staging.pendingFollowUps.filter {
+                !pendingCancelledFollowUpIds.contains($0.jobId)
+                    && !confirmedCancelledFollowUpIds.contains($0.jobId)
+            }
+            followUpMutationVersion += 1
+        }
         if staging.hasReceivedTodos || !staging.todos.isEmpty {
             todos = staging.todos
         }
@@ -3817,13 +3989,25 @@ final class ChatViewModel {
         if pendingModelOverride == nil {
             selectedModelId = detail.modelId
         }
-        storedMessages = detail.messages
-        let confirmedIds = Set(detail.messages.map(\.id))
+        let merged = ChatMessagePagination.mergeLatestPage(
+            existing: storedMessages,
+            existingHasMore: hasMoreMessages,
+            existingNextCursor: nextMessageCursor,
+            latest: detail
+        )
+        storedMessages = merged.messages
+        hasMoreMessages = merged.hasMore
+        nextMessageCursor = merged.nextCursor
+        let confirmedIds = Set(storedMessages.map(\.id))
         if !pendingUserMessageEntries.isEmpty {
             pendingUserMessageEntries.removeAll { confirmedIds.contains($0.message.id) }
         }
         reconcileConfirmedCancelledSends(confirmedMessageIds: confirmedIds)
         queuedMessages = detail.queuedMessages
+        pendingFollowUps = detail.pendingFollowUps.filter {
+            !pendingCancelledFollowUpIds.contains($0.jobId)
+                && !confirmedCancelledFollowUpIds.contains($0.jobId)
+        }
         todos = detail.todos
         pendingRequests = detail.pendingRequests
         storedAnsweredRequests = detail.answeredRequests
@@ -3848,6 +4032,7 @@ final class ChatViewModel {
             let startBookmarkVersion = bookmarkMutationVersion
             let startRequestVersion = requestMutationVersion
             let startGoalVersion = goalMutationVersion
+            let startFollowUpVersion = followUpMutationVersion
             let startStreamGeneration = streamAttachGeneration
             let fetchVersion = controller.beginChatDetailFetch(for: requestedChatId)
             do {
@@ -3889,8 +4074,16 @@ final class ChatViewModel {
                 if pendingModelOverride == nil {
                     selectedModelId = detail.modelId
                 }
-                storedMessages = detail.messages
-                let confirmedIds = Set(detail.messages.map(\.id))
+                let merged = ChatMessagePagination.mergeLatestPage(
+                    existing: storedMessages,
+                    existingHasMore: hasMoreMessages,
+                    existingNextCursor: nextMessageCursor,
+                    latest: detail
+                )
+                storedMessages = merged.messages
+                hasMoreMessages = merged.hasMore
+                nextMessageCursor = merged.nextCursor
+                let confirmedIds = Set(storedMessages.map(\.id))
                 if !pendingUserMessageEntries.isEmpty {
                     pendingUserMessageEntries.removeAll { confirmedIds.contains($0.message.id) }
                 }
@@ -3908,6 +4101,14 @@ final class ChatViewModel {
                     pendingFailedRunReconciliationId = nil
                 }
                 queuedMessages = detail.queuedMessages
+                let followUpSnapshotStale = followUpMutationVersion != startFollowUpVersion || !pendingCancelledFollowUpIds.isEmpty
+                if !followUpSnapshotStale {
+                    let serverJobIds = Set(detail.pendingFollowUps.map(\.jobId))
+                    confirmedCancelledFollowUpIds = confirmedCancelledFollowUpIds.intersection(serverJobIds)
+                    pendingFollowUps = detail.pendingFollowUps.filter {
+                        !confirmedCancelledFollowUpIds.contains($0.jobId)
+                    }
+                }
                 todos = detail.todos
                 if !requestSnapshotStale {
                     pendingRequests = detail.pendingRequests
@@ -3949,9 +4150,12 @@ final class ChatViewModel {
                         createdAt: detail.createdAt,
                         updatedAt: detail.updatedAt,
                         messages: detail.messages,
+                        hasMoreMessages: detail.hasMoreMessages,
+                        nextCursor: detail.nextCursor,
                         pendingRequests: detail.pendingRequests,
                         answeredRequests: detail.answeredRequests,
                         queuedMessages: detail.queuedMessages,
+                        pendingFollowUps: detail.pendingFollowUps,
                         todos: detail.todos,
                         activeGoal: currentNonTerminalGoal
                     )
@@ -4070,8 +4274,17 @@ final class ChatViewModel {
             } else {
                 activeBot = nil
             }
-            storedMessages = cached.messages
+            let merged = ChatMessagePagination.mergeLatestPage(
+                existing: storedMessages,
+                existingHasMore: hasMoreMessages,
+                existingNextCursor: nextMessageCursor,
+                latest: cached
+            )
+            storedMessages = merged.messages
+            hasMoreMessages = merged.hasMore
+            nextMessageCursor = merged.nextCursor
             queuedMessages = cached.queuedMessages
+            pendingFollowUps = cached.pendingFollowUps
             todos = cached.todos
             pendingRequests = cached.pendingRequests
             storedAnsweredRequests = cached.answeredRequests
