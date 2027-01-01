@@ -928,8 +928,11 @@ final class ChatViewModel {
                   controller.currentAuthSessionGeneration == startSessionGeneration,
                   chatId == requestedChatId,
                   chatGeneration == startChatGeneration,
-                  loadOlderGeneration == startLoadOlderGeneration
+                  loadOlderGeneration == startLoadOlderGeneration,
+                  nextMessageCursor == cursor
             else {
+                // A refresh replaced the transcript (and its paging boundary) while this
+                // request was in flight; prepending would leave an unreachable gap.
                 return false
             }
 
