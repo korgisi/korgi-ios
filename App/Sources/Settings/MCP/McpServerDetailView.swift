@@ -316,17 +316,14 @@ struct McpServerDetailView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    if isUpdatingPolicy {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(minHeight: 30)
-                    } else {
-                        McpApprovalPolicyPicker(selection: server.approvalPolicy) { policy in
-                            Task { await viewModel.updateServerApprovalPolicy(server, policy: policy) }
-                        }
-                        .disabled(isTogglingServer || isAuthenticating || isDeleting)
-                        .accessibilityIdentifier("mcp.detail.approval_policy")
+                    McpApprovalPolicyPicker(
+                        selection: server.approvalPolicy,
+                        isLoading: isUpdatingPolicy
+                    ) { policy in
+                        Task { await viewModel.updateServerApprovalPolicy(server, policy: policy) }
                     }
+                    .disabled(isTogglingServer || isAuthenticating || isDeleting)
+                    .accessibilityIdentifier("mcp.detail.approval_policy")
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -895,6 +892,7 @@ struct McpServerDetailView: View {
 
 struct McpApprovalPolicyPicker: View {
     let selection: McpApprovalPolicy
+    var isLoading: Bool = false
     let onSelect: (McpApprovalPolicy) -> Void
 
     private static let policies: [McpApprovalPolicy] = [.auto, .allow, .ask]
@@ -919,12 +917,29 @@ struct McpApprovalPolicyPicker: View {
             }
         } label: {
             HStack(spacing: 5) {
-                Text(McpServerDetailView.approvalPolicyLabel(for: selection))
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                ZStack {
+                    ForEach(Self.policies, id: \.rawValue) { policy in
+                        Text(McpServerDetailView.approvalPolicyLabel(for: policy))
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .hidden()
+                            .accessibilityHidden(true)
+                    }
+                    Text(McpServerDetailView.approvalPolicyLabel(for: selection))
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption2.weight(.semibold))
+            }
+            .opacity(isLoading ? 0 : 1)
+            .overlay {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                }
             }
             .foregroundStyle(KorgiTheme.primary)
             .padding(.horizontal, 10)
@@ -932,6 +947,7 @@ struct McpApprovalPolicyPicker: View {
             .background(KorgiTheme.primarySoft, in: Capsule())
             .fixedSize(horizontal: true, vertical: false)
         }
+        .disabled(isLoading)
         .layoutPriority(1)
     }
 }
