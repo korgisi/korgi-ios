@@ -817,8 +817,8 @@ struct DockedFollowUpsStackAnchorView: View {
     @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var pullProgress: CGFloat {
-        min(1, max(0, -pullUpTranslation / 70))
+    private var pullLift: CGFloat {
+        min(180, max(0, -pullUpTranslation))
     }
 
     var body: some View {
@@ -834,13 +834,18 @@ struct DockedFollowUpsStackAnchorView: View {
         } else if let front = followUps.first {
             let backLayers = followUps.count >= 3 ? [2, 1] : [1]
             let shouldReduceMotion = reduceMotion
+            let lift = pullLift
+            let progress = min(1, lift / 120)
+            let cardStep: CGFloat = 58
             ZStack(alignment: .bottom) {
                 ForEach(backLayers, id: \.self) { depth in
                     let baseScale: CGFloat = depth == 1 ? 0.95 : 0.90
-                    let targetScale: CGFloat = shouldReduceMotion ? baseScale : baseScale + (1 - baseScale) * pullProgress
+                    let targetScale: CGFloat = shouldReduceMotion ? baseScale : baseScale + (1 - baseScale) * progress
                     let baseOffset: CGFloat = depth == 1 ? -5 : -10
-                    let pullDelta: CGFloat = depth == 1 ? -28 : -46
-                    let targetOffset: CGFloat = shouldReduceMotion ? baseOffset : baseOffset + pullProgress * pullDelta
+                    let followLift = max(0, lift - cardStep * CGFloat(depth))
+                    let targetOffset: CGFloat = shouldReduceMotion ? baseOffset : baseOffset * (1 - progress) - followLift
+                    let baseOpacity: Double = depth == 1 ? 0.92 : 0.84
+                    let targetOpacity: Double = shouldReduceMotion ? baseOpacity : baseOpacity + (1 - baseOpacity) * Double(progress)
 
                     FollowUpCardView(
                         followUp: followUps[depth],
@@ -848,7 +853,7 @@ struct DockedFollowUpsStackAnchorView: View {
                     )
                     .scaleEffect(targetScale, anchor: .bottom)
                     .offset(y: targetOffset)
-                    .opacity(depth == 1 ? 0.92 : 0.84)
+                    .opacity(targetOpacity)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
@@ -857,7 +862,7 @@ struct DockedFollowUpsStackAnchorView: View {
                     followUp: front,
                     stackedExtraCount: followUps.count - 1
                 )
-                .offset(y: shouldReduceMotion ? 0 : -pullProgress * 12)
+                .offset(y: shouldReduceMotion ? 0 : -lift)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     expand()
@@ -885,7 +890,7 @@ struct DockedFollowUpsStackAnchorView: View {
                         state = value.translation.height
                     }
                     .onEnded { value in
-                        if -value.translation.height > 28 || -value.predictedEndTranslation.height > 55 {
+                        if -value.translation.height > 36 || -value.predictedEndTranslation.height > 70 {
                             expand()
                         }
                     }
