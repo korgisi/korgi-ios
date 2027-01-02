@@ -5,6 +5,7 @@ struct ChatComposerView: View {
     @Bindable var viewModel: ChatViewModel
     let availableModels: ModelList?
     @Binding var isFollowUpsExpanded: Bool
+    @Binding var followUpsAnchorHeight: CGFloat
     let onPickPhotoLibrary: () -> Void
     let onPickCamera: () -> Void
     let onPickFiles: () -> Void
@@ -90,6 +91,7 @@ struct ChatComposerView: View {
                 DockedFollowUpsStackAnchorView(
                     followUps: viewModel.pendingFollowUps,
                     isExpanded: $isFollowUpsExpanded,
+                    anchorHeight: $followUpsAnchorHeight,
                     isOffline: viewModel.isOffline,
                     onCancel: { followUp in
                         Task { await viewModel.cancelFollowUp(followUp) }
@@ -733,6 +735,14 @@ private struct FollowUpsContentHeightKey: PreferenceKey {
     }
 }
 
+private struct FollowUpsAnchorHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 struct FollowUpCardView: View {
     let followUp: PendingFollowUp
     var isOffline: Bool = false
@@ -761,20 +771,13 @@ struct FollowUpCardView: View {
             Spacer(minLength: 8)
 
             if let extraCount = stackedExtraCount {
-                HStack(spacing: 5) {
-                    Text("+\(extraCount)")
-                        .font(.caption2.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(KorgiTheme.primary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(KorgiTheme.primarySoft, in: Capsule())
-
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(KorgiTheme.textMuted)
-                        .accessibilityHidden(true)
-                }
-                .frame(minHeight: 36)
+                Text("+\(extraCount)")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(KorgiTheme.primary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(KorgiTheme.primarySoft, in: Capsule())
+                    .frame(minHeight: 36)
             } else if let onCancel {
                 Button(action: onCancel) {
                     Text(NSLocalizedString("chat.follow_ups.cancel_button", comment: ""))
@@ -806,10 +809,17 @@ struct FollowUpCardView: View {
 struct DockedFollowUpsStackAnchorView: View {
     let followUps: [PendingFollowUp]
     @Binding var isExpanded: Bool
+    @Binding var anchorHeight: CGFloat
     let isOffline: Bool
     let onCancel: (PendingFollowUp) -> Void
 
+    @GestureState private var pullUpTranslation: CGFloat = 0
+    @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var pullProgress: CGFloat {
+        min(1, max(0, -pullUpTranslation / 70))
+    }
 
     var body: some View {
         if followUps.count == 1, let single = followUps.first {
@@ -818,101 +828,140 @@ struct DockedFollowUpsStackAnchorView: View {
                 isOffline: isOffline,
                 onCancel: { onCancel(single) }
             )
+            .onAppear {
+                anchorHeight = 0
+            }
         } else if let front = followUps.first {
             let backLayers = followUps.count >= 3 ? [2, 1] : [1]
+            let shouldReduceMotion = reduceMotion
             ZStack(alignment: .bottom) {
-                ZStack(alignment: .bottom) {
-                    ForEach(backLayers, id: \.self) { depth in
-                        FollowUpCardView(
-                            followUp: followUps[depth],
-                            stackedExtraCount: followUps.count - 1
-                        )
-                        .scaleEffect(depth == 1 ? 0.95 : 0.90, anchor: .bottom)
-                        .offset(y: depth == 1 ? -5 : -10)
-                        .opacity(depth == 1 ? 0.92 : 0.84)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    }
+                ForEach(backLayers, id: \.self) { depth in
+                    let baseScale: CGFloat = depth == 1 ? 0.95 : 0.90
+                    let targetScale: CGFloat = shouldReduceMotion ? baseScale : baseScale + (1 - baseScale) * pullProgress
+                    let baseOffset: CGFloat = depth == 1 ? -5 : -10
+                    let pullDelta: CGFloat = depth == 1 ? -28 : -46
+                    let targetOffset: CGFloat = shouldReduceMotion ? baseOffset : baseOffset + pullProgress * pullDelta
 
-                    Button {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)) {
-                            isExpanded = true
-                        }
-                    } label: {
-                        FollowUpCardView(
-                            followUp: front,
-                            stackedExtraCount: followUps.count - 1
-                        )
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("chat.follow_ups.toggle")
+                    FollowUpCardView(
+                        followUp: followUps[depth],
+                        stackedExtraCount: followUps.count - 1
+                    )
+                    .scaleEffect(targetScale, anchor: .bottom)
+                    .offset(y: targetOffset)
+                    .opacity(depth == 1 ? 0.92 : 0.84)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
-                .padding(.top, followUps.count >= 3 ? 10 : 5)
-                .opacity(isExpanded ? 0 : 1)
-                .allowsHitTesting(!isExpanded)
-                .accessibilityHidden(isExpanded)
 
-                if isExpanded {
-                    Button {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)) {
-                            isExpanded = false
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "clock.badge.checkmark")
-                                .font(.caption)
-                                .foregroundStyle(KorgiTheme.primary)
-                                .accessibilityHidden(true)
-
-                            Text("\(followUps.count)")
-                                .font(.caption2.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(KorgiTheme.primary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(KorgiTheme.primarySoft, in: Capsule())
-
-                            Spacer()
-
-                            HStack(spacing: 4) {
-                                Text(NSLocalizedString("bookmarks.action.show_less", comment: ""))
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(KorgiTheme.textSecondary)
-
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(KorgiTheme.textMuted)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: 46)
-                        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.75)
-                        )
-                        .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("chat.follow_ups.toggle")
-                    .transition(.opacity)
+                FollowUpCardView(
+                    followUp: front,
+                    stackedExtraCount: followUps.count - 1
+                )
+                .offset(y: shouldReduceMotion ? 0 : -pullProgress * 12)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    expand()
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("chat.follow_ups.toggle")
+            }
+            .padding(.top, followUps.count >= 3 ? 10 : 5)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: FollowUpsAnchorHeightKey.self,
+                        value: proxy.size.height
+                    )
+                }
+            )
+            .onPreferenceChange(FollowUpsAnchorHeightKey.self) { newHeight in
+                if abs(newHeight - anchorHeight) > 0.5 {
+                    anchorHeight = newHeight
                 }
             }
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 6)
+                    .updating($pullUpTranslation) { value, state, _ in
+                        state = value.translation.height
+                    }
+                    .onEnded { value in
+                        if -value.translation.height > 28 || -value.predictedEndTranslation.height > 55 {
+                            expand()
+                        }
+                    }
+            )
+            .opacity(isExpanded ? 0 : 1)
+            .allowsHitTesting(!isExpanded)
+            .accessibilityHidden(isExpanded)
+            .animation(reduceMotion ? nil : .interactiveSpring(response: 0.22, dampingFraction: 0.86), value: pullUpTranslation)
             .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84), value: isExpanded)
+        }
+    }
+
+    private func expand() {
+        if hapticsEnabled {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)) {
+            isExpanded = true
+        }
+    }
+}
+
+private struct FollowUpsPullToCollapseModifier: ViewModifier {
+    let hapticsEnabled: Bool
+    let reduceMotion: Bool
+    let onDismiss: () -> Void
+
+    @State private var pullDownOffset: CGFloat = 0
+    @State private var hasTriggeredDismiss: Bool = false
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .offset(y: reduceMotion ? 0 : min(28, pullDownOffset * 0.45))
+                .scaleEffect(reduceMotion ? 1 : 1 - min(0.05, pullDownOffset / 1000), anchor: .bottom)
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    max(0, -(geometry.contentOffset.y + geometry.contentInsets.top))
+                } action: { _, pullDown in
+                    pullDownOffset = pullDown
+                    if pullDown >= 48 && !hasTriggeredDismiss {
+                        hasTriggeredDismiss = true
+                        if hapticsEnabled {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        }
+                        onDismiss()
+                    } else if pullDown < 10 {
+                        hasTriggeredDismiss = false
+                    }
+                }
+        } else {
+            content
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 24)
+                        .onEnded { value in
+                            if value.translation.height > 55 {
+                                if hapticsEnabled {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                }
+                                onDismiss()
+                            }
+                        }
+                )
         }
     }
 }
 
 struct ExpandedFollowUpsOverlayView: View {
     let followUps: [PendingFollowUp]
+    let bottomInsetOffset: CGFloat
     let isOffline: Bool
     let onCancel: (PendingFollowUp) -> Void
     let onDismiss: () -> Void
 
     @State private var measuredListHeight: CGFloat = 0
+    @AppStorage("korgi.haptics") private var hapticsEnabled: Bool = true
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -964,8 +1013,8 @@ struct ExpandedFollowUpsOverlayView: View {
             }
             .contentMargins(.vertical, 10, for: .scrollContent)
             .frame(height: expandedScrollHeight)
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicators(.automatic)
+            .scrollBounceBehavior(.always, axes: .vertical)
+            .scrollIndicators(.hidden)
             .mask {
                 VStack(spacing: 0) {
                     LinearGradient(
@@ -985,14 +1034,20 @@ struct ExpandedFollowUpsOverlayView: View {
                     .frame(height: 16)
                 }
             }
+            .modifier(
+                FollowUpsPullToCollapseModifier(
+                    hapticsEnabled: hapticsEnabled,
+                    reduceMotion: reduceMotion,
+                    onDismiss: onDismiss
+                )
+            )
             .onPreferenceChange(FollowUpsContentHeightKey.self) { newHeight in
                 if abs(newHeight - measuredListHeight) > 0.5 {
                     measuredListHeight = newHeight
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.bottom, 0)
-            .offset(y: 10)
+            .padding(.bottom, -bottomInsetOffset)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: followUps.map(\.jobId))
         }
     }
