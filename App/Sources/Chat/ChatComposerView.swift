@@ -828,7 +828,7 @@ struct DockedFollowUpsStackAnchorView: View {
                             stackedExtraCount: followUps.count - 1
                         )
                         .scaleEffect(depth == 1 ? 0.95 : 0.90, anchor: .bottom)
-                        .offset(y: depth == 1 ? -7 : -14)
+                        .offset(y: depth == 1 ? -5 : -10)
                         .opacity(depth == 1 ? 0.92 : 0.84)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -848,7 +848,7 @@ struct DockedFollowUpsStackAnchorView: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("chat.follow_ups.toggle")
                 }
-                .padding(.top, followUps.count >= 3 ? 14 : 7)
+                .padding(.top, followUps.count >= 3 ? 10 : 5)
                 .opacity(isExpanded ? 0 : 1)
                 .allowsHitTesting(!isExpanded)
                 .accessibilityHidden(isExpanded)
@@ -887,6 +887,7 @@ struct DockedFollowUpsStackAnchorView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
+                        .frame(minHeight: 46)
                         .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -919,12 +920,13 @@ struct ExpandedFollowUpsOverlayView: View {
 
     private var expandedScrollHeight: CGFloat {
         if measuredListHeight > 0 {
-            return min(maxExpandedHeight, measuredListHeight)
+            return min(maxExpandedHeight, measuredListHeight + 20)
         }
-        return min(maxExpandedHeight, CGFloat(followUps.count) * 60)
+        return min(maxExpandedHeight, CGFloat(followUps.count) * 60 + 20)
     }
 
     var body: some View {
+        let shouldReduceMotion = reduceMotion
         ZStack(alignment: .bottom) {
             Color.black.opacity(colorScheme == .dark ? 0.24 : 0.06)
                 .ignoresSafeArea()
@@ -938,6 +940,16 @@ struct ExpandedFollowUpsOverlayView: View {
                             isOffline: isOffline,
                             onCancel: { onCancel(followUp) }
                         )
+                        .scrollTransition(.interactive(timingCurve: .easeInOut), axis: .vertical) { content, phase in
+                            content
+                                .scaleEffect(shouldReduceMotion || phase.isIdentity ? 1.0 : 0.88)
+                                .opacity(phase.isIdentity ? 1.0 : 0.0)
+                                .offset(
+                                    y: shouldReduceMotion
+                                        ? 0
+                                        : (phase == .bottomTrailing ? -18 : (phase == .topLeading ? 14 : 0))
+                                )
+                        }
                     }
                 }
                 .padding(.vertical, 2)
@@ -950,16 +962,37 @@ struct ExpandedFollowUpsOverlayView: View {
                     }
                 )
             }
+            .contentMargins(.vertical, 10, for: .scrollContent)
             .frame(height: expandedScrollHeight)
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.automatic)
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [.clear, .black],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 14)
+
+                    Color.black
+
+                    LinearGradient(
+                        colors: [.black, .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 16)
+                }
+            }
             .onPreferenceChange(FollowUpsContentHeightKey.self) { newHeight in
                 if abs(newHeight - measuredListHeight) > 0.5 {
                     measuredListHeight = newHeight
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.bottom, 6)
+            .padding(.bottom, 0)
+            .offset(y: 10)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: followUps.map(\.jobId))
         }
     }
