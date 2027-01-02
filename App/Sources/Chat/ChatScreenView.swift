@@ -85,6 +85,8 @@ struct ChatScreenView: View {
     @State private var isPreparingFileAction = false
     @State private var fileActionError: String?
     @State private var showResetBotConfirm = false
+    @State private var isFollowUpsExpanded = false
+    @State private var followUpsAnchorHeight: CGFloat = 0
 
     private let bottomAnchorID = "korgi-chat-bottom-anchor"
     private let goalBannerAnchorID = "korgi-chat-goal-banner"
@@ -152,10 +154,25 @@ struct ChatScreenView: View {
                 .zIndex(1)
             }
         }
+        .modifier(
+            FollowUpsOverlayHostModifier(
+                isExpanded: $isFollowUpsExpanded,
+                followUps: viewModel.pendingFollowUps,
+                bottomInsetOffset: followUpsAnchorHeight,
+                chatId: viewModel.chatId,
+                isOffline: viewModel.isOffline,
+                reduceMotion: reduceMotion,
+                onCancel: { followUp in
+                    Task { await viewModel.cancelFollowUp(followUp) }
+                }
+            )
+        )
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ChatComposerView(
                 viewModel: viewModel,
                 availableModels: controller.models,
+                isFollowUpsExpanded: $isFollowUpsExpanded,
+                followUpsAnchorHeight: $followUpsAnchorHeight,
                 onPickPhotoLibrary: {
                     KeyboardDismiss.dismiss()
                     isPhotosPickerPresented = true
@@ -1765,6 +1782,46 @@ private enum ChatScrollPhase {
     case interacting
     case decelerating
     case animating
+}
+
+private struct FollowUpsOverlayHostModifier: ViewModifier {
+    @Binding var isExpanded: Bool
+    let followUps: [PendingFollowUp]
+    let bottomInsetOffset: CGFloat
+    let chatId: String
+    let isOffline: Bool
+    let reduceMotion: Bool
+    let onCancel: (PendingFollowUp) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .bottom) {
+                if isExpanded && followUps.count > 1 {
+                    ExpandedFollowUpsOverlayView(
+                        followUps: followUps,
+                        bottomInsetOffset: bottomInsetOffset,
+                        isOffline: isOffline,
+                        onCancel: onCancel,
+                        onDismiss: {
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)) {
+                                isExpanded = false
+                            }
+                        }
+                    )
+                    .zIndex(2)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+                }
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84), value: isExpanded)
+            .onChange(of: chatId) { _, _ in
+                isExpanded = false
+            }
+            .onChange(of: followUps.count) { _, newCount in
+                if newCount <= 1 {
+                    isExpanded = false
+                }
+            }
+    }
 }
 
 private struct ChatScrollPositionBridgeModifier: ViewModifier {
