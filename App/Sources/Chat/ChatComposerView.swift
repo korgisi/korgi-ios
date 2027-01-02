@@ -4,6 +4,7 @@ import SwiftUI
 struct ChatComposerView: View {
     @Bindable var viewModel: ChatViewModel
     let availableModels: ModelList?
+    @Binding var isFollowUpsExpanded: Bool
     let onPickPhotoLibrary: () -> Void
     let onPickCamera: () -> Void
     let onPickFiles: () -> Void
@@ -86,9 +87,9 @@ struct ChatComposerView: View {
             }
 
             if !viewModel.pendingFollowUps.isEmpty {
-                DockedFollowUpsStripView(
+                DockedFollowUpsStackAnchorView(
                     followUps: viewModel.pendingFollowUps,
-                    chatId: viewModel.chatId,
+                    isExpanded: $isFollowUpsExpanded,
                     isOffline: viewModel.isOffline,
                     onCancel: { followUp in
                         Task { await viewModel.cancelFollowUp(followUp) }
@@ -732,137 +733,13 @@ private struct FollowUpsContentHeightKey: PreferenceKey {
     }
 }
 
-private struct DockedFollowUpsStripView: View {
-    let followUps: [PendingFollowUp]
-    let chatId: String
-    let isOffline: Bool
-    let onCancel: (PendingFollowUp) -> Void
-
-    @State private var isExpanded: Bool = false
-    @State private var measuredListHeight: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private let maxExpandedHeight: CGFloat = 220
-
-    private var expandedScrollHeight: CGFloat {
-        if measuredListHeight > 0 {
-            return min(maxExpandedHeight, measuredListHeight)
-        }
-        return min(maxExpandedHeight, CGFloat(followUps.count) * 56)
-    }
+struct FollowUpCardView: View {
+    let followUp: PendingFollowUp
+    var isOffline: Bool = false
+    var stackedExtraCount: Int? = nil
+    var onCancel: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if followUps.count == 1, let single = followUps.first {
-                followUpRow(single)
-            } else if let nextFollowUp = followUps.first {
-                if isExpanded {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 0) {
-                                ForEach(Array(followUps.enumerated()), id: \.element.jobId) { index, followUp in
-                                    followUpRow(followUp)
-                                    if index < followUps.count - 1 {
-                                        Divider()
-                                            .overlay(KorgiTheme.border.opacity(0.45))
-                                            .padding(.leading, 40)
-                                    }
-                                }
-                            }
-                            .background(
-                                GeometryReader { proxy in
-                                    Color.clear.preference(
-                                        key: FollowUpsContentHeightKey.self,
-                                        value: proxy.size.height
-                                    )
-                                }
-                            )
-                        }
-                        .frame(height: expandedScrollHeight)
-                        .scrollBounceBehavior(.basedOnSize)
-                        .scrollIndicators(.automatic)
-                        .onPreferenceChange(FollowUpsContentHeightKey.self) { newHeight in
-                            if abs(newHeight - measuredListHeight) > 0.5 {
-                                measuredListHeight = newHeight
-                            }
-                        }
-
-                        Divider()
-                            .overlay(KorgiTheme.border.opacity(0.55))
-                    }
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .opacity.combined(with: .move(edge: .bottom))
-                    )
-                }
-
-                Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) {
-                        isExpanded.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "clock.badge.checkmark")
-                            .font(.subheadline)
-                            .foregroundStyle(KorgiTheme.primary)
-                            .accessibilityHidden(true)
-
-                        Text("\(followUps.count)")
-                            .font(.caption2.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(KorgiTheme.primary)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(KorgiTheme.primarySoft, in: Capsule())
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(nextFollowUp.title)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(KorgiTheme.textPrimary)
-                                .lineLimit(1)
-
-                            Text(formattedFollowUpDate(nextFollowUp.scheduledFor))
-                                .font(.caption2)
-                                .foregroundStyle(KorgiTheme.textMuted)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Image(systemName: "chevron.up")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(KorgiTheme.textMuted)
-                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                            .accessibilityHidden(true)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("chat.follow_ups.toggle")
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.75)
-        )
-        .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
-        .onChange(of: chatId) { _, _ in
-            isExpanded = false
-            measuredListHeight = 0
-        }
-        .onChange(of: followUps.count) { _, newCount in
-            if newCount <= 1 {
-                isExpanded = false
-            }
-        }
-        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: isExpanded)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: followUps.map(\.jobId))
-    }
-
-    private func followUpRow(_ followUp: PendingFollowUp) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "clock.badge.checkmark")
                 .font(.subheadline)
@@ -875,7 +752,7 @@ private struct DockedFollowUpsStripView: View {
                     .foregroundStyle(KorgiTheme.textPrimary)
                     .lineLimit(1)
 
-                Text(formattedFollowUpDate(followUp.scheduledFor))
+                Text(followUp.scheduledFor.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption2)
                     .foregroundStyle(KorgiTheme.textSecondary)
                     .lineLimit(1)
@@ -883,28 +760,207 @@ private struct DockedFollowUpsStripView: View {
 
             Spacer(minLength: 8)
 
-            Button {
-                onCancel(followUp)
-            } label: {
-                Text(NSLocalizedString("chat.follow_ups.cancel_button", comment: ""))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(KorgiTheme.textSecondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(KorgiTheme.surfaceSubtle, in: Capsule())
-                    .frame(minHeight: 36)
-                    .contentShape(Rectangle())
+            if let extraCount = stackedExtraCount {
+                HStack(spacing: 5) {
+                    Text("+\(extraCount)")
+                        .font(.caption2.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(KorgiTheme.primary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(KorgiTheme.primarySoft, in: Capsule())
+
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(KorgiTheme.textMuted)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 36)
+            } else if let onCancel {
+                Button(action: onCancel) {
+                    Text(NSLocalizedString("chat.follow_ups.cancel_button", comment: ""))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(KorgiTheme.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(KorgiTheme.surfaceSubtle, in: Capsule())
+                        .frame(minHeight: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isOffline)
+                .accessibilityLabel(NSLocalizedString("chat.follow_ups.cancel", comment: ""))
+                .accessibilityIdentifier("chat.follow_up.cancel.\(followUp.jobId)")
             }
-            .buttonStyle(.plain)
-            .disabled(isOffline)
-            .accessibilityLabel(NSLocalizedString("chat.follow_ups.cancel", comment: ""))
-            .accessibilityIdentifier("chat.follow_up.cancel.\(followUp.jobId)")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
+    }
+}
+
+struct DockedFollowUpsStackAnchorView: View {
+    let followUps: [PendingFollowUp]
+    @Binding var isExpanded: Bool
+    let isOffline: Bool
+    let onCancel: (PendingFollowUp) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if followUps.count == 1, let single = followUps.first {
+            FollowUpCardView(
+                followUp: single,
+                isOffline: isOffline,
+                onCancel: { onCancel(single) }
+            )
+        } else if let front = followUps.first {
+            let backLayers = followUps.count >= 3 ? [2, 1] : [1]
+            ZStack(alignment: .bottom) {
+                ZStack(alignment: .bottom) {
+                    ForEach(backLayers, id: \.self) { depth in
+                        FollowUpCardView(
+                            followUp: followUps[depth],
+                            stackedExtraCount: followUps.count - 1
+                        )
+                        .scaleEffect(depth == 1 ? 0.95 : 0.90, anchor: .bottom)
+                        .offset(y: depth == 1 ? -7 : -14)
+                        .opacity(depth == 1 ? 0.92 : 0.84)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+
+                    Button {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)) {
+                            isExpanded = true
+                        }
+                    } label: {
+                        FollowUpCardView(
+                            followUp: front,
+                            stackedExtraCount: followUps.count - 1
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("chat.follow_ups.toggle")
+                }
+                .padding(.top, followUps.count >= 3 ? 14 : 7)
+                .opacity(isExpanded ? 0 : 1)
+                .allowsHitTesting(!isExpanded)
+                .accessibilityHidden(isExpanded)
+
+                if isExpanded {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84)) {
+                            isExpanded = false
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "clock.badge.checkmark")
+                                .font(.caption)
+                                .foregroundStyle(KorgiTheme.primary)
+                                .accessibilityHidden(true)
+
+                            Text("\(followUps.count)")
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(KorgiTheme.primary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(KorgiTheme.primarySoft, in: Capsule())
+
+                            Spacer()
+
+                            HStack(spacing: 4) {
+                                Text(NSLocalizedString("bookmarks.action.show_less", comment: ""))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(KorgiTheme.textSecondary)
+
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(KorgiTheme.textMuted)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(KorgiTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(KorgiTheme.border.opacity(0.65), lineWidth: 0.75)
+                        )
+                        .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("chat.follow_ups.toggle")
+                    .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84), value: isExpanded)
+        }
+    }
+}
+
+struct ExpandedFollowUpsOverlayView: View {
+    let followUps: [PendingFollowUp]
+    let isOffline: Bool
+    let onCancel: (PendingFollowUp) -> Void
+    let onDismiss: () -> Void
+
+    @State private var measuredListHeight: CGFloat = 0
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let maxExpandedHeight: CGFloat = 280
+
+    private var expandedScrollHeight: CGFloat {
+        if measuredListHeight > 0 {
+            return min(maxExpandedHeight, measuredListHeight)
+        }
+        return min(maxExpandedHeight, CGFloat(followUps.count) * 60)
     }
 
-    private func formattedFollowUpDate(_ date: Date) -> String {
-        date.formatted(date: .abbreviated, time: .shortened)
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Color.black.opacity(colorScheme == .dark ? 0.24 : 0.06)
+                .ignoresSafeArea()
+                .onTapGesture(perform: onDismiss)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(followUps) { followUp in
+                        FollowUpCardView(
+                            followUp: followUp,
+                            isOffline: isOffline,
+                            onCancel: { onCancel(followUp) }
+                        )
+                    }
+                }
+                .padding(.vertical, 2)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: FollowUpsContentHeightKey.self,
+                            value: proxy.size.height
+                        )
+                    }
+                )
+            }
+            .frame(height: expandedScrollHeight)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.automatic)
+            .onPreferenceChange(FollowUpsContentHeightKey.self) { newHeight in
+                if abs(newHeight - measuredListHeight) > 0.5 {
+                    measuredListHeight = newHeight
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 6)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: followUps.map(\.jobId))
+        }
     }
 }
